@@ -73,17 +73,17 @@ The board operates across strictly separated power and ground domains:
 | Pin | Function | Direction | Logic Level | ESP32 Pin / Description |
 | :---: | :--- | :---: | :---: | :--- |
 | **X2:1** | **Buzzer (−)** | Input | Floating | Treadmill buzzer (−) wire $\rightarrow$ U3 pin 2 (Cathode). *Not connected to ESP32 or 0V* |
-| **X2:2** | **I²C SDA** | Bidirectional | 3.3V CMOS | **GPIO 47** $\leftrightarrow$ LTC4311 SDA |
-| **X2:3** | **I²C SCL** | Bidirectional | 3.3V CMOS | **GPIO 48** $\leftrightarrow$ LTC4311 SCL |
-| **X2:4** | **Buzzer Signal** | Output | 3.3V Active-Low | **GPIO 16** $\leftarrow$ U3 Collector / R7 pull-up |
-| **X2:5** | **Incline Pulse**| Output | 3.3V Active-Low | **GPIO 14** $\leftarrow$ U2 Collector / R6 pull-up |
-| **X2:6** | **Speed Pulse** | Output | 3.3V Active-Low | **GPIO 3** $\leftarrow$ U1 Collector / R5 pull-up |
-| **X2:7** | **+3.3V In** | Input | +3.3V DC | From ESP32 3V3 pin (supplies R5–R7, LTC4311, and IMU) |
-| **X2:8** | **0V / GND** | Reference | 0V | From ESP32 GND pin (main anchor for System 0V) |
-| **X2:9** | **+5V Out** | Output | +5.0V DC | To ESP32 5V/VIN pin (powered from C1+) |
+| **X2:2** | **I²C SDA** | Bidirectional | 3.3V CMOS | **GPIO 47** (`ESP32 X1:3`) $\leftrightarrow$ LTC4311 SDA |
+| **X2:3** | **I²C SCL** | Bidirectional | 3.3V CMOS | **GPIO 48** (`ESP32 X1:4`) $\leftrightarrow$ LTC4311 SCL |
+| **X2:4** | **Buzzer Signal** | Output | 3.3V Active-Low | **GPIO 16** (`ESP32 X1:7`) $\leftarrow$ U3 Collector / R7 pull-up |
+| **X2:5** | **Incline Pulse**| Output | 3.3V Active-Low | **GPIO 14** (`ESP32 X1:5`) $\leftarrow$ U2 Collector / R6 pull-up |
+| **X2:6** | **Speed Pulse** | Output | 3.3V Active-Low | **GPIO 46** (`ESP32 X1:6`) $\leftarrow$ U1 Collector / R5 pull-up |
+| **X2:7** | **+3.3V In** | Input | +3.3V DC | From ESP32 3V3 pin (`ESP32 X1:2`, supplies R5–R7, LTC4311, and IMU) |
+| **X2:8** | **0V / GND** | Reference | 0V | From ESP32 GND pin (`ESP32 X1:10`, main anchor for System 0V) |
+| **X2:9** | **+5V Out** | Output | +5.0V DC | To ESP32 5V/VIN pin (`ESP32 X1:1`, powered from C1+) |
 | **X2:10** | **SP3232 GND** | Reference | 0V | Bridged internally to X2:8 (TTL ground reference) |
-| **X2:11** | **CSAFE RXD** | Output | 3.3V UART TTL | **GPIO 40** $\leftarrow$ Voltage divider mid-point (R8/R9) |
-| **X2:12** | **CSAFE TXD** | Input | 3.3V UART TTL | **GPIO 17** $\rightarrow$ SP3232 TTL RXD pad |
+| **X2:11** | **CSAFE RXD** | Output | 3.3V UART TTL | **GPIO 40** (`ESP32 X1:8`) $\leftarrow$ Voltage divider mid-point (R8/R9) |
+| **X2:12** | **CSAFE TXD** | Input | 3.3V UART TTL | **GPIO 17** (`ESP32 X1:9`) $\rightarrow$ SP3232 TTL RXD pad |
 
 ---
 
@@ -92,7 +92,7 @@ The board operates across strictly separated power and ground domains:
 ### Speed Pulse (U1 - PC817)
 * **Input Circuit:** Treadmill pin 7 (11.4V idle) $\rightarrow$ **X1:5** $\rightarrow$ **R1 (10 kΩ)** $\rightarrow$ **U1 Pin 1 (Anode)**.
 * **Ground Bridge:** U1 Pin 2 (Cathode) and Pin 3 (Emitter) bridged via bare wire across the 7.62 mm DIP gap $\rightarrow$ routed to System 0V (**X2:8**).
-* **Output Circuit:** Pin 4 (Collector) tied to pull-up **R5 (10 kΩ)** to +3.3V (**X2:7**). The junction routes to **X2:6**, read by **GPIO 3** as an active-low pulse stream.
+* **Output Circuit:** Pin 4 (Collector) tied to pull-up **R5 (10 kΩ)** to +3.3V (**X2:7**). The junction routes to **X2:6**, read by **GPIO 46** (via ESP32 `X1:6`) as an active-low pulse stream (GPIO 3 is reserved for IDC `X3` pin 15 / `O2_6`).
 
 ### Incline Pulse (U2 - PC817)
 * **Input Circuit:** Treadmill pin 11 (4.68V pulsed) $\rightarrow$ **X1:7** $\rightarrow$ **R2 (1 kΩ)** $\rightarrow$ **U2 Pin 1 (Anode)**.
@@ -127,3 +127,27 @@ The board operates across strictly separated power and ground domains:
   * **SDA:** Bridges IMU SDA (**X1:11**), LTC4311 SDA, and ESP32 **GPIO 47** (**X2:2**).
   * **SCL:** Bridges IMU SCL (**X1:10**), LTC4311 SCL, and ESP32 **GPIO 48** (**X2:3**).
 * **Cable Shielding:** Unused conductor pairs in the Cat6 IMU cable are grouped together and tied to System 0V (**X2:8**) to provide a reference ground plane.
+
+---
+
+## 6. ESP32-S3 Board Connectors (X2, X3, X4 & Control Leads)
+
+In addition to **X1** (10-pin terminal block to Interface PCB `X2` above), the ESP32-S3 carrier board uses:
+* **X2 (2-pin terminal block – E-Stop):** `X2:1` = **GPIO 18** (active-low E-Stop input), `X2:2` = **GND**.
+* **X3 (16-pin IDC – TXS0108E level shifters):** `X3:1` = `3V3` (`VCCA`), `X3:2` = `GND`, `X3:3–7` = **GPIO 4, 7, 6, 41, 15** (`O1_0`–`O1_4`), `X3:8` = **GPIO 8** (passive `INPUT` reserve on `TXS 1: A6`), `X3:9–16` = **GPIO 5, 42, 10, 9, 12, 11, 3, 13** (`O2_0`–`O2_7`).
+* **Loose control leads (outside IDC):** `TXS OE` = **GPIO 2**, `MUTE` (CD4066 / TXS) = **GPIO 21**.
+* **X4 (4-pin terminal block – SN74HC4066N 10-pin IDC pass-through, 5V VDD, NC loops: `HIGH`=closed/idle, `LOW`=open/press):** `X4:1` = **GPIO 38** (`Speed -`, SW2 ctrl `2C` pin 5), `X4:2` = **GPIO 39** (`Speed +`, SW1 ctrl `1C` pin 13), `X4:3` = **GPIO 1** (`Incline +`, SW3 ctrl `3C` pin 6), `X4:4` = **GPIO 45** (`Incline -`, SW4 ctrl `4C` pin 12). External 10 kΩ pull-downs hold `GPIO 45` `LOW` during boot before `ConsoleInterface::begin()` drives all four outputs `HIGH`.
+
+### 10-Pin IDC Pass-Through Module (Side Panel <-> Console Mainboard)
+| IDC Pin | Signal | Routing / Connection |
+| :---: | :--- | :--- |
+| **1** | `+5V` | Direct bypass + `SN74HC4066N` pin 14 (`VDD`) |
+| **2** | `GND` | Direct bypass + `SN74HC4066N` pin 7 (`VSS`), ESP32 `GND` (`X1:10` / `X2:2`), ext. 5V `GND` |
+| **3** | `NC / Unused` | Direct bypass |
+| **4** | `Incline +` (NC) | Series cut via `SN74HC4066N` **SW3** (pins 8 & 9, ctrl pin 6 / `3C` <- `X4:3` **GPIO 1**) |
+| **5** | `Stop / Pause` (NC) | Direct bypass (uninterrupted) |
+| **6** | `Speed +` (NC) | Series cut via `SN74HC4066N` **SW1** (pins 1 & 2, ctrl pin 13 / `1C` <- `X4:2` **GPIO 39**) |
+| **7** | `Speed -` (NC) | Series cut via `SN74HC4066N` **SW2** (pins 4 & 3, ctrl pin 5 / `2C` <- `X4:1` **GPIO 38**) |
+| **8** | `Quick Start` | Direct bypass to panel |
+| **9** | `Incline -` (NC) | Series cut via `SN74HC4066N` **SW4** (pins 11 & 10, ctrl pin 12 / `4C` <- `X4:4` **GPIO 45**) |
+| **10** | `E-Stop` | Direct bypass + voltage divider (`10 kΩ` series / `20 kΩ` to GND -> ~3.33V) to ESP32 `X2:1` (**GPIO 18**) |

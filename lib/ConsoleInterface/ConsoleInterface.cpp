@@ -485,7 +485,11 @@ struct ConsoleInterface::Impl {
   }
 
   void pulseRelay(ButtonId b, uint16_t h, uint16_t pa) {
-    gpio_num_t p = (b == ButtonId::SpeedPlus) ? config.pins.speedPlusRelay : config.pins.speedMinusRelay;
+    gpio_num_t p = config.pins.speedPlusRelay;
+    if (b == ButtonId::SpeedMinus) p = config.pins.speedMinusRelay;
+    else if (b == ButtonId::InclinePlus) p = config.pins.inclinePlusSwitch;
+    else if (b == ButtonId::InclineMinus) p = config.pins.inclineMinusSwitch;
+    // SN74HC4066N NC series loop: HIGH = switch closed (idle), LOW = switch open (button press)
     digitalWrite(p, LOW); vTaskDelay(pdMS_TO_TICKS(h)); digitalWrite(p, HIGH); vTaskDelay(pdMS_TO_TICKS(pa));
   }
 
@@ -762,12 +766,15 @@ bool ConsoleInterface::begin(const ConsoleConfig& c, ConsoleExecutionMode mode) 
 
   pinMode(c.pins.txsOe, OUTPUT); digitalWrite(c.pins.txsOe, LOW);
   pinMode(c.pins.muteAll, OUTPUT); digitalWrite(c.pins.muteAll, HIGH);
-  pinMode(c.pins.speedPlusRelay, OUTPUT_OPEN_DRAIN); digitalWrite(c.pins.speedPlusRelay, HIGH);
-  pinMode(c.pins.speedMinusRelay, OUTPUT_OPEN_DRAIN); digitalWrite(c.pins.speedMinusRelay, HIGH);
+  pinMode(c.pins.speedPlusRelay, OUTPUT); digitalWrite(c.pins.speedPlusRelay, HIGH);
+  pinMode(c.pins.speedMinusRelay, OUTPUT); digitalWrite(c.pins.speedMinusRelay, HIGH);
+  pinMode(c.pins.inclinePlusSwitch, OUTPUT); digitalWrite(c.pins.inclinePlusSwitch, HIGH);
+  pinMode(c.pins.inclineMinusSwitch, OUTPUT); digitalWrite(c.pins.inclineMinusSwitch, HIGH);
   pinMode(c.pins.buzzerIn, INPUT_PULLUP);
   pinMode(c.pins.estopIn, INPUT_PULLUP);
   for (int p : c.pins.o1) pinMode(p, INPUT);
   for (int p : c.pins.o2) pinMode(p, INPUT);
+  pinMode(8, INPUT); // Keep reserve line TXS 1: A6 (X3 pin 8) passive
   digitalWrite(c.pins.txsOe, HIGH);
   
   Impl::isrOwner = impl_;
@@ -797,6 +804,8 @@ void ConsoleInterface::end() {
     impl_->releaseOwnership();
     digitalWrite(impl_->config.pins.speedPlusRelay, HIGH);
     digitalWrite(impl_->config.pins.speedMinusRelay, HIGH);
+    digitalWrite(impl_->config.pins.inclinePlusSwitch, HIGH);
+    digitalWrite(impl_->config.pins.inclineMinusSwitch, HIGH);
     if (Impl::isrOwner == impl_) Impl::isrOwner = nullptr;
   }
 

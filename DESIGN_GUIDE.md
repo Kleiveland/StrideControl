@@ -301,15 +301,17 @@ When O1 enters `0x1F`, output O2 `0x00` for the first 1200 microseconds and `0xF
 
 | Signal | ESP32 GPIO | Function / status |
 |---|---:|---|
-| O1 bit 0-4 | 4, 5, 6, 7, 15 | Read-only phase input |
-| O2 bit 0-7 | 41, 42, 8, 9, 10, 11, 12, 13 | Bidirectional O2 data |
+| O1 bit 0-4 | 4, 7, 6, 41, 15 | Read-only phase input (GPIO 8 passive reserve on TXS 1: A6) |
+| O2 bit 0-7 | 5, 42, 10, 9, 12, 11, 3, 13 | Bidirectional O2 data |
 | Shared MUTE | 21 | Active-low isolation of physical O2 sources |
 | TXS0108E OE | 2 | Output enable |
 | Buzzer ACK | 16 | Interrupt-driven closed-loop capture |
-| Speed Sensor | 3 | Isolated pulse input, falling edge |
-| Incline Sensor | 14 | Isolated pulse input |
-| Speed+ Relay | 39 | Solid-state or relay output, active low |
-| Speed- Relay | 38 | Solid-state or relay output, active low |
+| Speed Sensor | 46 | Isolated pulse input, falling edge (external 10 kΩ pull-up $R_5$) |
+| Incline Sensor | 14 | Isolated pulse input (X1:5) |
+| Speed+ Switch (SN74HC4066N SW1) | 39 | X4:2, NC loop: HIGH=closed/idle, LOW=open/press |
+| Speed- Switch (SN74HC4066N SW2) | 38 | X4:1, NC loop: HIGH=closed/idle, LOW=open/press |
+| Incline+ Switch (SN74HC4066N SW3) | 1 | X4:3, NC loop: HIGH=closed/idle, LOW=open/press |
+| Incline- Switch (SN74HC4066N SW4) | 45 | X4:4, NC loop: HIGH=closed/idle, LOW=open/press (ext. 10k pull-down for boot) |
 | CSAFE TX / RX | 17 / 40 | 9600 baud serial interface |
 | I2C SDA / SCL | 47 / 48 | LSM6DSOX IMU and cadence |
 | E-Stop Input | 18 | Active-low hardware line. Polled atomically by ConsoleInterface::isEmergencyStopActive() |
@@ -967,14 +969,31 @@ The console Man-in-the-Middle (MitM) interface provides fail-passive pass-throug
   - A 10 kΩ pull-up resistor (**R2**) to 5V holds the MUTE control line HIGH during unpowered or boot states, forcing all 8 analog switches CLOSED. The original console retains 100% normal, uninterrupted operation.
   - Driving GPIO 21 LOW actively isolates the console panel, enabling atomic O2 injection downstream from IC2 towards the motor controller.
 
-### 9.3 Speed Adjustment Relays (Speed+ & Speed−)
-Fractional speed trimming uses independent active-low switching outputs, physically isolated from the numeric O2 bus:
-- **Speed+ Output:** Driven via **GPIO 39** (active low, 80 ms hold / 80 ms pause).
-- **Speed− Output:** Driven via **GPIO 38** (active low, 80 ms hold / 80 ms pause).
-- Relays actuate only after numeric O2 macro confirmation and a 150 ms bus-settling period.
+### 9.3 Speed & Incline Adjustment Switches (10-Pin IDC Pass-Through & SN74HC4066N on X4)
+Fractional speed trimming and incline stepping use a **10-pin IDC pass-through module** inserted between the side panel and the console mainboard, built around an **SN74HC4066N** quad bilateral switch (`VDD = +5V` from IDC pin 1, `VSS = GND` from IDC pin 2). Because the console's side-panel switches are **Normally Closed (NC)** series loops, all four control GPIOs are held **`HIGH` at idle** (switches closed, loops intact) and pulsed **`LOW` on button press** (opening the series loop). External 10 kΩ pull-downs on the board keep `GPIO 45` safely `LOW` during boot before `ConsoleInterface::begin()` drives all four outputs `HIGH`:
+
+- **Speed− (`X4:1` -> SW2, pins 4 & 3, ctrl pin 5 / `2C`):** Driven via **GPIO 38** (80 ms `LOW` pulse / 80 ms `HIGH` pause).
+- **Speed+ (`X4:2` -> SW1, pins 1 & 2, ctrl pin 13 / `1C`):** Driven via **GPIO 39** (80 ms `LOW` pulse / 80 ms `HIGH` pause).
+- **Incline+ (`X4:3` -> SW3, pins 8 & 9, ctrl pin 6 / `3C`):** Driven via **GPIO 1**.
+- **Incline− (`X4:4` -> SW4, pins 11 & 10, ctrl pin 12 / `4C`):** Driven via **GPIO 45**.
+- Switches actuate only after numeric O2 macro confirmation and a 150 ms bus-settling period.
+
+#### 10-Pin IDC Pass-Through Pinout (Side Panel <-> Mainboard)
+| IDC Pin | Signal | Type | Routing / Connection |
+|:---:|:---|:---|:---|
+| **1** | `+5V` | Power | Direct bypass + `SN74HC4066N` pin 14 (`VDD`) |
+| **2** | `GND` | Ground | Direct bypass + `SN74HC4066N` pin 7 (`VSS`), ESP32 `GND` (`X1:10` / `X2:2`), ext. 5V `GND` |
+| **3** | `NC / Unused` | — | Direct bypass |
+| **4** | `Incline +` | NC loop | Series cut through `SN74HC4066N` **SW3** (pins 8 & 9, ctrl pin 6 / `3C` <- `X4:3` **GPIO 1**) |
+| **5** | `Stop / Pause` | NC loop | Direct bypass (must remain uninterrupted; opening pauses/stops treadmill) |
+| **6** | `Speed +` | NC loop | Series cut through `SN74HC4066N` **SW1** (pins 1 & 2, ctrl pin 13 / `1C` <- `X4:2` **GPIO 39**) |
+| **7** | `Speed -` | NC loop | Series cut through `SN74HC4066N` **SW2** (pins 4 & 3, ctrl pin 5 / `2C` <- `X4:1` **GPIO 38**) |
+| **8** | `Quick Start` | NO / Panel | Direct bypass to panel |
+| **9** | `Incline -` | NC loop | Series cut through `SN74HC4066N` **SW4** (pins 11 & 10, ctrl pin 12 / `4C` <- `X4:4` **GPIO 45**) |
+| **10** | `E-Stop` | Safety | Direct bypass + voltage divider (`10 kΩ` series / `20 kΩ` to GND -> ~3.33V) to ESP32 `X2:1` (**GPIO 18**) |
 
 ### 9.4 Sensor & Buzzer Isolation (3× PC817)
-- **U1 (Speed Sensor):** Treadmill cable pin 7 (11.4 V idle) through $R_1 = 10\text{ k}\Omega$ into U1 pin 1 (Anode). Pins 2 (Cathode) and 3 (Emitter) bridged directly to System 0V. Pin 4 (Collector) pulled up via $R_5 = 10\text{ k}\Omega$ to +3.3V $\rightarrow$ **GPIO 3** (active-low pulse train).
+- **U1 (Speed Sensor):** Treadmill cable pin 7 (11.4 V idle) through $R_1 = 10\text{ k}\Omega$ into U1 pin 1 (Anode). Pins 2 (Cathode) and 3 (Emitter) bridged directly to System 0V. Pin 4 (Collector) pulled up via $R_5 = 10\text{ k}\Omega$ to +3.3V $\rightarrow$ **GPIO 46** via `ESP32 X1:6` (active-low pulse train).
 - **U2 (Incline Sensor):** Treadmill cable pin 11 (4.68 V pulse) through $R_2 = 1\text{ k}\Omega$ into U2 pin 1 (Anode). Pins 2 and 3 bridged to System 0V. Pin 4 (Collector) pulled up via $R_6 = 10\text{ k}\Omega$ to +3.3V $\rightarrow$ **GPIO 14** (active-low pulse train).
 - **U3 (Buzzer Detection):** Treadmill buzzer (+) through $R_3 + R_4 = 440\text{ }\Omega$ ($2 \times 220\text{ }\Omega$) into U3 pin 1 (Anode). Treadmill buzzer (−) return connects directly to U3 pin 2 (Cathode) and is kept fully floating from System 0V to accommodate low-side switching. Pin 3 (Emitter) tied to System 0V. Pin 4 (Collector) pulled up via $R_7 = 10\text{ k}\Omega$ to +3.3V $\rightarrow$ **GPIO 16** (active-low ACK capture).
 
@@ -1022,8 +1041,8 @@ Fractional speed trimming uses independent active-low switching outputs, physica
 | **X2:2** | I²C SDA | 3.3V CMOS | **GPIO 47** |
 | **X2:3** | I²C SCL | 3.3V CMOS | **GPIO 48** |
 | **X2:4** | Buzzer Out | 3.3V active-low | **GPIO 16** (from U3:4 / $R_7$) |
-| **X2:5** | Incline Out | 3.3V active-low | **GPIO 14** (from U2:4 / $R_6$) |
-| **X2:6** | Speed Out | 3.3V active-low | **GPIO 3** (from U1:4 / $R_5$) |
+| **X2:5** | Incline Out | 3.3V active-low | **GPIO 14** (from U2:4 / $R_6$, via X1:5) |
+| **X2:6** | Speed Out | 3.3V active-low | **GPIO 46** (from U1:4 / $R_5$, via X1:6) |
 | **X2:7** | +3.3V In | +3.3V DC | From ESP32 3V3 pin |
 | **X2:8** | 0V / GND | 0V | From ESP32 GND pin (System 0V anchor) |
 | **X2:9** | +5V Out | +5.0V DC | To ESP32 5V/VIN pin (from $C_1+$) |
@@ -1031,7 +1050,14 @@ Fractional speed trimming uses independent active-low switching outputs, physica
 | **X2:11** | CSAFE RXD | 3.3V UART | **GPIO 40** (from $R_8/R_9$ divider) |
 | **X2:12** | CSAFE TXD | 3.3V UART | **GPIO 17** (to SP3232 TTL RXD) |
 
-### 9.9 Future Improvements
+### 9.9 ESP32-S3 Carrier Board Connectors (Verified)
+- **X1 (10-pin -> Interface PCB X2):** `X1:1` 5V/VIN (`X2:9`), `X1:2` 3V3 (`X2:7`), `X1:3` GPIO 47 SDA (`X2:2`), `X1:4` GPIO 48 SCL (`X2:3`), `X1:5` GPIO 14 Incline (`X2:5`), `X1:6` GPIO 46 Speed (`X2:6`), `X1:7` GPIO 16 Buzzer (`X2:4`), `X1:8` GPIO 40 CSAFE RX (`X2:11`), `X1:9` GPIO 17 CSAFE TX (`X2:12`), `X1:10` GND (`X2:8`).
+- **X2 (2-pin -> E-Stop):** `X2:1` GPIO 18 (active-low), `X2:2` GND.
+- **X3 (16-pin IDC -> TXS0108E):** `X3:1` 3V3 (`VCCA`), `X3:2` GND, `X3:3–7` GPIO 4, 7, 6, 41, 15 (`O1_0`–`O1_4`), `X3:8` GPIO 8 (passive `INPUT` reserve on `TXS 1: A6`), `X3:9–16` GPIO 5, 42, 10, 9, 12, 11, 3, 13 (`O2_0`–`O2_7`).
+- **Loose control leads:** `TXS OE` = GPIO 2, `MUTE` = GPIO 21.
+- **X4 (4-pin -> SN74HC4066N on 10-pin IDC, 5V VDD, NC loop: HIGH=idle, LOW=press):** `X4:1` GPIO 38 (`Speed -`), `X4:2` GPIO 39 (`Speed +`), `X4:3` GPIO 1 (`Incline +`), `X4:4` GPIO 45 (`Incline -`).
+
+### 9.10 Future Improvements
 - Replace Speed+/− relays with a deterministic solid-state solution (e.g., PhotoMOS or opto-isolated open-drain FETs).
 - Evaluate future active Incline+/− outputs with hardware interlocks.
 - Evaluate replacing bidirectional level shifters (TXS0108E) with unidirectional buffers/Schmitt triggers for increased noise immunity.

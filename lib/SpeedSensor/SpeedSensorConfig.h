@@ -4,7 +4,7 @@
 namespace stridecontrol {
 
 struct SpeedSensorConfig {
-  gpio_num_t inputPin = GPIO_NUM_3;
+  gpio_num_t inputPin = GPIO_NUM_46;
   bool useInternalPullup = false;
   uint32_t glitchRejectUs = 300;
   uint32_t pulseLockoutUs = 2000;

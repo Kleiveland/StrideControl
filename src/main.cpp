@@ -348,13 +348,13 @@ void setup() {
     // 4. Initialize Sensors & Subsystem Orchestration
     s_console.begin();
 
-    // Configure SpeedSensor per DESIGN_GUIDE.md §4.3 (integrated GPIO allocation): GPIO 3
+    // Configure SpeedSensor per DESIGN_GUIDE.md §4.3 (integrated GPIO allocation): GPIO 46
     const stridecontrol::SpeedConfig spdCfg = stridecontrol::SettingsService::instance().getSpeedConfig();
     s_speedCalibration.setConfiguration(spdCfg);
 
     stridecontrol::SpeedSensorConfig speedConfig;
-    speedConfig.inputPin = GPIO_NUM_3;
-    speedConfig.useInternalPullup = true;
+    speedConfig.inputPin = GPIO_NUM_46;
+    speedConfig.useInternalPullup = false;
     speedConfig.kmhPerHz = spdCfg.kmhPerHz;
     speedConfig.calibrationFactor = spdCfg.sensorCalibrationFactor;
     const bool speedOk = s_speedSensor.begin(speedConfig);

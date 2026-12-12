@@ -26,10 +26,12 @@ struct ConsolePins {
   gpio_num_t muteAll = GPIO_NUM_21;
   gpio_num_t estopIn = GPIO_NUM_18;
   gpio_num_t buzzerIn = GPIO_NUM_16;
-  gpio_num_t speedPlusRelay = GPIO_NUM_39;
-  gpio_num_t speedMinusRelay = GPIO_NUM_38;
-  int o1[5] = {4, 5, 6, 7, 15};
-  int o2[8] = {41, 42, 8, 9, 10, 11, 12, 13};
+  gpio_num_t speedPlusRelay = GPIO_NUM_39;     // SN74HC4066N SW1 (X4:2), NC loop: HIGH=closed/idle, LOW=open/press
+  gpio_num_t speedMinusRelay = GPIO_NUM_38;    // SN74HC4066N SW2 (X4:1), NC loop: HIGH=closed/idle, LOW=open/press
+  gpio_num_t inclinePlusSwitch = GPIO_NUM_1;   // SN74HC4066N SW3 (X4:3), NC loop: HIGH=closed/idle, LOW=open/press
+  gpio_num_t inclineMinusSwitch = GPIO_NUM_45; // SN74HC4066N SW4 (X4:4), NC loop: HIGH=closed/idle, LOW=open/press
+  int o1[5] = {4, 7, 6, 41, 15};
+  int o2[8] = {5, 42, 10, 9, 12, 11, 3, 13};
 };
 
 struct ConsoleTiming {
