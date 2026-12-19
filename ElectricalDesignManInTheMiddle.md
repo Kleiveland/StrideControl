@@ -135,8 +135,8 @@ The board operates across strictly separated power and ground domains:
 In addition to **X1** (10-pin terminal block to Interface PCB `X2` above), the ESP32-S3 carrier board uses:
 * **X2 (2-pin terminal block – E-Stop):** `X2:1` = **GPIO 18** (active-low E-Stop input), `X2:2` = **GND**.
 * **X3 (16-pin IDC – TXS0108E level shifters):** `X3:1` = `3V3` (`VCCA`), `X3:2` = `GND`, `X3:3–7` = **GPIO 4, 7, 6, 41, 15** (`O1_0`–`O1_4`), `X3:8` = **GPIO 8** (passive `INPUT` reserve on `TXS 1: A6`), `X3:9–16` = **GPIO 5, 42, 10, 9, 12, 11, 3, 13** (`O2_0`–`O2_7`).
-* **Loose control leads (outside IDC):** `TXS OE` = **GPIO 2**, `MUTE` (CD4066 / TXS) = **GPIO 21**.
-* **X4 (4-pin terminal block – SN74HC4066N 10-pin IDC pass-through, 5V VDD, NC loops: `HIGH`=closed/idle, `LOW`=open/press):** `X4:1` = **GPIO 38** (`Speed -`, SW2 ctrl `2C` pin 5), `X4:2` = **GPIO 39** (`Speed +`, SW1 ctrl `1C` pin 13), `X4:3` = **GPIO 1** (`Incline +`, SW3 ctrl `3C` pin 6), `X4:4` = **GPIO 45** (`Incline -`, SW4 ctrl `4C` pin 12). External 10 kΩ pull-downs hold `GPIO 45` `LOW` during boot before `ConsoleInterface::begin()` drives all four outputs `HIGH`.
+* **Loose control leads (outside IDC):** **X5** (`MUTE` / `muteAll`, CD4066 / TXS) = **GPIO 45**, **X6** (`TXS OE`) = **GPIO 2**.
+* **X4 (4-pin terminal block – SN74HC4066N 10-pin IDC pass-through, 5V VDD, NC loops: `HIGH`=closed/idle, `LOW`=open/press):** `X4:1` = **GPIO 38** (`Speed -`, SW2 ctrl `2C` pin 5), `X4:2` = **GPIO 39** (`Speed +`, SW1 ctrl `1C` pin 13), `X4:3` = **GPIO 1** (`Incline +`, SW3 ctrl `3C` pin 6), `X4:4` = **GPIO 21** (`Incline -`, SW4 ctrl `4C` pin 12).
 
 ### 10-Pin IDC Pass-Through Module (Side Panel <-> Console Mainboard)
 | IDC Pin | Signal | Routing / Connection |
@@ -149,5 +149,5 @@ In addition to **X1** (10-pin terminal block to Interface PCB `X2` above), the E
 | **6** | `Speed +` (NC) | Series cut via `SN74HC4066N` **SW1** (pins 1 & 2, ctrl pin 13 / `1C` <- `X4:2` **GPIO 39**) |
 | **7** | `Speed -` (NC) | Series cut via `SN74HC4066N` **SW2** (pins 4 & 3, ctrl pin 5 / `2C` <- `X4:1` **GPIO 38**) |
 | **8** | `Quick Start` | Direct bypass to panel |
-| **9** | `Incline -` (NC) | Series cut via `SN74HC4066N` **SW4** (pins 11 & 10, ctrl pin 12 / `4C` <- `X4:4` **GPIO 45**) |
+| **9** | `Incline -` (NC) | Series cut via `SN74HC4066N` **SW4** (pins 11 & 10, ctrl pin 12 / `4C` <- `X4:4` **GPIO 21**) |
 | **10** | `E-Stop` | Direct bypass + voltage divider (`10 kΩ` series / `20 kΩ` to GND -> ~3.33V) to ESP32 `X2:1` (**GPIO 18**) |

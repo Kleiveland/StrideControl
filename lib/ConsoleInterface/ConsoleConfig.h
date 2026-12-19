@@ -22,33 +22,33 @@ struct ButtonMapping {
 };
 
 struct ConsolePins {
-  gpio_num_t txsOe = GPIO_NUM_2;
-  gpio_num_t muteAll = GPIO_NUM_21;
+  gpio_num_t txsOe = GPIO_NUM_2;               // X6 loose control lead (TXS0108E OE)
+  gpio_num_t muteAll = GPIO_NUM_45;            // X5 loose control lead (MUTE via TXS 1: A8->B8)
   gpio_num_t estopIn = GPIO_NUM_18;
   gpio_num_t buzzerIn = GPIO_NUM_16;
   gpio_num_t speedPlusRelay = GPIO_NUM_39;     // SN74HC4066N SW1 (X4:2), NC loop: HIGH=closed/idle, LOW=open/press
   gpio_num_t speedMinusRelay = GPIO_NUM_38;    // SN74HC4066N SW2 (X4:1), NC loop: HIGH=closed/idle, LOW=open/press
   gpio_num_t inclinePlusSwitch = GPIO_NUM_1;   // SN74HC4066N SW3 (X4:3), NC loop: HIGH=closed/idle, LOW=open/press
-  gpio_num_t inclineMinusSwitch = GPIO_NUM_45; // SN74HC4066N SW4 (X4:4), NC loop: HIGH=closed/idle, LOW=open/press
-  int o1[5] = {4, 7, 6, 41, 15};
+  gpio_num_t inclineMinusSwitch = GPIO_NUM_21; // SN74HC4066N SW4 (X4:4), NC loop: HIGH=closed/idle, LOW=open/press
+  int o1[5] = {7, 6, 41, 15, 8};
   int o2[8] = {5, 42, 10, 9, 12, 11, 3, 13};
 };
 
 struct ConsoleTiming {
   // Siffer timing basert på V5.6.2 analysen
   uint16_t digitHoldMs = 82;
-  uint16_t firstDigitHoldMs = 82;
-  uint16_t digitPauseMs = 150;
-  uint16_t firstDigitPauseMs = 150;
-  uint16_t instantHoldMs = 200;
-  uint16_t postInstantPauseMs = 250;
-  uint16_t preEnterPauseMs = 200;
+  uint16_t firstDigitHoldMs = 120;
+  uint16_t digitPauseMs = 50;
+  uint16_t firstDigitPauseMs = 50;
+  uint16_t instantHoldMs = 50;
+  uint16_t postInstantPauseMs = 100;
+  uint16_t preEnterPauseMs = 50;
   uint16_t enterHoldMs = 82;
   uint16_t enterPauseMs = 50;
   uint16_t clearHoldMs = 82;
   uint16_t postClearPauseMs = 300;
-  uint16_t relayHoldMs = 80;
-  uint16_t relayPauseMs = 80;
+  uint16_t relayHoldMs = 50;
+  uint16_t relayPauseMs = 35;
   uint16_t busToRelayDelayMs = 150;
   
   // ACK og Recovery timing

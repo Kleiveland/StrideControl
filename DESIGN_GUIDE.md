@@ -303,15 +303,15 @@ When O1 enters `0x1F`, output O2 `0x00` for the first 1200 microseconds and `0xF
 |---|---:|---|
 | O1 bit 0-4 | 4, 7, 6, 41, 15 | Read-only phase input (GPIO 8 passive reserve on TXS 1: A6) |
 | O2 bit 0-7 | 5, 42, 10, 9, 12, 11, 3, 13 | Bidirectional O2 data |
-| Shared MUTE | 21 | Active-low isolation of physical O2 sources |
-| TXS0108E OE | 2 | Output enable |
+| Shared MUTE (X5) | 45 | Active-low isolation of physical O2 sources |
+| TXS0108E OE (X6) | 2 | Output enable |
 | Buzzer ACK | 16 | Interrupt-driven closed-loop capture |
 | Speed Sensor | 46 | Isolated pulse input, falling edge (external 10 kΩ pull-up $R_5$) |
 | Incline Sensor | 14 | Isolated pulse input (X1:5) |
 | Speed+ Switch (SN74HC4066N SW1) | 39 | X4:2, NC loop: HIGH=closed/idle, LOW=open/press |
 | Speed- Switch (SN74HC4066N SW2) | 38 | X4:1, NC loop: HIGH=closed/idle, LOW=open/press |
 | Incline+ Switch (SN74HC4066N SW3) | 1 | X4:3, NC loop: HIGH=closed/idle, LOW=open/press |
-| Incline- Switch (SN74HC4066N SW4) | 45 | X4:4, NC loop: HIGH=closed/idle, LOW=open/press (ext. 10k pull-down for boot) |
+| Incline- Switch (SN74HC4066N SW4) | 21 | X4:4, NC loop: HIGH=closed/idle, LOW=open/press |
 | CSAFE TX / RX | 17 / 40 | 9600 baud serial interface |
 | I2C SDA / SCL | 47 / 48 | LSM6DSOX IMU and cadence |
 | E-Stop Input | 18 | Active-low hardware line. Polled atomically by ConsoleInterface::isEmergencyStopActive() |
@@ -961,13 +961,13 @@ The console Man-in-the-Middle (MitM) interface provides fail-passive pass-throug
 
 - **Latch-up & Boot Protection (R1 & OE):**
   - Two TXS0108E level shifters (IC1 for O1 scanning + MUTE, IC2 for O2 injection).
-  - ESP32 GPIO 2 drives both `OE` pins.
+  - ESP32 GPIO 2 (**X6**) drives both `OE` pins.
   - A 10 kΩ pull-down resistor (**R1**) to GND holds `OE` LOW while the ESP32 is unpowered or booting, keeping all level-shifter lines in high-impedance (High-Z) mode to prevent silicon latch-up when the 5V console rail energizes first.
 - **Fail-Safe MUTE Gate (R2 & 2× CD4066B):**
   - Two quad bilateral analog switches: **IC3** (O2 bits 0–3) and **IC4** (O2 bits 4–7).
-  - ESP32 GPIO 21 drives MUTE via IC1 channel A8 $\rightarrow$ B8.
+  - ESP32 GPIO 45 (**X5**) drives MUTE via IC1 channel A8 $\rightarrow$ B8.
   - A 10 kΩ pull-up resistor (**R2**) to 5V holds the MUTE control line HIGH during unpowered or boot states, forcing all 8 analog switches CLOSED. The original console retains 100% normal, uninterrupted operation.
-  - Driving GPIO 21 LOW actively isolates the console panel, enabling atomic O2 injection downstream from IC2 towards the motor controller.
+  - Driving GPIO 45 LOW actively isolates the console panel, enabling atomic O2 injection downstream from IC2 towards the motor controller.
 
 ### 9.3 Speed & Incline Adjustment Switches (10-Pin IDC Pass-Through & SN74HC4066N on X4)
 Fractional speed trimming and incline stepping use a **10-pin IDC pass-through module** inserted between the side panel and the console mainboard, built around an **SN74HC4066N** quad bilateral switch (`VDD = +5V` from IDC pin 1, `VSS = GND` from IDC pin 2). Because the console's side-panel switches are **Normally Closed (NC)** series loops, all four control GPIOs are held **`HIGH` at idle** (switches closed, loops intact) and pulsed **`LOW` on button press** (opening the series loop). External 10 kΩ pull-downs on the board keep `GPIO 45` safely `LOW` during boot before `ConsoleInterface::begin()` drives all four outputs `HIGH`:
@@ -975,7 +975,7 @@ Fractional speed trimming and incline stepping use a **10-pin IDC pass-through m
 - **Speed− (`X4:1` -> SW2, pins 4 & 3, ctrl pin 5 / `2C`):** Driven via **GPIO 38** (80 ms `LOW` pulse / 80 ms `HIGH` pause).
 - **Speed+ (`X4:2` -> SW1, pins 1 & 2, ctrl pin 13 / `1C`):** Driven via **GPIO 39** (80 ms `LOW` pulse / 80 ms `HIGH` pause).
 - **Incline+ (`X4:3` -> SW3, pins 8 & 9, ctrl pin 6 / `3C`):** Driven via **GPIO 1**.
-- **Incline− (`X4:4` -> SW4, pins 11 & 10, ctrl pin 12 / `4C`):** Driven via **GPIO 45**.
+- **Incline− (`X4:4` -> SW4, pins 11 & 10, ctrl pin 12 / `4C`):** Driven via **GPIO 21**.
 - Switches actuate only after numeric O2 macro confirmation and a 150 ms bus-settling period.
 
 #### 10-Pin IDC Pass-Through Pinout (Side Panel <-> Mainboard)
@@ -989,7 +989,7 @@ Fractional speed trimming and incline stepping use a **10-pin IDC pass-through m
 | **6** | `Speed +` | NC loop | Series cut through `SN74HC4066N` **SW1** (pins 1 & 2, ctrl pin 13 / `1C` <- `X4:2` **GPIO 39**) |
 | **7** | `Speed -` | NC loop | Series cut through `SN74HC4066N` **SW2** (pins 4 & 3, ctrl pin 5 / `2C` <- `X4:1` **GPIO 38**) |
 | **8** | `Quick Start` | NO / Panel | Direct bypass to panel |
-| **9** | `Incline -` | NC loop | Series cut through `SN74HC4066N` **SW4** (pins 11 & 10, ctrl pin 12 / `4C` <- `X4:4` **GPIO 45**) |
+| **9** | `Incline -` | NC loop | Series cut through `SN74HC4066N` **SW4** (pins 11 & 10, ctrl pin 12 / `4C` <- `X4:4` **GPIO 21**) |
 | **10** | `E-Stop` | Safety | Direct bypass + voltage divider (`10 kΩ` series / `20 kΩ` to GND -> ~3.33V) to ESP32 `X2:1` (**GPIO 18**) |
 
 ### 9.4 Sensor & Buzzer Isolation (3× PC817)
@@ -1054,8 +1054,8 @@ Fractional speed trimming and incline stepping use a **10-pin IDC pass-through m
 - **X1 (10-pin -> Interface PCB X2):** `X1:1` 5V/VIN (`X2:9`), `X1:2` 3V3 (`X2:7`), `X1:3` GPIO 47 SDA (`X2:2`), `X1:4` GPIO 48 SCL (`X2:3`), `X1:5` GPIO 14 Incline (`X2:5`), `X1:6` GPIO 46 Speed (`X2:6`), `X1:7` GPIO 16 Buzzer (`X2:4`), `X1:8` GPIO 40 CSAFE RX (`X2:11`), `X1:9` GPIO 17 CSAFE TX (`X2:12`), `X1:10` GND (`X2:8`).
 - **X2 (2-pin -> E-Stop):** `X2:1` GPIO 18 (active-low), `X2:2` GND.
 - **X3 (16-pin IDC -> TXS0108E):** `X3:1` 3V3 (`VCCA`), `X3:2` GND, `X3:3–7` GPIO 4, 7, 6, 41, 15 (`O1_0`–`O1_4`), `X3:8` GPIO 8 (passive `INPUT` reserve on `TXS 1: A6`), `X3:9–16` GPIO 5, 42, 10, 9, 12, 11, 3, 13 (`O2_0`–`O2_7`).
-- **Loose control leads:** `TXS OE` = GPIO 2, `MUTE` = GPIO 21.
-- **X4 (4-pin -> SN74HC4066N on 10-pin IDC, 5V VDD, NC loop: HIGH=idle, LOW=press):** `X4:1` GPIO 38 (`Speed -`), `X4:2` GPIO 39 (`Speed +`), `X4:3` GPIO 1 (`Incline +`), `X4:4` GPIO 45 (`Incline -`).
+- **Loose control leads:** **X5** (`MUTE` / `muteAll`) = GPIO 45, **X6** (`TXS OE`) = GPIO 2.
+- **X4 (4-pin -> SN74HC4066N on 10-pin IDC, 5V VDD, NC loop: HIGH=idle, LOW=press):** `X4:1` GPIO 38 (`Speed -`), `X4:2` GPIO 39 (`Speed +`), `X4:3` GPIO 1 (`Incline +`), `X4:4` GPIO 21 (`Incline -`).
 
 ### 9.10 Future Improvements
 - Replace Speed+/− relays with a deterministic solid-state solution (e.g., PhotoMOS or opto-isolated open-drain FETs).

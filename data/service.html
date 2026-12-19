@@ -35,7 +35,48 @@ header{height:66px;border-bottom:1px solid #1f2328;display:flex;align-items:cent
 <div class="app">
 <header><div class="brand"><b>StrideControl</b><span>/ Service Console</span></div><div class="header-right"><a href="/" target="_blank" style="color:var(--blue);text-decoration:none;font-weight:600;font-size:13px;margin-right:8px">&rarr; Økter (Index)</a><a href="/tablet.html" target="_blank" style="color:var(--blue);text-decoration:none;font-weight:600;font-size:13px;margin-right:8px">&rarr; Tablet</a><a href="/simulator.html" target="_blank" style="color:var(--blue);text-decoration:none;font-weight:600;font-size:13px;margin-right:12px">&rarr; Simulator</a><span class="connected" id="connectionStatus">ESP32 tilkoblet</span></div></header>
 <div class="machinebar"><div><span>Maskin</span><b id="machineName">Sportsmaster T610</b></div><div><span>Sist lagret</span><b id="lastSavedAt">Ikke lagret i denne økten</b></div><div><span>Lagringsstatus</span><b id="storageStatus" class="good">Oppsett lastet</b></div></div>
-<nav class="nav"><button class="active" data-page="overview" onclick="showPage('overview')">Oversikt og test</button><button data-page="calibration" onclick="showPage('calibration')">Kalibrering</button><button data-page="maintenance" onclick="showPage('maintenance')">Vedlikehold</button><button data-page="profiles" onclick="showPage('profiles')">Brukerprofiler</button><button data-page="backup" onclick="showPage('backup')">Backup</button><button data-page="advanced" onclick="showPage('advanced')">Avansert</button></nav>
+<nav class="nav"><button class="active" data-page="overview" onclick="showPage('overview')">Oversikt og test</button><button data-page="hardware" onclick="showPage('hardware')">Hardware</button><button data-page="calibration" onclick="showPage('calibration')">Kalibrering</button><button data-page="maintenance" onclick="showPage('maintenance')">Vedlikehold</button><button data-page="profiles" onclick="showPage('profiles')">Brukerprofiler</button><button data-page="backup" onclick="showPage('backup')">Backup</button><button data-page="advanced" onclick="showPage('advanced')">Avansert</button></nav>
+
+<section class="page" id="page-hardware">
+<div class="page-title"><div><h1>Hardware Commissioning (Parallell test)</h1></div></div>
+<div class="main">
+  <div class="section"><div class="section-head"><div><h2>1. Sensorer &amp; Grensesnitt (X1 / X2)</h2><p>Rå GPIO-nivåer (0/1) og antall flanker (toggles) i et 5 ms vindu — helt uavhengig av øktlogikk.</p></div><div style="display:flex;gap:8px"><button class="btn" id="hw-poll-btn" onclick="toggleHwPoll()">Pause auto-poll</button><button class="btn" onclick="pollHardware()">Oppdater nå</button></div></div>
+    <div class="signals">
+      <div class="signal"><label>Speed (GPIO 46 / X1:6)</label><b id="hw-spd-lvl" class="mono">-</b><small id="hw-spd-meta">-</small></div>
+      <div class="signal"><label>Incline (GPIO 14 / X1:5)</label><b id="hw-inc-lvl" class="mono">-</b><small id="hw-inc-meta">-</small></div>
+      <div class="signal"><label>Buzzer (GPIO 16 / X1:7)</label><b id="hw-buz-lvl" class="mono">-</b><small id="hw-buz-meta">-</small></div>
+      <div class="signal"><label>E-Stop (GPIO 18 / X2:1)</label><b id="hw-est-lvl" class="mono">-</b><small id="hw-est-meta">-</small></div>
+      <div class="signal"><label>CSAFE (GPIO 17/40)</label><b id="hw-csafe" class="mono">-</b><small id="hw-csafe-meta">-</small></div>
+      <div class="signal"><label>IMU / Runner (GPIO 47/48)</label><b id="hw-imu" class="mono">-</b><small id="hw-imu-meta">-</small></div>
+    </div>
+  </div>
+  <div class="section"><div class="section-head"><div><h2>2. O1 / O2-buss (X3) &amp; Styreledninger (X5 / X6)</h2><p>Viser rå nivå (0/1) og antall overganger i 15 ms. Aktiv skanning gir toggles &gt; 0.</p></div></div>
+    <div id="hw-ctrl" class="mono" style="margin-bottom:10px;font-size:13px">Laster…</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+      <div><h3 style="margin:0 0 8px;font-size:13px">O1-buss (X3:3–7)</h3><div id="hw-o1" class="mono" style="font-size:13px;line-height:1.7"></div></div>
+      <div><h3 style="margin:0 0 8px;font-size:13px">O2-buss (X3:9–16)</h3><div id="hw-o2" class="mono" style="font-size:13px;line-height:1.7"></div></div>
+    </div>
+  </div>
+  <div class="section"><div class="section-head"><div><h2>3. X4 Knappeutganger (SN74HC4066N, NC-sløyfer)</h2><p>Hvile = HIGH (1). Testknappene sender én isolert 80 ms LOW-puls direkte på valgt GPIO.</p></div></div>
+    <div id="hw-x4-state" class="mono" style="margin-bottom:10px;font-size:13px">Laster…</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <button class="btn" onclick="hwPulse('speed_minus')">Puls Speed − (GPIO 38 / X4:1)</button>
+      <button class="btn" onclick="hwPulse('speed_plus')">Puls Speed + (GPIO 39 / X4:2)</button>
+      <button class="btn" onclick="hwPulse('incline_plus')">Puls Incline + (GPIO 1 / X4:3)</button>
+      <button class="btn" onclick="hwPulse('incline_minus')">Puls Incline − (GPIO 21 / X4:4)</button>
+    </div>
+    <div id="hw-pulse-res" class="mono" style="margin-top:8px;font-size:12px;color:var(--muted)"></div>
+  </div>
+  <div class="section"><div class="section-head"><div><h2>4. Dypdiagnostikk (On-Demand)</h2><p>Kjøres kun når du trykker — påvirker ikke løpende styring.</p></div></div>
+    <div id="hw-last-btn" class="mono" style="margin-bottom:10px;font-size:13px">Siste fysiske knapp: -</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <button class="btn" onclick="hwCapture()">Fang O1/O2-mønster (40 ms)</button>
+      <button class="btn" onclick="hwI2cScan()">Skann I²C-buss (IMU)</button>
+    </div>
+    <pre id="hw-diag-out" class="mono" style="background:#f6f8fa;border:1px solid var(--line);padding:10px;font-size:12px;max-height:280px;overflow:auto;margin:0;white-space:pre-wrap">Trykk en knapp over for å kjøre test…</pre>
+  </div>
+</div>
+</section>
 
 <section class="page active" id="page-overview">
 <div class="page-title"><div><h1>Oversikt og test</h1></div></div>
@@ -114,7 +155,64 @@ function maintenanceDateValue(){const value=$('lastLubricationDateInput').value;
 function renderMaintenance(){const totalH=finiteNumberValue('editTotalHours')??0,totalKm=finiteNumberValue('editTotalKm')??0,intervalH=Math.max(1,finiteNumberValue('lubricationHours')||50),intervalDays=Math.max(1,finiteNumberValue('lubricationDays')||60),lastDate=maintenanceDateValue(),serviceH=finiteNumberValue('lubricationHoursAtService'),configured=!!lastDate&&serviceH!==null&&serviceH>=0&&serviceH<=totalH,now=new Date(),elapsedDays=configured?Math.max(0,Math.floor((now-lastDate)/86400000)):null,hoursSince=configured?Math.max(0,totalH-serviceH):null,remainingH=configured?Math.max(0,intervalH-hoursSince):null,remainingDays=configured?Math.max(0,intervalDays-elapsedDays):null,due=configured&&(hoursSince>=intervalH||elapsedDays>=intervalDays);maintenance.totalTimeSeconds=Math.round(totalH*3600);maintenance.totalDistanceMeters=Math.round(totalKm*1000);maintenance.lubricationConfigured=configured;maintenance.lastLubricationTimeSeconds=configured?Math.round(serviceH*3600):null;maintenance.lastLubricationDate=configured?$('lastLubricationDateInput').value:null;$('totalHours').textContent=Math.floor(totalH)+' t '+Math.round((totalH%1)*60)+' min';$('totalKm').textContent=Math.round(totalKm).toLocaleString('nb-NO')+' km';$('lubricationNotSet').style.display=configured?'none':'block';if(!configured){$('sinceLubrication').textContent='Ikke registrert';$('lastLubricationBasis').textContent='Dato og gyldig timeteller mangler';$('lubricationRemaining').textContent='MÅ REGISTRERES';$('lubricationRemaining').className='bad';$('reminderBasis').textContent='Commissioning er ikke fullført';$('lubricationBaselineResult').textContent='Ingen smøring registrert.';$('maintenanceSaveSummary').innerHTML='Driftstid: '+Math.floor(totalH)+' t '+Math.round((totalH%1)*60)+' min<br>Kjørelengde: '+Math.round(totalKm).toLocaleString('nb-NO')+' km<br>Siste smøring: ikke registrert';return;}$('sinceLubrication').textContent=fmt(hoursSince)+' t · '+elapsedDays+' dager';$('lastLubricationBasis').textContent='Sist smurt '+lastDate.toLocaleDateString('nb-NO')+' ved '+fmt(serviceH)+' t';$('lubricationRemaining').textContent=due?'SMØRING PÅKREVD':'OK';$('lubricationRemaining').className=due?'bad':'good';$('reminderBasis').textContent=due?(hoursSince>=intervalH?'Timegrensen er nådd':'Datogrensen er nådd'):(fmt(remainingH)+' t eller '+remainingDays+' dager igjen');$('lubricationBaselineResult').textContent='Lagres som dato '+lastDate.toLocaleDateString('nb-NO')+' og timeteller '+fmt(serviceH)+' timer.';$('maintenanceSaveSummary').innerHTML='Driftstid: '+Math.floor(totalH)+' t '+Math.round((totalH%1)*60)+' min<br>Kjørelengde: '+Math.round(totalKm).toLocaleString('nb-NO')+' km<br>Sist smurt: '+lastDate.toLocaleDateString('nb-NO')+' ved '+fmt(serviceH)+' t';}
 function fmt(v){return Number(v).toFixed(1).replace('.',',')}
 function log(s){$('log').textContent=new Date().toLocaleTimeString()+'  '+s+'\n'+$('log').textContent}
-function showPage(name){document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id==='page-'+name));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===name));if(name==='calibration'){loadSpeedCalibration();loadDeadTimeStatus();}}
+let hwPollTimer=null;
+async function pollHardware(){
+  try{
+    const res=await fetch('/api/v1/diagnostics/hardware',{cache:'no-cache'});
+    if(!res.ok)return;
+    const d=await res.json();
+    const inp=d.inputs||{}, ctrl=d.control||{}, x4=d.x4||{}, tel=d.telemetry||{};
+    $('hw-spd-lvl').textContent=(inp.speed46?'HIGH (1)':'LOW (0)')+' · '+((inp.speed46Toggles||0)+' tog');
+    $('hw-spd-meta').textContent=(tel.speedKmh!=null?Number(tel.speedKmh).toFixed(2):'0.00')+' km/t';
+    $('hw-inc-lvl').textContent=(inp.incline14?'HIGH (1)':'LOW (0)')+' · '+((inp.incline14Toggles||0)+' tog');
+    $('hw-inc-meta').textContent=(tel.inclinePct!=null?Number(tel.inclinePct).toFixed(2):'0.00')+' %';
+    $('hw-buz-lvl').textContent=(inp.buzzer16?'HIGH (1)':'LOW (0)')+' · '+((inp.buzzer16Toggles||0)+' tog');
+    $('hw-buz-meta').textContent='Fysiske knapper: '+(tel.physicalButtonCount||0);
+    $('hw-est-lvl').textContent=inp.estop18?'HIGH (1)':'LOW (0)';
+    $('hw-est-meta').textContent=tel.estopActive?'E-Stop AKTIV':'E-Stop OK (av)';
+    $('hw-csafe').textContent=(tel.csafeState||'UNKNOWN')+' ('+(tel.csafeOnline?'ONLINE':'OFFLINE')+')';
+    $('hw-csafe-meta').textContent='rawByte: '+(tel.csafeRawByte!=null?tel.csafeRawByte:'-')+' (0x'+((tel.csafeRawByte||0).toString(16).toUpperCase().padStart(2,'0'))+')';
+    $('hw-imu').textContent=tel.runnerPresence||'UNKNOWN';
+    $('hw-imu-meta').textContent='I2C SDA=47, SCL=48';
+    $('hw-ctrl').textContent='X6 TXS_OE (GPIO 2)='+ctrl.txsOe2+'   |   X5 MUTE (GPIO 45)='+ctrl.mute45+'   |   X3:8 Reserve (GPIO 8)='+ctrl.reserve8+' ('+(ctrl.reserve8Toggles||0)+' tog)';
+    const fmtPin=(p,pre)=>'<div>'+pre+'_'+p.idx+' (GPIO '+String(p.pin).padStart(2,' ')+'): <b>'+p.level+'</b>  |  toggles: <b class="'+(p.toggles>0?'good':'')+'">'+p.toggles+'</b></div>';
+    $('hw-o1').innerHTML=(d.o1||[]).map(p=>fmtPin(p,'O1')).join('');
+    $('hw-o2').innerHTML=(d.o2||[]).map(p=>fmtPin(p,'O2')).join('');
+    $('hw-x4-state').textContent='X4:1 Speed- (38)='+x4.speedMinus38+'  |  X4:2 Speed+ (39)='+x4.speedPlus39+'  |  X4:3 Inc+ (1)='+x4.inclinePlus1+'  |  X4:4 Inc- (21)='+x4.inclineMinus21;
+    const lb=d.lastPhysicalButton||{};
+    $('hw-last-btn').textContent='Siste fysiske knapp: '+(lb.name||'none')+' ('+(lb.action||'-')+') | varighet: '+(lb.durationMs||0)+' ms | antall: '+(lb.count||0);
+  }catch(e){}
+}
+function toggleHwPoll(){
+  if(hwPollTimer){clearInterval(hwPollTimer);hwPollTimer=null;$('hw-poll-btn').textContent='Start auto-poll';}
+  else{pollHardware();hwPollTimer=setInterval(pollHardware,1000);$('hw-poll-btn').textContent='Pause auto-poll';}
+}
+async function hwCapture(){
+  $('hw-diag-out').textContent='Fanger O1/O2 i 40 ms…';
+  try{
+    const res=await fetch('/api/v1/diagnostics/hardware/capture',{cache:'no-cache'});
+    const d=await res.json();
+    $('hw-diag-out').textContent=JSON.stringify(d,null,2);
+  }catch(e){$('hw-diag-out').textContent='Feil: '+e.message;}
+}
+async function hwI2cScan(){
+  $('hw-diag-out').textContent='Skanner I²C (GPIO 47/48)…';
+  try{
+    const res=await fetch('/api/v1/diagnostics/hardware/i2cscan',{cache:'no-cache'});
+    const d=await res.json();
+    $('hw-diag-out').textContent=JSON.stringify(d,null,2);
+  }catch(e){$('hw-diag-out').textContent='Feil: '+e.message;}
+}
+async function hwPulse(ch){
+  $('hw-pulse-res').textContent='Sender 80 ms LOW-puls på '+ch+'…';
+  try{
+    const res=await fetch('/api/v1/diagnostics/hardware/pulse?ch='+encodeURIComponent(ch),{method:'POST'});
+    const txt=await res.text();
+    $('hw-pulse-res').textContent='Svar: '+txt;
+    pollHardware();
+  }catch(e){$('hw-pulse-res').textContent='Feil: '+e.message;}
+}
+function showPage(name){document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id==='page-'+name));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===name));if(hwPollTimer){clearInterval(hwPollTimer);hwPollTimer=null;}if(name==='hardware'){pollHardware();hwPollTimer=setInterval(pollHardware,1000);}if(name==='calibration'){loadSpeedCalibration();loadDeadTimeStatus();}}
 
 async function detectBoard(){
   try{
@@ -239,18 +337,18 @@ async function sendKey(k,b){
   const startT=performance.now();
   command([id,k,'Started','--','1','0 ms']);
   if(k==='Speed +'||k==='Speed −'){
-    const delta=(k==='Speed +')?0.5:-0.5;
+    const btnId=(k==='Speed +')?'SpeedPlus':'SpeedMinus';
     try{
-      const res=await fetch('/api/v1/control/speed',{
+      const res=await fetch('/api/v1/control/button',{
         method:'POST',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({deltaSpeed:delta})
+        body:JSON.stringify({button:btnId})
       });
       const elapsed=Math.round(performance.now()-startT);
       b.classList.remove('active');
       if(res.ok){
-        command([id,k,'Completed','NormalStep ('+(delta>0?'+':'')+delta+')','1',elapsed+' ms']);
-        log('CMD '+id+' fullført: '+k);
+        command([id,k,'Completed','X4 pulse ('+btnId+')','1',elapsed+' ms']);
+        log('CMD '+id+' X4-puls sendt: '+k);
       }else{
         const err=await res.json().catch(()=>({}));
         command([id,k,'Failed',err.error||res.statusText,'1',elapsed+' ms']);

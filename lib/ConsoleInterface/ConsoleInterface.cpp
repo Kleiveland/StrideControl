@@ -1,4 +1,5 @@
 #include "ConsoleInterface.h"
+#include "../DiagnosticsLog/DiagnosticsLog.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -271,7 +272,12 @@ struct ConsoleInterface::Impl {
   }
 
   uint8_t o2Response(uint8_t phase, uint32_t ageUs, ButtonId activeButton) const {
-    if (phase == IDLE) return ageUs < config.timing.idleSwitchUs ? IDLE_FIRST : IDLE_SECOND;
+    if (phase == IDLE) {
+      if (ageUs >= 750 && targetPhase(activeButton) == PHASE_A) {
+        return o2Response(PHASE_A, 0, activeButton);
+      }
+      return ageUs < config.timing.idleSwitchUs ? IDLE_FIRST : IDLE_SECOND;
+    }
     uint8_t response = (phase == PHASE_D) ? BASE_D : (phase == PHASE_A || phase == PHASE_B || phase == PHASE_C ? BASE_A : 0xFF);
     
     if (activeButton == ButtonId::InstantIncline && phase == PHASE_A) response = 0xC0;
@@ -385,12 +391,32 @@ struct ConsoleInterface::Impl {
     e.localAttempt = attempt; e.sequenceRestart = sequenceRestart; e.timestampMs = millis(); e.ack = ack;
     if (detail) strlcpy(e.detail, detail, sizeof(e.detail));
     xQueueSend(commandEventQueue, &e, 0);
+    if (status == CommandStatus::Failed || status == CommandStatus::RecoveryRequired ||
+        status == CommandStatus::Retrying || status == CommandStatus::StepConfirmed ||
+        status == CommandStatus::Completed || status == CommandStatus::Aborted ||
+        status == CommandStatus::Rejected) {
+      DiagnosticsLog::instance().addEntryf(
+          "[Console] req=%u st=%u out=%u btn=%s %u/%u att=%u rst=%u ev=%u seg=%u env=%luus lat=%luus edg=%u %s",
+          static_cast<unsigned>(c.requestId), static_cast<unsigned>(status),
+          static_cast<unsigned>(outcome), buttonName(button),
+          static_cast<unsigned>(step), static_cast<unsigned>(stepCount),
+          static_cast<unsigned>(attempt), static_cast<unsigned>(sequenceRestart),
+          static_cast<unsigned>(ack.eventCount), static_cast<unsigned>(ack.segmentCount),
+          static_cast<unsigned long>(ack.envelopeUs),
+          static_cast<unsigned long>(ack.startLatencyUs),
+          static_cast<unsigned>(ack.rawEdgeCount), detail ? detail : "");
+    }
   }
 
   bool appendStep(PlanStep* plan, uint8_t& count, ButtonId button, uint16_t hold, uint16_t pause) {
     if (count >= PLAN_CAPACITY) return false;
     plan[count++] = {button, hold, pause};
     return true;
+  }
+
+  static bool isSwitchButton(ButtonId b) {
+    return b == ButtonId::SpeedPlus || b == ButtonId::SpeedMinus ||
+           b == ButtonId::InclinePlus || b == ButtonId::InclineMinus;
   }
 
   bool buildPlan(const TreadmillCommand& c, PlanStep* plan, uint8_t& count, float& norm, const char*& err) {
@@ -400,7 +426,7 @@ struct ConsoleInterface::Impl {
     
     if (c.type == CommandType::PressButton) {
       if (c.button == ButtonId::Clear && !config.clearMapping.verified) { err = "CLR mapping unverified"; return false; }
-      if (c.button == ButtonId::SpeedPlus || c.button == ButtonId::SpeedMinus) return appendStep(plan, count, c.button, config.timing.relayHoldMs, config.timing.relayPauseMs);
+      if (isSwitchButton(c.button)) return appendStep(plan, count, c.button, config.timing.relayHoldMs, config.timing.relayPauseMs);
       if (targetPhase(c.button) == 0xFF) { err = "Button is not an active output"; return false; }
       
       uint16_t h = isDigit(c.button) ? config.timing.digitHoldMs : config.timing.enterHoldMs;
@@ -503,7 +529,7 @@ struct ConsoleInterface::Impl {
     }
     
     emitEvent(c, CommandStatus::Started, ConsoleOutcome::NormalSingle, ButtonId::Unknown, 0, n, 0, 0, AckMetrics{}, "Macro Started", norm);
-    bool bus = false; for (uint8_t i = 0; i < n; i++) if (p[i].button != ButtonId::SpeedPlus && p[i].button != ButtonId::SpeedMinus) bus = true;
+    bool bus = false; for (uint8_t i = 0; i < n; i++) if (!isSwitchButton(p[i].button)) bus = true;
     
     PhaseTracker t{}; uint8_t last = 0xFF;
     if (bus && !establishOwnership(t, last)) {
@@ -513,7 +539,7 @@ struct ConsoleInterface::Impl {
 
     if (!bus || c.type == CommandType::PressButton || c.type == CommandType::PressSpeedPlus || c.type == CommandType::PressSpeedMinus) {
       for (uint8_t i = 0; i < n && !abortRequested.load(); i++) {
-        if (p[i].button == ButtonId::SpeedPlus || p[i].button == ButtonId::SpeedMinus) {
+        if (isSwitchButton(p[i].button)) {
           emitEvent(c, CommandStatus::StepStarted, ConsoleOutcome::NormalSingle, p[i].button, i + 1, n, 1, 0, AckMetrics{}, "Relay pulse", norm);
           pulseRelay(p[i].button, p[i].holdMs, p[i].pauseMs);
           emitEvent(c, CommandStatus::StepConfirmed, ConsoleOutcome::NormalSingle, p[i].button, i + 1, n, 1, 0, AckMetrics{}, "Relay done", norm);
@@ -652,17 +678,26 @@ struct ConsoleInterface::Impl {
       active.store(false); return;
     }
 
-    // 3. Enter Step (Strictly Gated - No CLR on failure)
+    // 3. Enter Step (NoResponse retry matching digits, no CLR on failure)
     AckMetrics enterAck{};
-    emitEvent(c, CommandStatus::StepStarted, ConsoleOutcome::NoResponse, ButtonId::Enter, enterIdx + 1, n, 1, sequenceRestarts, AckMetrics{}, "Sending Enter", norm);
-    ConsoleOutcome enterOutcome = pressOwned(t, last, ButtonId::Enter, p[enterIdx].holdMs, enterAck);
+    uint8_t enterAttempt = 0;
+    ConsoleOutcome enterOutcome = ConsoleOutcome::NoResponse;
+    do {
+      enterAttempt++;
+      if (enterAttempt > 1) maintainBaseline(t, last, config.timing.retryCooldownMs);
+      emitEvent(c, enterAttempt == 1 ? CommandStatus::StepStarted : CommandStatus::Retrying,
+                ConsoleOutcome::NoResponse, ButtonId::Enter, enterIdx + 1, n, enterAttempt,
+                sequenceRestarts, AckMetrics{}, enterAttempt == 1 ? "Sending Enter" : "Retry Enter NO_RESPONSE", norm);
+      enterAck = {};
+      enterOutcome = pressOwned(t, last, ButtonId::Enter, p[enterIdx].holdMs, enterAck);
+    } while (enterOutcome == ConsoleOutcome::NoResponse && enterAttempt <= config.timing.maxLocalRetries && !abortRequested.load());
 
     if (enterOutcome != ConsoleOutcome::NormalSingle || abortRequested.load()) {
-      emitEvent(c, abortRequested.load() ? CommandStatus::Aborted : CommandStatus::Failed, abortRequested.load() ? ConsoleOutcome::Aborted : enterOutcome, ButtonId::Enter, enterIdx + 1, n, 1, sequenceRestarts, enterAck, "Enter failed", norm);
+      emitEvent(c, abortRequested.load() ? CommandStatus::Aborted : CommandStatus::Failed, abortRequested.load() ? ConsoleOutcome::Aborted : enterOutcome, ButtonId::Enter, enterIdx + 1, n, enterAttempt, sequenceRestarts, enterAck, "Enter failed", norm);
       releaseOwnership();
       active.store(false); return;
     }
-    emitEvent(c, CommandStatus::StepConfirmed, enterOutcome, ButtonId::Enter, enterIdx + 1, n, 1, sequenceRestarts, enterAck, "Enter confirmed", norm);
+    emitEvent(c, CommandStatus::StepConfirmed, enterOutcome, ButtonId::Enter, enterIdx + 1, n, enterAttempt, sequenceRestarts, enterAck, "Enter confirmed", norm);
     maintainBaseline(t, last, p[enterIdx].pauseMs);
 
     // 4. Safe Bus Release
@@ -676,7 +711,7 @@ struct ConsoleInterface::Impl {
 
     // 5. Execute Relay Steps (if any)
     for (uint8_t i = enterIdx + 1; i < n && !abortRequested.load(); i++) {
-      if (p[i].button == ButtonId::SpeedPlus || p[i].button == ButtonId::SpeedMinus) {
+      if (isSwitchButton(p[i].button)) {
         emitEvent(c, CommandStatus::StepStarted, ConsoleOutcome::NormalSingle, p[i].button, i + 1, n, 1, sequenceRestarts, AckMetrics{}, "Relay pulse", norm);
         pulseRelay(p[i].button, p[i].holdMs, p[i].pauseMs);
         emitEvent(c, CommandStatus::StepConfirmed, ConsoleOutcome::NormalSingle, p[i].button, i + 1, n, 1, sequenceRestarts, AckMetrics{}, "Relay done", norm);
@@ -704,8 +739,8 @@ struct ConsoleInterface::Impl {
     uint32_t since = 0, seen = 0, pressed = 0; uint8_t co1 = 0xFF, co2 = 0xFF;
     bool lastEstopActive = false; // Initialize to false to ensure edge triggers on boot if already active
     for (;;) {
-      // Assume active-high for emergency stop (key pulled = circuit open = internal pullup makes it HIGH)
-      bool currentEstopActive = (digitalRead(config.pins.estopIn) == HIGH);
+      // Active-low emergency stop (via 10k/20k divider): key inserted = HIGH (~3.33V), E-Stop triggered = LOW (0V)
+      bool currentEstopActive = (digitalRead(config.pins.estopIn) == LOW);
       if (currentEstopActive != lastEstopActive) {
         lastEstopActive = currentEstopActive;
         estopActive.store(currentEstopActive);
@@ -774,7 +809,7 @@ bool ConsoleInterface::begin(const ConsoleConfig& c, ConsoleExecutionMode mode) 
   pinMode(c.pins.estopIn, INPUT_PULLUP);
   for (int p : c.pins.o1) pinMode(p, INPUT);
   for (int p : c.pins.o2) pinMode(p, INPUT);
-  pinMode(8, INPUT); // Keep reserve line TXS 1: A6 (X3 pin 8) passive
+  pinMode(4, INPUT); // Keep unused X3 pin 3 (GPIO 4) passive
   digitalWrite(c.pins.txsOe, HIGH);
   
   Impl::isrOwner = impl_;

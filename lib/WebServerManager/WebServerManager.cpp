@@ -1,5 +1,6 @@
 #include "WebServerManager.h"
 #include <WiFi.h>
+#include <Wire.h>
 #include <LittleFS.h>
 #include "FileSystemManager.h"
 #include "SettingsService.h"
@@ -496,6 +497,10 @@ void WebServerManager::registerRoutes() {
         serializeJson(doc, *stream);
         request->send(stream);
     });
+
+
+
+
 
     // Captive portal / OS connectivity-check probes
     server_.on("/generate_204", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -1861,6 +1866,226 @@ void WebServerManager::registerRoutes() {
         request->send(stream);
     });
 
+    server_.on("/api/v1/diagnostics/hardware/capture", HTTP_GET, [](AsyncWebServerRequest* request) {
+        AsyncResponseStream* stream = request->beginResponseStream("application/json");
+        JsonDocument doc;
+#if defined(STRIDECONTROL_TESTBENCH)
+        doc["ok"] = false;
+        doc["error"] = "testbench";
+#else
+        static constexpr int kO1[5] = {7, 6, 41, 15, 8};
+        static constexpr int kO2[8] = {5, 42, 10, 9, 12, 11, 3, 13};
+        auto readBus = [](uint8_t& o1, uint8_t& o2) {
+            uint8_t a = 0, b = 0;
+            for (int i = 0; i < 5; ++i) if (digitalRead(kO1[i])) a |= (1U << i);
+            for (int i = 0; i < 8; ++i) if (digitalRead(kO2[i])) b |= (1U << i);
+            o1 = a; o2 = b;
+        };
+        uint32_t hist[32]{};
+        struct Edge { uint8_t o1; uint8_t o2; uint32_t durUs; };
+        Edge edges[40]{};
+        uint8_t edgeCount = 0;
+        uint8_t curO1 = 0, curO2 = 0;
+        readBus(curO1, curO2);
+        uint32_t stateStartUs = micros();
+        const uint32_t startUs = stateStartUs;
+        while ((micros() - startUs) < 40000UL) {
+            uint8_t n1 = 0, n2 = 0;
+            readBus(n1, n2);
+            hist[n1 & 0x1F]++;
+            if (n1 != curO1 || n2 != curO2) {
+                const uint32_t nowUs = micros();
+                if (edgeCount < 40) edges[edgeCount++] = {curO1, curO2, nowUs - stateStartUs};
+                curO1 = n1; curO2 = n2; stateStartUs = nowUs;
+            }
+            delayMicroseconds(20);
+        }
+        if (edgeCount < 40) edges[edgeCount++] = {curO1, curO2, micros() - stateStartUs};
+        doc["ok"] = true;
+        doc["captureWindowMs"] = 40;
+        JsonArray pins = doc["o1Pins"].to<JsonArray>();
+        for (int i = 0; i < 5; ++i) pins.add(kO1[i]);
+        JsonArray hArr = doc["o1Histogram"].to<JsonArray>();
+        for (int v = 0; v < 32; ++v) {
+            if (hist[v] == 0) continue;
+            JsonObject o = hArr.add<JsonObject>();
+            char hx[8];
+            snprintf(hx, sizeof(hx), "0x%02X", v);
+            o["val"] = v; o["hex"] = hx; o["samples"] = hist[v];
+        }
+        JsonArray tArr = doc["transitions"].to<JsonArray>();
+        for (uint8_t i = 0; i < edgeCount; ++i) {
+            JsonObject o = tArr.add<JsonObject>();
+            char h1[8], h2[8];
+            snprintf(h1, sizeof(h1), "0x%02X", edges[i].o1);
+            snprintf(h2, sizeof(h2), "0x%02X", edges[i].o2);
+            o["o1"] = h1; o["o2"] = h2; o["durUs"] = edges[i].durUs;
+        }
+#endif
+        serializeJson(doc, *stream);
+        request->send(stream);
+    });
+
+    server_.on("/api/v1/diagnostics/hardware/i2cscan", HTTP_GET, [](AsyncWebServerRequest* request) {
+        AsyncResponseStream* stream = request->beginResponseStream("application/json");
+        JsonDocument doc;
+#if defined(STRIDECONTROL_TESTBENCH)
+        doc["ok"] = false;
+        doc["error"] = "testbench";
+#else
+        doc["ok"] = true;
+        doc["sda"] = 47;
+        doc["scl"] = 48;
+        JsonArray found = doc["found"].to<JsonArray>();
+        for (uint8_t addr = 0x03; addr <= 0x77; ++addr) {
+            Wire.beginTransmission(addr);
+            if (Wire.endTransmission() == 0) {
+                JsonObject o = found.add<JsonObject>();
+                char hx[8];
+                snprintf(hx, sizeof(hx), "0x%02X", addr);
+                o["addr"] = hx;
+                if (addr == 0x6A || addr == 0x6B) {
+                    Wire.beginTransmission(addr);
+                    Wire.write(0x0F);
+                    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(addr, static_cast<uint8_t>(1)) == 1) {
+                        uint8_t who = Wire.read();
+                        char wh[8];
+                        snprintf(wh, sizeof(wh), "0x%02X", who);
+                        o["whoAmI"] = wh;
+                        o["isLsm6dsox"] = (who == 0x6C);
+                    }
+                }
+            }
+        }
+#endif
+        serializeJson(doc, *stream);
+        request->send(stream);
+    });
+
+    server_.on("/api/v1/diagnostics/hardware", HTTP_GET, [this](AsyncWebServerRequest* request) {
+        AsyncResponseStream* stream = request->beginResponseStream("application/json");
+        JsonDocument doc;
+        doc["timestampMs"] = millis();
+#if defined(STRIDECONTROL_TESTBENCH)
+        doc["mode"] = "testbench";
+#else
+        doc["mode"] = "production";
+        static constexpr int kO1Pins[5] = {7, 6, 41, 15, 8};
+        static constexpr int kO2Pins[8] = {5, 42, 10, 9, 12, 11, 3, 13};
+        static constexpr int kWatchPins[17] = {7, 6, 41, 15, 8, 4, 5, 42, 10, 9, 12, 11, 3, 13, 46, 14, 16};
+        uint8_t prev[17]{};
+        uint16_t toggles[17]{};
+        for (int i = 0; i < 17; ++i) prev[i] = digitalRead(kWatchPins[i]) ? 1 : 0;
+        const uint32_t sampleStartUs = micros();
+        while ((micros() - sampleStartUs) < 5000UL) {
+            for (int i = 0; i < 17; ++i) {
+                const uint8_t cur = digitalRead(kWatchPins[i]) ? 1 : 0;
+                if (cur != prev[i]) {
+                    toggles[i]++;
+                    prev[i] = cur;
+                }
+            }
+            delayMicroseconds(40);
+        }
+        doc["sampleWindowMs"] = 5;
+
+        JsonObject inputs = doc["inputs"].to<JsonObject>();
+        inputs["speed46"] = prev[14];
+        inputs["speed46Toggles"] = toggles[14];
+        inputs["incline14"] = prev[15];
+        inputs["incline14Toggles"] = toggles[15];
+        inputs["buzzer16"] = prev[16];
+        inputs["buzzer16Toggles"] = toggles[16];
+        inputs["estop18"] = digitalRead(18) ? 1 : 0;
+
+        JsonObject ctrl = doc["control"].to<JsonObject>();
+        ctrl["txsOe2"] = digitalRead(2) ? 1 : 0;
+        ctrl["mute45"] = digitalRead(45) ? 1 : 0;
+        ctrl["reserve8"] = prev[5];
+        ctrl["reserve8Toggles"] = toggles[5];
+
+        JsonObject x4 = doc["x4"].to<JsonObject>();
+        x4["speedMinus38"] = digitalRead(38) ? 1 : 0;
+        x4["speedPlus39"] = digitalRead(39) ? 1 : 0;
+        x4["inclinePlus1"] = digitalRead(1) ? 1 : 0;
+        x4["inclineMinus21"] = digitalRead(21) ? 1 : 0;
+
+        JsonArray o1Arr = doc["o1"].to<JsonArray>();
+        for (int i = 0; i < 5; ++i) {
+            JsonObject p = o1Arr.add<JsonObject>();
+            p["idx"] = i;
+            p["pin"] = kO1Pins[i];
+            p["level"] = prev[i];
+            p["toggles"] = toggles[i];
+        }
+        JsonArray o2Arr = doc["o2"].to<JsonArray>();
+        for (int i = 0; i < 8; ++i) {
+            JsonObject p = o2Arr.add<JsonObject>();
+            p["idx"] = i;
+            p["pin"] = kO2Pins[i];
+            p["level"] = prev[6 + i];
+            p["toggles"] = toggles[6 + i];
+        }
+#endif
+        if (telemetryProvider_) {
+            TelemetryReport rep{};
+            if (telemetryProvider_->getTelemetry(rep)) {
+                JsonObject t = doc["telemetry"].to<JsonObject>();
+                t["speedKmh"] = rep.actualSpeedKmh;
+                t["inclinePct"] = rep.actualInclinePct;
+                t["estopActive"] = rep.estopActive;
+                t["physicalButtonCount"] = rep.physicalButtonCount;
+                t["runnerPresence"] = rep.runnerPresence ? rep.runnerPresence : "UNKNOWN";
+                t["csafeOnline"] = rep.csafe.online;
+                t["csafeState"] = csafeMachineStateName(rep.csafe.qualifiedState);
+                t["csafeRawByte"] = rep.csafe.rawStateByte;
+            }
+        }
+        if (systemManager_) {
+            const char* btnName = nullptr;
+            const char* btnAction = nullptr;
+            uint32_t btnTs = 0, btnDur = 0, btnCount = 0;
+            systemManager_->getControlRuntime().getLastPhysicalButton(btnName, btnAction, btnTs, btnDur, btnCount);
+            JsonObject lb = doc["lastPhysicalButton"].to<JsonObject>();
+            lb["name"] = btnName ? btnName : "none";
+            lb["action"] = btnAction ? btnAction : "none";
+            lb["timestampMs"] = btnTs;
+            lb["durationMs"] = btnDur;
+            lb["count"] = btnCount;
+        }
+        serializeJson(doc, *stream);
+        request->send(stream);
+    });
+
+    server_.on("/api/v1/diagnostics/hardware/pulse", HTTP_POST, [](AsyncWebServerRequest* request) {
+#if defined(STRIDECONTROL_TESTBENCH)
+        request->send(400, "application/json", "{\"ok\":false,\"error\":\"testbench\"}");
+#else
+        if (!request->hasParam("ch")) {
+            request->send(400, "application/json", "{\"ok\":false,\"error\":\"missing ch\"}");
+            return;
+        }
+        const String ch = request->getParam("ch")->value();
+        int pin = -1;
+        if (ch == "speed_minus") pin = 38;
+        else if (ch == "speed_plus") pin = 39;
+        else if (ch == "incline_plus") pin = 1;
+        else if (ch == "incline_minus") pin = 21;
+        if (pin < 0) {
+            request->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid ch\"}");
+            return;
+        }
+        // SN74HC4066N NC loop: pulse LOW 80 ms, return to HIGH
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, LOW);
+        delay(80);
+        digitalWrite(pin, HIGH);
+        char buf[96];
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"ch\":\"%s\",\"pin\":%d,\"pulseMs\":80}", ch.c_str(), pin);
+        request->send(200, "application/json", buf);
+#endif
+    });
+
     server_.on("/api/v1/config/ble", HTTP_GET, [](AsyncWebServerRequest* request) {
         AsyncResponseStream* stream = request->beginResponseStream("application/json");
         JsonDocument doc;
@@ -1868,6 +2093,9 @@ void WebServerManager::registerRoutes() {
         serializeJson(doc, *stream);
         request->send(stream);
     });
+
+
+
 
     auto capabilitiesSpeedHandler = [this](AsyncWebServerRequest* request) {
         AsyncResponseStream* stream = request->beginResponseStream("application/json");
@@ -1950,6 +2178,9 @@ void WebServerManager::registerRoutes() {
         request->send(stream);
     });
 
+
+
+
     // GET /api/v1/calibration/speed/calculate?speed=X: Query calculateCommand result
     server_.on("/api/v1/calibration/speed/calculate", HTTP_GET, [this](AsyncWebServerRequest* request) {
         AsyncResponseStream* stream = request->beginResponseStream("application/json");
@@ -1974,6 +2205,9 @@ void WebServerManager::registerRoutes() {
         serializeJson(doc, *stream);
         request->send(stream);
     });
+
+
+
 
     // GET /api/v1/calibration/speed: Return SpeedConfig (sensor factor, max speed, command points)
     server_.on("/api/v1/calibration/speed", HTTP_GET, speedCalibrationGetHandler);
@@ -2226,6 +2460,9 @@ void WebServerManager::registerRoutes() {
         serializeJson(doc, *stream);
         request->send(stream);
     });
+
+
+
 
     auto hrSaveHandler = [this](AsyncWebServerRequest* request) {
         if (request->getResponse() != nullptr) {
@@ -2554,6 +2791,9 @@ void WebServerManager::registerRoutes() {
         request->send(stream);
     });
 
+
+
+
     // POST /api/v1/commissioning/ramptest/save
     auto rampTestSaveHandler = [this](AsyncWebServerRequest* request) {
         if (request->getResponse() != nullptr) {
@@ -2659,6 +2899,9 @@ void WebServerManager::registerRoutes() {
         serializeJson(doc, *stream);
         request->send(stream);
     });
+
+
+
 
     // POST /api/v1/calibration/deadtime/save
     auto deadTimeSaveHandler = [this](AsyncWebServerRequest* request) {
@@ -2838,6 +3081,9 @@ void WebServerManager::registerRoutes() {
         request->send(stream);
     });
 
+
+
+
     // POST /api/v1/commissioning/incline/save
     auto inclineSaveHandler = [this](AsyncWebServerRequest* request) {
         if (commandStager_ == nullptr) {
@@ -2892,6 +3138,9 @@ void WebServerManager::registerRoutes() {
         serializeJson(doc, *stream);
         request->send(stream);
     });
+
+
+
 
     // POST /api/v1/maintenance
     auto maintenancePostHandler = [this](AsyncWebServerRequest* request) {
@@ -3146,6 +3395,9 @@ void WebServerManager::registerRoutes() {
         serializeJson(doc, *stream);
         request->send(stream);
     });
+
+
+
 
     // Body buffer for backup restore (up to 64KB)
     auto backupBodyBuffer = [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total) {

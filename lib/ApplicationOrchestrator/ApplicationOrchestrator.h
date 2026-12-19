@@ -187,7 +187,7 @@ private:
     ImuSample imuSamples_[kMaxImuBatchSize]{};
     static constexpr uint32_t kTaskStackSize = 8192;
     static constexpr UBaseType_t kTaskPriority = 5;
-    static constexpr BaseType_t kTaskCore = 1; // APP_CPU_NUM
+    static constexpr BaseType_t kTaskCore = 0; // PRO_CPU_NUM (keep Core 1 exclusively for ConsoleInterface O1/O2 timing)
 
     static constexpr uint32_t kBleTaskExitTimeoutMs = 3000;
     static constexpr uint32_t kBleTaskStackSize = 8192;

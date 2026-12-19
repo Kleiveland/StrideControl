@@ -366,8 +366,10 @@ void setup() {
     inclineConfig.useInternalPullup = true;
     const bool inclineOk = s_inclineSensor.begin(inclineConfig, stridecontrol::InclineCalibration{});
 
-    Serial.printf("[Sensors] SpeedSensor begin: %s (Pin %d, Pullup, %.4f kmh/Hz, factor %.5f)\n",
-                  speedOk ? "SUCCESS" : "FAILED", speedConfig.inputPin, speedConfig.kmhPerHz, speedConfig.calibrationFactor);
+    Serial.printf("[Sensors] SpeedSensor begin: %s (Pin %d, %s, %.4f kmh/Hz, factor %.5f)\n",
+                  speedOk ? "SUCCESS" : "FAILED", speedConfig.inputPin,
+                  speedConfig.useInternalPullup ? "Pullup" : "ExtPullup",
+                  speedConfig.kmhPerHz, speedConfig.calibrationFactor);
     Serial.printf("[Sensors] InclineSensor begin: %s (Pin %d, Pullup)\n", inclineOk ? "SUCCESS" : "FAILED", inclineConfig.inputPin);
 
     const bool imuOk = s_imuInterface.begin();
