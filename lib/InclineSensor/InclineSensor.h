@@ -27,6 +27,7 @@ class InclineSensor {
   bool restorePosition(float inclinePct, bool trusted);
 
   InclineState getState() const;
+  static InclineState getActiveState();
   bool applyCalibration(const InclineCalibration& calibration);
   InclineCalibration getCalibration() const;
   InclineSensorConfig configSnapshot() const;

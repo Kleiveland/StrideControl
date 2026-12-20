@@ -156,6 +156,10 @@ private:
     bool pendingConfirmInclineHomed_ = false;
     bool pendingZeroImuAngle_ = false;
 
+    bool imuInclineMoveTracking_ = false;
+    float imuInclineMoveStartDeg_ = 0.0f;
+    InclineDirection imuDetectedInclineDir_ = InclineDirection::Unknown;
+
     ApplicationOrchestratorDependencies deps_{};
     ApplicationSnapshot publishedSnapshot_{};
     ApplicationSnapshot stagingSnapshot_{};

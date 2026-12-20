@@ -480,6 +480,35 @@ bool ApplicationOrchestrator::executePipelineStep(const ApplicationTickContext& 
         deps_.imuInterface->update();
     }
 
+    // Physical incline direction detection from IMU (independent of commanded direction)
+    if (deps_.inclineSensor != nullptr &&
+        deps_.imuInterface != nullptr &&
+        deps_.inclineSensor->getObservationMode() == InclineObservationMode::HardwareInterrupt) {
+        const InclineState incNow = deps_.inclineSensor->getState();
+        const ImuState imuNow = deps_.imuInterface->getState();
+        if (incNow.moving) {
+            if (!imuInclineMoveTracking_) {
+                imuInclineMoveTracking_ = true;
+                imuInclineMoveStartDeg_ = imuNow.deckAngleValid ? imuNow.filteredDeckAngleDeg : 0.0f;
+                imuDetectedInclineDir_ = InclineDirection::Unknown;
+            } else if (imuNow.deckAngleValid) {
+                const float deltaDeg = imuNow.filteredDeckAngleDeg - imuInclineMoveStartDeg_;
+                const float dirThresholdDeg = (imuNow.angleVarianceDeg2 > 0.05f) ? 0.35f : 0.18f;
+                if (deltaDeg >= dirThresholdDeg && imuDetectedInclineDir_ != InclineDirection::Up) {
+                    imuDetectedInclineDir_ = InclineDirection::Up;
+                    deps_.inclineSensor->setExpectedDirection(InclineDirection::Up);
+                } else if (deltaDeg <= -dirThresholdDeg && imuDetectedInclineDir_ != InclineDirection::Down) {
+                    imuDetectedInclineDir_ = InclineDirection::Down;
+                    deps_.inclineSensor->setExpectedDirection(InclineDirection::Down);
+                }
+            }
+        } else if (imuInclineMoveTracking_) {
+            imuInclineMoveTracking_ = false;
+            imuDetectedInclineDir_ = InclineDirection::Unknown;
+            deps_.inclineSensor->setExpectedDirection(InclineDirection::Unknown);
+        }
+    }
+
     bool localConfirmHomed = false;
     bool localZeroImu = false;
     portENTER_CRITICAL(&inclineCommissioningActionMux_);

@@ -749,6 +749,13 @@ The authoritative source of actual incline position is `InclineSensor`. Higher-l
 
 Pin 11 emits approximately 394 Hz during movement. Incline is calculated from homing and direction-specific pulse integration, with optional IMU verification after movement.
 
+Verified on physical Sportsmaster T610 (`GPIO 14` via PC817):
+- **Pulse-width glitch filter (`InclineSensor.cpp`):** `CHANGE` ISR requiring both HIGH and LOW half-periods `>= 200 µs` (with latched `lastLowValid` so slow PC817 rising-edge chatter does not drop pulses). Rejects `~7 000–11 000 Hz` narrow `< 40 µs` EMI/edge spikes observed when the sensor rests at `LOW` (`0/s` idle drift).
+- **Qualification & recovery (`InclineSensorConfig.h` / `InclineSensor.cpp`):** `movementStartWindowMs = 80 ms`, `movementStopTimeoutMs = 150 ms`, plus continuous-pulse recovery in `evaluateInternal()` so motor ramp-up beyond the start window never blinds the rest of the move.
+- **Verified calibration (`InclineSensorTypes.h`):** `pulsesPerPercentUp = 579.0`, `pulsesPerPercentDown = 575.0` (measured on `0 → 2 → 0 %`: `1 158` up vs `1 149` down at `200 µs`, `0.78 %` symmetry; live tracking verified `0.20 % → 2.14 % → 0.16 %` vs IMU `+2.06 % / -2.10 %`).
+- **Independent physical direction (`ApplicationOrchestrator.cpp`):** Physical `Up`/`Down` direction is derived from IMU deck angle delta (`±0.18°` stationary, `±0.35°` under vibration) rather than commanded direction, and applied retroactively to movement start (`InclineSensor::setExpectedDirection()`), enabling mismatch detection if the treadmill moves opposite to a command.
+- **IMU boot reliability (`src/main.cpp`):** `ImuInterface::begin()` retries up to 3× (`50 ms` spacing) to tolerate occasional I2C glitches immediately after reset over `LTC4311`/Cat6.
+
 The isolated concept uses PC817, 1 kOhm LED resistance, and 10 kOhm pull-up. BSS138 remains a legacy troubleshooting option.
 
 Physical Quick Start homes to 0%. When movement pulses stop, the tracker is set to 0.0%.

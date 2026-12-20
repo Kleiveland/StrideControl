@@ -372,7 +372,11 @@ void setup() {
                   speedConfig.kmhPerHz, speedConfig.calibrationFactor);
     Serial.printf("[Sensors] InclineSensor begin: %s (Pin %d, Pullup)\n", inclineOk ? "SUCCESS" : "FAILED", inclineConfig.inputPin);
 
-    const bool imuOk = s_imuInterface.begin();
+    bool imuOk = false;
+    for (int attempt = 0; attempt < 3 && !imuOk; ++attempt) {
+        if (attempt > 0) delay(50);
+        imuOk = s_imuInterface.begin();
+    }
     const bool csafeOk = s_csafeInterface.begin();
 
     stridecontrol::RunnerDynamicsConfig runnerConfig;

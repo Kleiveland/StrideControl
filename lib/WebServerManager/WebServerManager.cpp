@@ -2114,6 +2114,18 @@ void WebServerManager::registerRoutes() {
                 ji["zeroAngleDeg"] = imu.zeroAngleDeg;
                 ji["varianceDeg2"] = imu.angleVarianceDeg2;
                 ji["invalidSamples"] = imu.invalidSampleCount;
+                const InclineState inc = InclineSensor::getActiveState();
+                JsonObject jinc = doc["incline"].to<JsonObject>();
+                jinc["status"] = inclineStatusName(inc.status);
+                jinc["moving"] = inc.moving;
+                jinc["homed"] = inc.homed;
+                jinc["positionTrusted"] = inc.positionTrusted;
+                jinc["expectedDirection"] = inclineDirectionName(inc.expectedDirection);
+                jinc["estimatedInclinePct"] = inc.estimatedInclinePct;
+                jinc["movementPulseCount"] = inc.movementPulseCount;
+                jinc["acceptedPulseCount"] = inc.acceptedPulseCount;
+                jinc["rejectedPulseCount"] = inc.rejectedPulseCount;
+                jinc["lastPulseAgeMs"] = inc.lastPulseAgeMs;
             }
         }
         if (systemManager_) {

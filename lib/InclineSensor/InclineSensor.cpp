@@ -123,6 +123,11 @@ struct IsrData {
   uint32_t burstStartUs = 0;
   uint64_t burstStartPulseCount = 0;
   uint32_t isrSequence = 0;
+  uint32_t lastRiseUs = 0;
+  uint32_t lastFallUs = 0;
+  bool hasRise = false;
+  bool hasFall = false;
+  bool lastLowValid = false;
   bool hasAcceptedPulse = false;
   bool burstArmed = false;
 };
@@ -186,6 +191,8 @@ struct InclineSensor::Impl {
 
   void evaluateInternal(uint32_t nowMs, uint32_t nowUs);
 
+  static InclineState readState(Impl* impl);
+
   bool isIsrSnapshotCurrent(uint32_t snapSeq, uint32_t snapLastPulseUs) {
     bool current = false;
     portENTER_CRITICAL(&isrMux);
@@ -216,9 +223,35 @@ void IRAM_ATTR InclineSensor::Impl::isrHandler(void* arg) {
   Impl* impl = static_cast<Impl*>(arg);
   if (!impl) return;
 
+  constexpr uint32_t kMinHalfPeriodUs = 200; // Proven 0/s idle noise rejection against ~10 kHz EMI spikes on GPIO 14
   const uint32_t nowUs = micros();
+  const int level = gpio_get_level(impl->config.inputPin);
 
   portENTER_CRITICAL_ISR(&impl->isrMux);
+
+  if (level != 0) {
+    // Rising edge: latch lastLowValid once a real >=200us LOW period is observed;
+    // do not clear it on subsequent rising-edge chatter from slow optocoupler edges.
+    if (impl->isrData.hasFall && ((nowUs - impl->isrData.lastFallUs) >= kMinHalfPeriodUs)) {
+      impl->isrData.lastLowValid = true;
+    }
+    impl->isrData.lastRiseUs = nowUs;
+    impl->isrData.hasRise = true;
+    portEXIT_CRITICAL_ISR(&impl->isrMux);
+    return;
+  }
+
+  // Falling edge: validate preceding HIGH pulse width AND preceding LOW width
+  const bool highValid = impl->isrData.hasRise && ((nowUs - impl->isrData.lastRiseUs) >= kMinHalfPeriodUs);
+  impl->isrData.lastFallUs = nowUs;
+  impl->isrData.hasFall = true;
+
+  if (!highValid || !impl->isrData.lastLowValid) {
+    impl->isrData.rejectedPulseCount++;
+    portEXIT_CRITICAL_ISR(&impl->isrMux);
+    return;
+  }
+  impl->isrData.lastLowValid = false;
 
   if (!impl->isrData.hasAcceptedPulse) {
     impl->isrData.hasAcceptedPulse = true;
@@ -325,7 +358,7 @@ bool InclineSensor::begin(const InclineSensorConfig& config,
         digitalPinToInterrupt(config.inputPin),
         Impl::isrHandler,
         impl_,
-        FALLING
+        CHANGE
     );
 
     impl_->isrAttached.store(true);
@@ -457,8 +490,18 @@ bool InclineSensor::setExpectedDirection(InclineDirection newDirection) {
         impl_->baselineAcceptedPulseCount == modelSnap.baselineAcceptedPulseCount &&
         impl_->baselineDirection == modelSnap.baselineDirection) {
 
-      impl_->baselineInclinePct = posRes.value;
-      impl_->baselineAcceptedPulseCount = isrSnap.acceptedPulseCount;
+      // If direction was Unknown at movement start and is now resolved (e.g. from IMU),
+      // apply the resolved direction retroactively from the start of the movement so early
+      // pulses are not locked in with the wrong sign.
+      const bool resolvingInitialDirection =
+          modelSnap.moving &&
+          modelSnap.baselineDirection == InclineDirection::Unknown &&
+          newDirection != InclineDirection::Unknown;
+
+      if (!resolvingInitialDirection) {
+        impl_->baselineInclinePct = posRes.value;
+        impl_->baselineAcceptedPulseCount = isrSnap.acceptedPulseCount;
+      }
       impl_->baselineDirection = newDirection;
       impl_->expectedDirection = newDirection;
       if (newDirection != InclineDirection::Unknown) {
@@ -472,7 +515,7 @@ bool InclineSensor::setExpectedDirection(InclineDirection newDirection) {
         }
       }
 
-      if (posRes.exceededLimit) {
+      if (!resolvingInitialDirection && posRes.exceededLimit) {
         impl_->positionLimitLatched = true;
         impl_->positionTrusted = false;
       }
@@ -738,6 +781,20 @@ void InclineSensor::Impl::evaluateInternal(uint32_t nowMs, uint32_t nowUs) {
           }
         }
       }
+    } else if (isrSnap.hasAcceptedPulse &&
+               (nowUs - isrSnap.lastAcceptedPulseUs) < (config.movementStopTimeoutMs * 1000UL) &&
+               isrSnap.acceptedPulseCount >= modelSnap.baselineAcceptedPulseCount &&
+               (isrSnap.acceptedPulseCount - modelSnap.baselineAcceptedPulseCount) >= config.movementStartPulseCount) {
+      // Recovery: if initial start window timed out during motor ramp-up, continuous
+      // active pulses must still qualify movement instead of being ignored until stop.
+      portENTER_CRITICAL(&modelMux);
+      if (modelGeneration == modelSnap.modelGeneration && moving == false) {
+        moving = true;
+        movementStartedMs = nowMs;
+        movementPulseBaselineCount = modelSnap.baselineAcceptedPulseCount;
+        modelGeneration++;
+      }
+      portEXIT_CRITICAL(&modelMux);
     }
   }
 
@@ -821,6 +878,14 @@ InclineObservationMode InclineSensor::getObservationMode() const {
 }
 
 InclineState InclineSensor::getState() const {
+  return Impl::readState(impl_);
+}
+
+InclineState InclineSensor::getActiveState() {
+  return Impl::readState(Impl::activeInstance);
+}
+
+InclineState InclineSensor::Impl::readState(Impl* impl_) {
   InclineState state{};
   if (!impl_) {
     state.status = InclineStatus::Uninitialized;
