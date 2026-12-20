@@ -9,6 +9,7 @@
 #include <cstring>
 #include <algorithm>
 #include "../CsafeInterface/CsafeTypes.h"
+#include "../CsafeInterface/CsafeInterface.h"
 #include "SystemManager.h"
 #include "../HeartRateClient/HeartRateClient.h"
 #include "SpeedSensor.h"
@@ -1962,6 +1963,20 @@ void WebServerManager::registerRoutes() {
         request->send(stream);
     });
 
+    server_.on("/api/v1/diagnostics/hardware/csafe", HTTP_POST, [](AsyncWebServerRequest* request) {
+        if (!request->hasParam("cmd")) {
+            request->send(400, "application/json", "{\"ok\":false,\"error\":\"missing cmd hex\"}");
+            return;
+        }
+        const unsigned long val = strtoul(request->getParam("cmd")->value().c_str(), nullptr, 16);
+        if (val > 0xFF) {
+            request->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid cmd\"}");
+            return;
+        }
+        const bool ok = CsafeInterface::sendShortCommandActive(static_cast<uint8_t>(val));
+        request->send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    });
+
     server_.on("/api/v1/diagnostics/hardware", HTTP_GET, [this](AsyncWebServerRequest* request) {
         AsyncResponseStream* stream = request->beginResponseStream("application/json");
         JsonDocument doc;
@@ -2038,7 +2053,20 @@ void WebServerManager::registerRoutes() {
                 t["runnerPresence"] = rep.runnerPresence ? rep.runnerPresence : "UNKNOWN";
                 t["csafeOnline"] = rep.csafe.online;
                 t["csafeState"] = csafeMachineStateName(rep.csafe.qualifiedState);
+                t["csafeReportedState"] = csafeMachineStateName(rep.csafe.reportedState);
                 t["csafeRawByte"] = rep.csafe.rawStateByte;
+                t["csafeTx"] = rep.csafe.transmittedStatusRequestCount;
+                t["csafeRxBytes"] = rep.csafe.receivedByteCount;
+                t["csafeValidFrames"] = rep.csafe.validStateFrameCount;
+                t["csafeCrcErrors"] = rep.csafe.checksumErrorCount;
+                t["csafeUnknownPayload"] = rep.csafe.unknownPayloadCount;
+                t["csafeTimeouts"] = rep.csafe.responseTimeoutCount;
+                char csafeHex[96]{};
+                size_t hpos = 0;
+                for (uint8_t i = 0; i < rep.csafe.lastCompleteFrame.rawLength && hpos + 4 < sizeof(csafeHex); ++i) {
+                    hpos += snprintf(csafeHex + hpos, sizeof(csafeHex) - hpos, "%02X ", rep.csafe.lastCompleteFrame.rawData[i]);
+                }
+                t["csafeLastHex"] = csafeHex;
             }
         }
         if (systemManager_) {

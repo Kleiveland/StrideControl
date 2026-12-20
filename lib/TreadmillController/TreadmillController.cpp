@@ -170,10 +170,12 @@ bool TreadmillController::submitInclineTarget(
         return false;
     }
 
-    // Strict whole-percentage incline rule [0.0f, 15.0f]
-    if (targetInclinePct < 0.0f || targetInclinePct > 15.0f || std::floor(targetInclinePct) != targetInclinePct) {
+    // 0.1% incline rule [0.0f, 15.0f] (via InstantIncline + X4 InclinePlus/InclineMinus)
+    const float normalizedIncline = std::round(targetInclinePct * 10.0f) / 10.0f;
+    if (normalizedIncline < 0.0f || normalizedIncline > 15.0f) {
         return false;
     }
+    targetInclinePct = normalizedIncline;
 
     uint32_t reqId = ++nextRequestId_;
     if (reqId == 0) {

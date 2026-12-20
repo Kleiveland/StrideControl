@@ -35,6 +35,8 @@ class CsafeInterface {
   CsafeState getState() const;
   CsafeConfig configSnapshot() const;
   bool isReady() const;
+  bool sendShortCommand(uint8_t cmd);
+  static bool sendShortCommandActive(uint8_t cmd);
 
   static const char* version();
 

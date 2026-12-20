@@ -1,4 +1,5 @@
 #include "CsafeInterface.h"
+#include "../DiagnosticsLog/DiagnosticsLog.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/portmacro.h>
 #include <freertos/semphr.h>
@@ -77,13 +78,15 @@ CsafeMachineState decodeMachineState(uint8_t stateNibble) {
     case 0x03: return CsafeMachineState::Offline;
     case 0x04: return CsafeMachineState::Paused;
     case 0x05: return CsafeMachineState::InUse;
-    case 0x06: return CsafeMachineState::Finished;
-    case 0x07: return CsafeMachineState::Upload;
-    case 0x08: return CsafeMachineState::Starting;
-    case 0x0F: return CsafeMachineState::Error;
+    case 0x06: return CsafeMachineState::Paused;   // Official CSAFE Paused state (verified on T610 via 0x85 -> Stop 1x)
+    case 0x07: return CsafeMachineState::Finished;
+    case 0x08: return CsafeMachineState::InUse;    // Verified on T610: 0x08/0x88 throughout Quick Start / Manual
+    case 0x0F: return CsafeMachineState::Ready;    // Verified on T610: 0x7F/0xFF on welcome/idle screen after Stop 2x
     default:   return CsafeMachineState::Unknown;
   }
 }
+
+CsafeInterface* s_activeCsafeInstance = nullptr;
 
 }  // namespace
 
@@ -161,6 +164,8 @@ struct CsafeInterface::Impl {
   uint8_t upperNibble = 0x00;
   CsafeMachineState reportedState = CsafeMachineState::Unknown;
   CsafeMachineState qualifiedState = CsafeMachineState::Unknown;
+  uint8_t lastLoggedPayloadSig = 0xFF;
+  bool hasLoggedFrame = false;
 
   // State 15 (Error) Qualification State (owned by opMutex)
   bool errorCandidateActive = false;
@@ -465,6 +470,19 @@ struct CsafeInterface::Impl {
       const CsafeMachineState decodedState = decodeMachineState(stateNibble);
       reportedState = decodedState;
 
+      const uint8_t sig = rawStateByte & 0x7F; // ignore bit 7 frame toggle
+      if (!hasLoggedFrame || sig != lastLoggedPayloadSig) {
+        hasLoggedFrame = true;
+        lastLoggedPayloadSig = sig;
+        DiagnosticsLog::instance().addEntryf(
+            "[CSAFE] RX state=0x%02X (nibble=0x%X -> %s) len=%u valid=%lu crcErr=%lu unkPay=%lu",
+            rawStateByte, stateNibble, csafeMachineStateName(decodedState),
+            static_cast<unsigned>(lastCompleteFrame.rawLength),
+            static_cast<unsigned long>(validStateFrameCount),
+            static_cast<unsigned long>(checksumErrorCount),
+            static_cast<unsigned long>(unknownPayloadCount));
+      }
+
       if (decodedState == CsafeMachineState::Error) {
         // State 15 (Error candidate)
         if (!errorCandidateActive) {
@@ -502,14 +520,22 @@ struct CsafeInterface::Impl {
     } else {
       // Checksum-valid but multi-byte / unsupported payload
       unknownPayloadCount++;
+      char hexBuf[96]{};
+      size_t pos = 0;
+      for (uint8_t i = 0; i < lastCompleteFrame.rawLength && pos + 4 < sizeof(hexBuf); ++i) {
+        pos += snprintf(hexBuf + pos, sizeof(hexBuf) - pos, "%02X ", lastCompleteFrame.rawData[i]);
+      }
+      DiagnosticsLog::instance().addEntryf(
+          "[CSAFE] RX multi-byte (len=%u): %s", static_cast<unsigned>(payloadLen), hexBuf);
     }
   }
 };
 
 CsafeInterface::CsafeInterface()
-    : impl_(new Impl()) {}
+    : impl_(new Impl()) { s_activeCsafeInstance = this; }
 
 CsafeInterface::~CsafeInterface() {
+  if (s_activeCsafeInstance == this) s_activeCsafeInstance = nullptr;
   if (impl_ != nullptr) {
     if (impl_->opMutex != nullptr) {
       if (xSemaphoreTake(impl_->opMutex, portMAX_DELAY) == pdTRUE) {
@@ -765,6 +791,28 @@ bool CsafeInterface::isReady() const {
                      (impl_->state.linkStatus != CsafeLinkStatus::HardwareError);
   portEXIT_CRITICAL(&impl_->stateMux);
   return ready;
+}
+
+bool CsafeInterface::sendShortCommand(uint8_t cmd) {
+  if (impl_ == nullptr || impl_->opMutex == nullptr) return false;
+  if (cmd == kForbiddenAA || cmd == kForbiddenA5 || cmd == kForbidden9C) return false;
+  MutexLock lock(impl_->opMutex, pdMS_TO_TICKS(200));
+  if (!lock.isLocked() || !impl_->initialized || impl_->config.serial == nullptr) return false;
+  const uint8_t frame[4] = {kFrameStart, cmd, cmd, kFrameEnd};
+  const size_t written = impl_->config.serial->write(frame, 4);
+  if (written == 4) {
+    impl_->transmittedByteCount += 4;
+    impl_->lastRequestMs = millis();
+    impl_->awaitingResponse = true;
+    impl_->hasLoggedFrame = false;
+    DiagnosticsLog::instance().addEntryf("[CSAFE] TX manual short cmd: F1 %02X %02X F2", cmd, cmd);
+    return true;
+  }
+  return false;
+}
+
+bool CsafeInterface::sendShortCommandActive(uint8_t cmd) {
+  return s_activeCsafeInstance ? s_activeCsafeInstance->sendShortCommand(cmd) : false;
 }
 
 const char* CsafeInterface::version() {

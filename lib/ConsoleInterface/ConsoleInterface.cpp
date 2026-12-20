@@ -456,12 +456,12 @@ struct ConsoleInterface::Impl {
         return true;
       }
     } else {
-      if (c.value < 0.0f || c.value > 15.0f || std::round(c.value) != c.value) { err = "Incline must be integer 0-15"; return false; }
-      norm = c.value;
+      norm = std::round(c.value * 10.0f) / 10.0f;
+      if (norm < 0.0f || norm > 15.0f) { err = "Incline out of range"; return false; }
     }
     
     int base = std::max(speed ? 1 : 0, std::min(speed ? 25 : 15, (int)std::round(norm)));
-    int tenths = speed ? (int)std::round((norm - base) * 10.0f) : 0;
+    int extraPulses = (int)std::round((norm - base) * 10.0f);
     
     addStepToPlan(plan, count, speed ? ButtonId::InstantSpeed : ButtonId::InstantIncline, config.timing.instantHoldMs, config.timing.postInstantPauseMs);
     
@@ -473,8 +473,11 @@ struct ConsoleInterface::Impl {
     
     addStepToPlan(plan, count, ButtonId::Enter, config.timing.enterHoldMs, config.timing.enterPauseMs);
     
-    for (int i = 0; i < std::abs(tenths); i++) {
-      addStepToPlan(plan, count, tenths > 0 ? ButtonId::SpeedPlus : ButtonId::SpeedMinus, config.timing.relayHoldMs, config.timing.relayPauseMs);
+    for (int i = 0; i < std::abs(extraPulses); i++) {
+      const ButtonId pulseBtn = speed
+          ? (extraPulses > 0 ? ButtonId::SpeedPlus : ButtonId::SpeedMinus)
+          : (extraPulses > 0 ? ButtonId::InclinePlus : ButtonId::InclineMinus);
+      addStepToPlan(plan, count, pulseBtn, config.timing.relayHoldMs, config.timing.relayPauseMs);
     }
     return true;
   }
