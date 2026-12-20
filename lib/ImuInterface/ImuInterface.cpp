@@ -426,10 +426,13 @@ struct ImuInterface::Impl {
   }
 };
 
+static ImuInterface* s_activeImuInstance = nullptr;
+
 ImuInterface::ImuInterface()
-    : impl_(new Impl()) {}
+    : impl_(new Impl()) { s_activeImuInstance = this; }
 
 ImuInterface::~ImuInterface() {
+  if (s_activeImuInstance == this) s_activeImuInstance = nullptr;
   if (impl_ != nullptr) {
     if (impl_->opMutex != nullptr) {
       // Acquire exclusive ownership of opMutex before hardware teardown and mutex deletion.
@@ -696,60 +699,38 @@ void ImuInterface::update() {
   bool localBusError = false;
   bool localFifoOverrun = false;
 
-  // 1. Read FIFO Status
-  lsm6dsox_fifo_status2_t fifoStatus2{};
-  if (lsm6dsox_fifo_status_get(&impl_->stCtx, &fifoStatus2) != 0) {
-    localBusError = true;
-  } else if (fifoStatus2.fifo_ovr_ia != 0 || fifoStatus2.over_run_latched != 0) {
-    localFifoOverrun = true;
-    impl_->fifoOverrunCount_++;
-  }
-
-  // 2. Read number of unread FIFO words
-  uint16_t fifoLevel = 0;
-  if (!localBusError) {
-    if (lsm6dsox_fifo_data_level_get(&impl_->stCtx, &fifoLevel) != 0) {
-      localBusError = true;
-    }
-  }
-
-  // 3. Drain bounded batch into fixed temporary storage
+  // 1. Read STATUS_REG (0x1E) and direct gyro+accel registers (0x22..0x2D)
+  // Direct register readout avoids 7-byte FIFO byte-shift corruption observed over LTC4311/Cat6.
   FifoRawRecord batch[kMaxBatchEntries];
   size_t batchCount = 0;
   size_t accelCountInBatch = 0;
   size_t gyroCountInBatch = 0;
 
-  if (!localBusError) {
-    while (batchCount < impl_->config.maximumFifoEntriesPerUpdate &&
-           batchCount < kMaxBatchEntries &&
-           fifoLevel > 0) {
-      // Soft time-budget check before starting next transaction
-      if ((micros() - startUs) >= impl_->config.maximumUpdateTimeUs) {
-        break;
-      }
-
-      uint8_t rawEntry[7];
-      if (lsm6dsox_fifo_out_raw_get(&impl_->stCtx, rawEntry) != 0) {
-        localBusError = true;
-        break;
-      }
-
-      const uint8_t tag = (rawEntry[0] >> 3) & 0x1F;
-      batch[batchCount].tag = tag;
-      batch[batchCount].raw[0] = static_cast<int16_t>(static_cast<uint16_t>(rawEntry[1]) | (static_cast<uint16_t>(rawEntry[2]) << 8));
-      batch[batchCount].raw[1] = static_cast<int16_t>(static_cast<uint16_t>(rawEntry[3]) | (static_cast<uint16_t>(rawEntry[4]) << 8));
-      batch[batchCount].raw[2] = static_cast<int16_t>(static_cast<uint16_t>(rawEntry[5]) | (static_cast<uint16_t>(rawEntry[6]) << 8));
-
-      if (tag == LSM6DSOX_XL_NC_TAG) {
-        accelCountInBatch++;
-      } else if (tag == LSM6DSOX_GYRO_NC_TAG) {
+  uint16_t fifoLevel = 0;
+  uint8_t statusReg = 0;
+  if (platformRead(&impl_->busCtx, 0x1E, &statusReg, 1) != 0) {
+    localBusError = true;
+  } else if ((statusReg & 0x03) != 0) {
+    uint8_t raw12[12]{};
+    if (platformRead(&impl_->busCtx, 0x22, raw12, 12) != 0) {
+      localBusError = true;
+    } else {
+      if ((statusReg & 0x02) != 0) {
+        batch[batchCount].tag = LSM6DSOX_GYRO_NC_TAG;
+        batch[batchCount].raw[0] = static_cast<int16_t>(static_cast<uint16_t>(raw12[0]) | (static_cast<uint16_t>(raw12[1]) << 8));
+        batch[batchCount].raw[1] = static_cast<int16_t>(static_cast<uint16_t>(raw12[2]) | (static_cast<uint16_t>(raw12[3]) << 8));
+        batch[batchCount].raw[2] = static_cast<int16_t>(static_cast<uint16_t>(raw12[4]) | (static_cast<uint16_t>(raw12[5]) << 8));
         gyroCountInBatch++;
-      } else if (tag != LSM6DSOX_TIMESTAMP_TAG) {
-        impl_->unsupportedTagCount_++;
+        batchCount++;
       }
-
-      batchCount++;
-      fifoLevel--;
+      if ((statusReg & 0x01) != 0) {
+        batch[batchCount].tag = LSM6DSOX_XL_NC_TAG;
+        batch[batchCount].raw[0] = static_cast<int16_t>(static_cast<uint16_t>(raw12[6]) | (static_cast<uint16_t>(raw12[7]) << 8));
+        batch[batchCount].raw[1] = static_cast<int16_t>(static_cast<uint16_t>(raw12[8]) | (static_cast<uint16_t>(raw12[9]) << 8));
+        batch[batchCount].raw[2] = static_cast<int16_t>(static_cast<uint16_t>(raw12[10]) | (static_cast<uint16_t>(raw12[11]) << 8));
+        accelCountInBatch++;
+        batchCount++;
+      }
     }
   }
 
@@ -1059,6 +1040,10 @@ ImuState ImuInterface::getState() const {
   snapshot = impl_->state;
   portEXIT_CRITICAL(&impl_->stateMux);
   return snapshot;
+}
+
+ImuState ImuInterface::getActiveState() {
+  return s_activeImuInstance ? s_activeImuInstance->getState() : ImuState{};
 }
 
 size_t ImuInterface::readSamples(ImuSample* destination, size_t capacity) {

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include "../CsafeInterface/CsafeTypes.h"
 #include "../CsafeInterface/CsafeInterface.h"
+#include "../ImuInterface/ImuInterface.h"
 #include "SystemManager.h"
 #include "../HeartRateClient/HeartRateClient.h"
 #include "SpeedSensor.h"
@@ -1954,6 +1955,37 @@ void WebServerManager::registerRoutes() {
                         snprintf(wh, sizeof(wh), "0x%02X", who);
                         o["whoAmI"] = wh;
                         o["isLsm6dsox"] = (who == 0x6C);
+                        auto readRegs = [&](uint8_t reg, uint8_t* out, uint8_t len) -> bool {
+                            Wire.beginTransmission(addr);
+                            Wire.write(reg);
+                            if (Wire.endTransmission(false) != 0) return false;
+                            if (Wire.requestFrom(addr, len) != len) return false;
+                            for (uint8_t i = 0; i < len; ++i) out[i] = Wire.read();
+                            return true;
+                        };
+                        uint8_t b = 0;
+                        char rhex[8];
+                        if (readRegs(0x10, &b, 1)) { snprintf(rhex, sizeof(rhex), "0x%02X", b); o["ctrl1Xl"] = rhex; }
+                        if (readRegs(0x1E, &b, 1)) { snprintf(rhex, sizeof(rhex), "0x%02X", b); o["statusReg"] = rhex; }
+                        if (readRegs(0x0A, &b, 1)) { snprintf(rhex, sizeof(rhex), "0x%02X", b); o["fifoCtrl4"] = rhex; }
+                        uint8_t fs[2]{};
+                        if (readRegs(0x3A, fs, 2)) {
+                            o["fifoDiff"] = static_cast<uint16_t>(fs[0] | ((fs[1] & 0x03) << 8));
+                            o["fifoStatus2"] = fs[1];
+                        }
+                        uint8_t xl[6]{};
+                        if (readRegs(0x28, xl, 6)) {
+                            const int16_t rx = static_cast<int16_t>(xl[0] | (xl[1] << 8));
+                            const int16_t ry = static_cast<int16_t>(xl[2] | (xl[3] << 8));
+                            const int16_t rz = static_cast<int16_t>(xl[4] | (xl[5] << 8));
+                            // Sensitivity for 8g full-scale = 0.244 mg/LSB
+                            const float gx = rx * 0.000244f;
+                            const float gy = ry * 0.000244f;
+                            const float gz = rz * 0.000244f;
+                            o["rawX"] = rx; o["rawY"] = ry; o["rawZ"] = rz;
+                            o["axG"] = gx; o["ayG"] = gy; o["azG"] = gz;
+                            o["magG"] = sqrtf(gx * gx + gy * gy + gz * gz);
+                        }
                     }
                 }
             }
@@ -2067,6 +2099,21 @@ void WebServerManager::registerRoutes() {
                     hpos += snprintf(csafeHex + hpos, sizeof(csafeHex) - hpos, "%02X ", rep.csafe.lastCompleteFrame.rawData[i]);
                 }
                 t["csafeLastHex"] = csafeHex;
+                const ImuState imu = ImuInterface::getActiveState();
+                JsonObject ji = doc["imu"].to<JsonObject>();
+                ji["status"] = imuStatusName(imu.status);
+                ji["dataValid"] = imu.dataValid;
+                ji["deckAngleValid"] = imu.deckAngleValid;
+                ji["axG"] = imu.accelLongitudinalG;
+                ji["ayG"] = imu.accelLateralG;
+                ji["azG"] = imu.accelVerticalG;
+                ji["magG"] = imu.accelerationMagnitudeG;
+                ji["rawAngleDeg"] = imu.rawDeckAngleDeg;
+                ji["filteredAngleDeg"] = imu.filteredDeckAngleDeg;
+                ji["relativeAngleDeg"] = imu.relativeDeckAngleDeg;
+                ji["zeroAngleDeg"] = imu.zeroAngleDeg;
+                ji["varianceDeg2"] = imu.angleVarianceDeg2;
+                ji["invalidSamples"] = imu.invalidSampleCount;
             }
         }
         if (systemManager_) {

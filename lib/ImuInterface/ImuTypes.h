@@ -10,13 +10,15 @@ enum class ImuAxis : uint8_t {
 };
 
 struct ImuAxisMapping {
+  // Verified on Sportsmaster T610 physical mounting:
+  // 0% -> ax=+0.031g, ay=+1.010g, az=+0.029g; 15% -> ax=-0.121g, ay=+1.000g, az=+0.021g (+8.67 deg)
   ImuAxis longitudinalAxis = ImuAxis::X;
   int8_t longitudinalSign = 1;
 
-  ImuAxis lateralAxis = ImuAxis::Y;
+  ImuAxis lateralAxis = ImuAxis::Z;
   int8_t lateralSign = 1;
 
-  ImuAxis verticalAxis = ImuAxis::Z;
+  ImuAxis verticalAxis = ImuAxis::Y;
   int8_t verticalSign = 1;
 };
 

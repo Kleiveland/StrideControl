@@ -30,6 +30,7 @@ class ImuInterface {
   bool observeSamples(const ImuSample* samples, size_t count, const ImuState* simulatedState = nullptr);
 
   ImuState getState() const;
+  static ImuState getActiveState();
 
   size_t readSamples(ImuSample* destination, size_t capacity);
 
