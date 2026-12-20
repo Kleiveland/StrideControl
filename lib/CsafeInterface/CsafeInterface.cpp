@@ -23,6 +23,9 @@ constexpr uint8_t kEscapedF3  = 0x03;
 
 // Verified Polling Command Opcode
 constexpr uint8_t kGetStatusCmd = 0x80;
+constexpr uint8_t kGoInUseCmd   = 0x85;
+constexpr uint8_t kGoReadyCmd   = 0x87;
+constexpr uint32_t kStateCmdCooldownMs = 2000;
 
 // Forbidden Opcodes (Must never be transmitted)
 constexpr uint8_t kForbiddenAA = 0xAA;
@@ -80,7 +83,7 @@ CsafeMachineState decodeMachineState(uint8_t stateNibble) {
     case 0x05: return CsafeMachineState::InUse;
     case 0x06: return CsafeMachineState::Paused;   // Official CSAFE Paused state (verified on T610 via 0x85 -> Stop 1x)
     case 0x07: return CsafeMachineState::Finished;
-    case 0x08: return CsafeMachineState::InUse;    // Verified on T610: 0x08/0x88 throughout Quick Start / Manual
+    case 0x08: return CsafeMachineState::Starting; // Verified on T610: 0x08/0x88 on Quick Start -> auto 0x85 transitions to 0x05 IN_USE
     case 0x0F: return CsafeMachineState::Ready;    // Verified on T610: 0x7F/0xFF on welcome/idle screen after Stop 2x
     default:   return CsafeMachineState::Unknown;
   }
@@ -166,6 +169,10 @@ struct CsafeInterface::Impl {
   CsafeMachineState qualifiedState = CsafeMachineState::Unknown;
   uint8_t lastLoggedPayloadSig = 0xFF;
   bool hasLoggedFrame = false;
+  bool needsGoReady = false;
+  bool needsGoInUse = false;
+  uint32_t lastGoReadyTxMs = 0;
+  uint32_t lastGoInUseTxMs = 0;
 
   // State 15 (Error) Qualification State (owned by opMutex)
   bool errorCandidateActive = false;
@@ -470,6 +477,12 @@ struct CsafeInterface::Impl {
       const CsafeMachineState decodedState = decodeMachineState(stateNibble);
       reportedState = decodedState;
 
+      // On Sportsmaster T610:
+      // - 0x7F/0xFF (nibble 0x0F) on idle/welcome screen restarts rolling text on 0x80 polls until GoReady (0x87).
+      // - 0x08/0x88 (nibble 0x08) on Quick Start stays in local mode (no 0x06 PAUSED) until GoInUse (0x85).
+      needsGoReady = (stateNibble == 0x0F);
+      needsGoInUse = (stateNibble == 0x08);
+
       const uint8_t sig = rawStateByte & 0x7F; // ignore bit 7 frame toggle
       if (!hasLoggedFrame || sig != lastLoggedPayloadSig) {
         hasLoggedFrame = true;
@@ -646,9 +659,23 @@ void CsafeInterface::update() {
     impl_->responseTimeoutCount++;
   }
 
-  // 3. Transmit Periodic GetStatus (F1 80 80 F2)
+  // 3. Transmit Periodic GetStatus (F1 80 80 F2), or T610 state transitions (0x87 GoReady / 0x85 GoInUse)
   if (!impl_->awaitingResponse && (nowMs - impl_->lastRequestMs) >= impl_->config.pollIntervalMs) {
-    const uint8_t frame[4] = {kFrameStart, kGetStatusCmd, kGetStatusCmd, kFrameEnd};
+    uint8_t txCmd = kGetStatusCmd;
+    if (impl_->needsGoReady &&
+        (impl_->lastGoReadyTxMs == 0 || (nowMs - impl_->lastGoReadyTxMs) >= kStateCmdCooldownMs)) {
+      txCmd = kGoReadyCmd;
+      impl_->needsGoReady = false;
+      impl_->lastGoReadyTxMs = nowMs;
+      DiagnosticsLog::instance().addEntryf("[CSAFE] TX auto GoReady: F1 87 87 F2");
+    } else if (impl_->needsGoInUse &&
+               (impl_->lastGoInUseTxMs == 0 || (nowMs - impl_->lastGoInUseTxMs) >= kStateCmdCooldownMs)) {
+      txCmd = kGoInUseCmd;
+      impl_->needsGoInUse = false;
+      impl_->lastGoInUseTxMs = nowMs;
+      DiagnosticsLog::instance().addEntryf("[CSAFE] TX auto GoInUse: F1 85 85 F2");
+    }
+    const uint8_t frame[4] = {kFrameStart, txCmd, txCmd, kFrameEnd};
 
     // Outgoing safety check
     bool forbiddenFound = false;
