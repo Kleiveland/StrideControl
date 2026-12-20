@@ -1510,6 +1510,7 @@ Stop and review when:
 - CSAFE watchdog: 1500 ms
 - Ghost-running mismatch: 2 seconds
 - STARTING command expiry: 5 seconds
+- Measured Quick Start dead time (physical button press to belt movement): ~4.4 seconds (5 manual measurements; pending automated verification with `DeadTimeTracker` once `SpeedSensor` `R1` is replaced)
 - Block Enter after unresolved digit, ambiguous ACK, edge loss, failed CLR, or exceeded recovery limit
 
 ---
