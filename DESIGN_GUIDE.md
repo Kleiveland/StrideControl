@@ -570,9 +570,13 @@ Speed comes from Pin 7, incline from the homed pulse-integrated tracker, and mac
 
 ### 5.2 Cadence and IMU
 
-The LSM6DSOX is mounted to the moving deck, derives cadence from footstrike vibration, and provides filtered angle verification. The long I2C cable uses shielding and an LTC4311. A sensor fault returns cadence to 0 without affecting control.
+The LSM6DSOX is mounted to the moving deck, derives cadence from footstrike vibration, and provides filtered angle verification. The long I2C cable uses shielding and an LTC4311 (`SDA = GPIO 47`, `SCL = GPIO 48`, I²C `0x6A`, `WHO_AM_I = 0x6C`). A sensor fault returns cadence to 0 without affecting control.
 
-The historical GPIO47 SDA allocation conflicts with the current Speed- relay and must be resolved in final hardware.
+Verified on physical Sportsmaster T610:
+- **Axis mapping (`ImuAxisMapping` default in `ImuTypes.h`):** `longitudinal = +X`, `lateral = +Z`, `vertical = +Y` (all downstream consumers — `RunnerDynamics`, `InclineVerifier`, deck angle `atan2f(-longG, vertG)` — read the transformed logical axes exclusively).
+- **Direct register readout:** `ImuInterface::update()` reads `STATUS_REG` (`0x1E`) and contiguous gyro+accel registers (`0x22..0x2D`) directly instead of the 7-byte FIFO to avoid byte-shift corruption observed over `LTC4311`/Cat6.
+- **Measured deck angles:** `0%` → `ax = +0.031 g`, `ay = +0.030 g`, `az = +1.008 g` (`mag = 1.009 g`, filtered angle `-1.78°`, `varianceDeg2 = 0.0025–0.0047`); `15%` → `ax = -0.121 g`, `ay = +0.021 g`, `az = +1.000 g` (`mag = 1.007 g`, angle `+6.89°`; delta **`+8.67°` = `15.26%`**).
+- **Jump/footstrike response (deck stationary):** `varianceDeg2` rises from `0.0025–0.0047` (still) to `0.095–0.783` (jumping), confirming clean signal into `RunnerDynamics`.
 
 ### 5.3 Runner Presence
 
