@@ -17,31 +17,31 @@ struct RunnerDynamicsConfig {
 
     // Noise floor & Adaptive threshold limits
     float noiseFloorTimeConstantMs = 4000.0f;
-    float initialNoiseFloorG = 0.008f;
-    float minimumImpactThresholdG = 0.018f;
-    float noiseMultiplier = 3.0f;
+    float initialNoiseFloorG = 0.006f;
+    float minimumImpactThresholdG = 0.012f;
+    float noiseMultiplier = 2.5f;
     float maximumNoiseFloorG = 1.0f;
     float maximumEffectiveThresholdG = 2.0f;
 
     // Step timing bounds & Refractory
     uint32_t refractoryIntervalMs = 220;
     uint32_t minimumStepIntervalMs = 240;
-    uint32_t maximumStepIntervalMs = 1800;
+    uint32_t maximumStepIntervalMs = 2200;
 
     // Qualification & Cadence parameters
     uint8_t minQualifiedStepsForCadence = 3;
     uint8_t minQualifiedStepsForActive = 3;
     float cadenceSmoothingAlpha = 0.25f;
-    uint32_t cadenceInvalidTimeoutMs = 1800;
-    float maximumActiveStepVariationPct = 30.0f;
+    uint32_t cadenceInvalidTimeoutMs = 2200;
+    float maximumActiveStepVariationPct = 35.0f;
 
     // Timeouts & Candidate / Side-rail behavior
-    uint32_t candidateTimeoutMs = 3000;
-    uint32_t activeRunnerTimeoutMs = 2200;
+    uint32_t candidateTimeoutMs = 3500;
+    uint32_t activeRunnerTimeoutMs = 2600;
     uint32_t sideRailCreditGraceMs = 750;
-    uint32_t sideRailTimeoutMs = 3000;
+    uint32_t sideRailTimeoutMs = 3500;
     uint8_t sideRailResumeQualifiedSteps = 3;
-    uint32_t sideRailResumeTimeoutMs = 3000;
+    uint32_t sideRailResumeTimeoutMs = 6000;
 
     // Activity classification
     float walkingCadenceMinimumSpm = 70.0f;

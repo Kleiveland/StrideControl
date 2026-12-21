@@ -585,7 +585,9 @@ Verified on physical Sportsmaster T610:
   - `SIDE 7 km/h`: `SIDE_RAILS` immediately (`avgVar = 0.09` settled, `+0.0000 km`).
   - `RUN 10 km/h`: `ACTIVE` within 2 s (`avgVar = 4.305`, `~60×` empty belt, `+0.0686 km`).
   - `SIDE 11 km/h`: `SIDE_RAILS` immediately (`avgVar = 0.07` settled, `+0.0000 km` after stepping off).
-  - *Note:* Very slow `2 km/h` walking is visible in IMU (`avgVar = 0.041`), but `sideRailResumeTimeoutMs = 3000 ms` is tight for 3 slow steps (~`4.5 s`) when resuming directly from `SIDE_RAILS`.
+  - Final `1–2 km/h` walk tuning (`minimumImpactThresholdG = 0.012 g`, `noiseMultiplier = 2.5`, `maximumStepIntervalMs = 2200 ms`, `activeRunnerTimeoutMs = 2600 ms`, `sideRailResumeTimeoutMs = 6000 ms`, `maximumActiveStepVariationPct = 35 %`):
+    - Ramp `1 → 10 km/h`: locked `ACTIVE` at **`1.92 km/h`** (within 4 s) and stayed `ACTIVE` continuously (`11/11` samples through `10.00 km/h`, `+0.0373 km`), then dropped cleanly to `SIDE_RAILS` after returning to `1 km/h`.
+    - Flat `0 %` steady walk at `1 km/h` (`CANDIDATE: 3`, `avgVar = 0.028`) and `2 km/h` (`CANDIDATE: 1`, `avgVar = 0.032`) reach `CANDIDATE` without triggering false positives on empty belt (`1.07 km/h` empty: `UNKNOWN: 13/13`).
 
 ### 5.3 Runner Presence
 
