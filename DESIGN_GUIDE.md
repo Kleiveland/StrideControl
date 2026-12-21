@@ -249,7 +249,7 @@ PC settings, diagnostics, and commissioning interface
 = performs external reference calibration and commissioning
 ```
 
-`SpeedCalibration` is a separate pure-logic library. It does not own GPIO, pulse capture, O1/O2 injection, relay output, NVS, WebServer routes, or GUI code.
+`SpeedCalibration` is a separate pure-logic library. It does not own GPIO, pulse capture, O1/O2 injection, SN74HC4066N switch output (X4), NVS, WebServer routes, or GUI code.
 
 The tablet training UI uses the calibrated achievable speed range but must not expose external speed commissioning controls.
 
@@ -320,9 +320,9 @@ When O1 enters `0x1F`, output O2 `0x00` for the first 1200 microseconds and `0xF
 
 The integrated GPIO allocation resolves historical prototype pin sharing:
 
-- `Speed+ Relay` is mapped to **GPIO 39** (freeing GPIO 14 for `Incline Sensor`).
+- `Speed+ Switch (X4:2)` is mapped to **GPIO 39** (freeing GPIO 14 for `Incline Sensor`).
 - `CSAFE TX` is mapped to **GPIO 17** (freeing GPIO 16 for `Buzzer ACK`).
-- `Speed- Relay` is mapped to **GPIO 38** (freeing GPIO 47 for `I2C SDA`).
+- `Speed- Switch (X4:1)` is mapped to **GPIO 38** (freeing GPIO 47 for `I2C SDA`).
 
 Any hardware profile using historical prototype assignments is incompatible with the integrated configuration and must not be enabled concurrently.
 
@@ -395,7 +395,7 @@ Closed-loop sequence:
 12. Keep MUTE and baseline active throughout the O2 macro.
 13. Send Enter only after the complete numeric sequence is confirmed.
 14. Reconnect in fresh IDLE, return O2 to input, wait 50 microseconds, and release MUTE.
-15. Wait before relay adjustment or passive monitoring resumes.
+15. Wait before X4 switch adjustment or passive monitoring resumes.
 
 ### 4.6 Verified Button Response Matrix
 
@@ -410,7 +410,7 @@ Passively recognized:
 
 Not actively generated:
 
-- Quick Start, Stop, Incline+/-, or any Phase D function through O2
+- Quick Start, Stop, or any Phase D function through O2
 
 | Function | O1 | O2 | Current use |
 |---|---:|---:|---|
@@ -431,10 +431,10 @@ Not actively generated:
 | Fan On/Off | `0x1B` | `0xA0` | Mapped only |
 | Fan High | `0x1B` | `0x90` | Mapped only |
 | Fan Low | `0x1B` | `0xC0` | Mapped only |
-| Speed+ | `0x1D` | `0xC4` | Passive; active via relay |
-| Speed- | `0x1D` | `0xC8` | Passive; active via relay |
-| Incline+ | `0x1D` | `0xC1` | Passive only |
-| Incline- | `0x1D` | `0xE0` | Passive only |
+| Speed+ | `0x1D` | `0xC4` | Passive; active via 4066 (X4) |
+| Speed- | `0x1D` | `0xC8` | Passive; active via 4066 (X4) |
+| Incline+ | `0x1D` | `0xC1` | Passive; active via 4066 (X4) |
+| Incline- | `0x1D` | `0xE0` | Passive; active via 4066 (X4) |
 | Quick Start | `0x1D` | `0xD0` | Passive only |
 | Stop | `0x1D` | `0xC2` | Passive only |
 | CLR | `0x0F` | `0x81` | Active O2 |
@@ -456,7 +456,7 @@ For passive Phase D recognition, O1/O2 are read atomically. A known Phase D comb
 | Pre-Enter pause | 200 ms |
 | Enter hold | 82 ms |
 | Enter pause | 50 ms |
-| Relay hold / pause | 80 / 80 ms |
+| X4 switch hold / pause | 80 / 80 ms |
 | ACK timeout | 450 ms |
 | Retry cooldown | 300 ms |
 | Local retry | One additional attempt |
@@ -465,7 +465,7 @@ For passive Phase D recognition, O1/O2 are read atomically. A known Phase D comb
 | Phase watchdog | 35 ms |
 | Final IDLE timeout | 35 ms |
 | O2/MUTE transition | 50 microseconds |
-| O2-to-relay delay | 150 ms |
+| O2-to-X4 switch delay | 150 ms |
 
 At 82 ms, screening produced 131/140 `NORMAL_SINGLE`, 9/140 `NO_RESPONSE`, and no `NORMAL_LONG` or multi event.
 
@@ -534,7 +534,7 @@ Physical CLR mapping is verified. The injected 82 ms timing and complete automat
 
 Enter is allowed only after Instant and all digits are confirmed and any retry or CLR recovery is complete. Ambiguous Enter behavior remains an open verification item.
 
-On watchdog or hardware failure, release relays, return O2 to input atomically, wait 50 microseconds, release MUTE, settle, clear ownership, and report failure.
+On watchdog or hardware failure, release X4 switches (return NC loops to HIGH/closed), return O2 to input atomically, wait 50 microseconds, release MUTE, settle, clear ownership, and report failure.
 
 ### 4.9 Command and Macro Execution
 
@@ -542,17 +542,17 @@ Speed command range accepted by the console is 0.8 to 25.0 km/h. The user-facing
 
 Speed commands are planned through two execution paths:
 
-1. **Relay Fast-Path (|Δ| ≤ 0.5 km/h):**
-   When the belt is already in motion and the requested speed adjustment is within ±0.5 km/h of the current command, O2 digit entry is bypassed entirely. The target is reached directly through sequential Speed+ or Speed- relay pulses (80 ms hold, 80 ms pause), eliminating console screen flashing and numeric re-entry latency.
+1. **X4 Switch Fast-Path (|Δ| ≤ 0.5 km/h):**
+   When the belt is already in motion and the requested speed adjustment is within ±0.5 km/h of the current command, O2 digit entry is bypassed entirely. The target is reached directly through sequential Speed+ or Speed- SN74HC4066N pulses on X4 (80 ms LOW pulse, 80 ms HIGH pause), eliminating console screen flashing and numeric re-entry latency.
 
 2. **Full Numeric Injection (|Δ| > 0.5 km/h):**
-   The nearest integer base is entered via O2 Instant Speed, numeric keys, and Enter under continuous baseline emulation. Fractional tenths are subsequently trimmed using Speed+/- relays after controlled bus release and settling:
-   - 12.6 km/h: Base 13 entered via O2, followed by four Speed- relay pulses.
-   - 12.4 km/h: Base 12 entered via O2, followed by four Speed+ relay pulses.
+   The nearest integer base is entered via O2 Instant Speed, numeric keys, and Enter under continuous baseline emulation. Fractional tenths are subsequently trimmed using Speed+/- switches on X4 after controlled bus release and settling:
+   - 12.6 km/h: Base 13 entered via O2, followed by four Speed- switch pulses.
+   - 12.4 km/h: Base 12 entered via O2, followed by four Speed+ switch pulses.
 
-Incline range is 0 to 15%, whole percentages only. Non-integer targets are rejected. There is no active Incline+/- output.
+Incline range is 0.0 to 15.0% in 0.1% increments (whole percentages via O2 Instant Incline entry, and fine adjustment via active Incline+/- switching on X4).
 
-Instant, numeric entry, ACK, retry, CLR recovery, sequence restart, and Enter remain under one continuous O2 ownership period. Speed relay pulses occur after controlled reconnect and 150 ms settling.
+Instant, numeric entry, ACK, retry, CLR recovery, sequence restart, and Enter remain under one continuous O2 ownership period. X4 switch pulses occur after controlled reconnect and 150 ms settling.
 
 Requests use bounded FreeRTOS queues with states `queued`, `started`, `step`, `completed`, `rejected`, and `failed`. Status also reports ACK classification, retry, CLR recovery, sequence restart, and recovery failure.
 
@@ -699,7 +699,7 @@ Only effective zero with an operational stopped/ready status may be exempted fro
 
 ### 7.1 Incline Control and Observation Principle
 
-StrideControl commands only the desired whole-percent incline target.
+StrideControl commands only the desired incline target (0.1% resolution: whole percentages via O2 Instant Incline, fine steps via active Incline+/- switching on X4).
 
 The treadmill mainboard remains solely responsible for:
 
@@ -722,7 +722,7 @@ Treadmill Mainboard
 = owns incline motor actuation and movement dynamics
 
 TreadmillController
-= submits target whole-percent incline requests
+= submits target incline requests (0.1% resolution)
 
 InclineSensor
 = authoritative owner of tracked actual incline position
@@ -958,7 +958,7 @@ ButtonId::InclineMinus
 
 The command path uses 0.1% increments clamped to: `0.0% -> 15.0%`.
 
-Observed incline telemetry may retain decimals derived from physical tracking and pulse integration. The simulator must mirror production command resolution exactly and must not introduce synthetic 0.1% incline controls.
+Observed incline telemetry may retain decimals derived from physical tracking and pulse integration. The simulator must mirror production command resolution exactly (±0.1% increments clamped to 0.0% -> 15.0%).
 
 ---
 
@@ -1069,8 +1069,6 @@ Fractional speed trimming and incline stepping use a **10-pin IDC pass-through m
 - **X4 (4-pin -> SN74HC4066N on 10-pin IDC, 5V VDD, NC loop: HIGH=idle, LOW=press):** `X4:1` GPIO 38 (`Speed -`), `X4:2` GPIO 39 (`Speed +`), `X4:3` GPIO 1 (`Incline +`), `X4:4` GPIO 21 (`Incline -`).
 
 ### 9.10 Future Improvements
-- Replace Speed+/− relays with a deterministic solid-state solution (e.g., PhotoMOS or opto-isolated open-drain FETs).
-- Evaluate future active Incline+/− outputs with hardware interlocks.
 - Evaluate replacing bidirectional level shifters (TXS0108E) with unidirectional buffers/Schmitt triggers for increased noise immunity.
 - Consolidate all subsystems onto a single integrated production PCB with continuous ground plane and optimized routing.
 ---
@@ -1621,7 +1619,7 @@ Engaged when waking the tablet or when switching profiles at standstill:
 - **Mode Buttons (`MANUELL`, `INTERVALL`):** Tapping either mode switches directly to the corresponding operational view and dismisses the launcher.
 
 #### 14.3.2 Screens 1 & 2: Manual Control Mode
-- **Incline Quick Keys (0, 1, 2, 4, 6, 8, 10, 12 %):** Top-anchored buttons with blue bottom border. Tapping dispatches a target whole-percent incline order to `TreadmillController`.
+- **Incline Quick Keys (0, 1, 2, 4, 6, 8, 10, 12 %):** Top-anchored buttons with blue bottom border. Tapping dispatches a target incline order (0.1% resolution supported) to `TreadmillController`.
 - **Speed Quick Keys (4, 6, 8, 10, 12, 14, 16, 18 km/h):** Bottom-anchored buttons with red bottom border. Tapping dispatches a target speed order to `TreadmillController`.
 - **`[ HVILE ]` Preset Button (Blue accent):** Centered above the speed row. Dispatches the profile's configured recovery speed target (e.g., 6.0 km/h).
 - **`[ DRAG ]` Preset Button (Red accent):** Centered above the speed row. Dispatches the profile's configured work speed target (e.g., 16.0 km/h).
@@ -1828,7 +1826,7 @@ Persistent user configuration, custom workout libraries, and quick-key assignmen
 - [x] Qualified buzzer capture and causal ACK
 - [x] Retry after qualified `NO_RESPONSE`
 - [x] Passive Phase D recognition
-- [x] Speed fractional adjustment through relays
+- [x] Speed fractional adjustment through SN74HC4066N switches (X4)
 - [x] 82 ms numeric baseline
 - [x] CLR physical mapping: Phase A, O1 `0x0F`, O2 `0x81`
 - [x] CLR verified in Instant Speed and Instant Incline
@@ -1862,8 +1860,6 @@ Verified simulator workflows:
 - [ ] Validate ambiguous Enter behavior
 - [ ] End-to-end speed and incline regression
 - [ ] Validate integrated GPIO allocation on final hardware
-- [ ] Future solid-state Speed+/- outputs
-- [ ] Future active Incline+/- outputs
 - [ ] Future deterministic TXS0108E replacement
 - [ ] Final PCB/wiring revision
 - [ ] Production qualification
@@ -2015,10 +2011,10 @@ Retry once only after qualified NO_RESPONSE.
 Treat long, multiple, invalid, or edge-loss responses as unknown buffer state.
 Use CLR after physical mapping and verification.
 Send Enter only after all digits are confirmed.
-Keep Speed+/- on separate relays in current hardware.
+Keep Speed+/- and Incline+/- on SN74HC4066N (X4) in current hardware.
 Passively read physical Quick Start, Stop, Speed+/-, and Incline+/-.
 Do not perform active Phase D O2 injection.
-Keep incline targets to whole percentages.
+Support 0.1% incline resolution (whole percentages via O2, fine steps via X4).
 Retain speed, incline, IMU, CSAFE, FTMS, GUI, persistence, and safety architecture.
 Plan solid-state side-button outputs and deterministic level translation.
 Use a separate SpeedCalibration library.
