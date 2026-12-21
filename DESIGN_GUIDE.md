@@ -15,6 +15,7 @@ VERIFIED BY FINAL SOURCE INSPECTION
 VERIFIED BY COMPILATION
 VERIFIED BY EXECUTED HOST TEST
 VERIFIED BY EXECUTED ESP32 TEST
+VERIFIED BY EXECUTED BROWSER TEST (MOCK OR TESTBENCH)
 VERIFIED BY RECORDED-DATA REPLAY
 VERIFIED ON PHYSICAL TREADMILL
 NOT EXECUTED
@@ -1292,10 +1293,8 @@ WorkoutSession does not become a new owner of:
 WorkoutSession shall never:
 
 - initiate treadmill movement from standstill
-- automatically resume high intensity after interruption
-- automatically restart a suspended workout
 
-WorkoutSession may only resume after explicit user approval.
+Resume behavior after physical Quick Start is governed by Section 10.11.3, including recovery from unintended E-stop or double Stop. StrideControl does not initiate belt movement.
 
 #### 10.11.1 Workout Suspension and Resume
 
@@ -1321,7 +1320,7 @@ It may recommend:
 - Skip To Recovery
 - End Workout
 
-The final decision belongs to the user. WorkoutSession must never automatically resume directly into a work interval.
+Re-warmup recommendations are advisory only for extended pauses. Standard pauses, unintended E-stop, and double Stop follow the physical Quick Start resume rule in Section 10.11.3.
 
 #### 10.11.2 Re-Warmup Recommendation
 
@@ -1371,13 +1370,13 @@ When the physical belt stops (via user pressing physical Stop, E-stop, or consol
 4. `TreadmillController` clears active injected targets.
 
 ##### Resumption Sequence
-Because StrideControl cannot initiate belt movement from standstill, resumption is gated entirely on physical treadmill activity:
+Because StrideControl cannot initiate belt movement from standstill, resumption after a standard pause, unintended E-stop, or double Stop is gated entirely on physical treadmill activity. Native physical Quick Start resumes the belt at its retained speed:
 
 1. The user manually starts the treadmill using the physical console (e.g., Quick Start).
 2. `SpeedSensor` detects confirmed physical belt movement above the moving threshold (> 0.5 km/h).
 3. `WorkoutSession` transitions directly: `Suspended` → `Running`.
-4. Stored target incline is re-issued to `TreadmillController`.
-5. Stored target speed is re-issued to `TreadmillController` via standard `SpeedCalibration`.
+4. Original workout target incline is re-issued to `TreadmillController`.
+5. Original workout target speed is re-issued to `TreadmillController` via standard `SpeedCalibration`, including after unintended E-stop or double Stop.
 
 No GUI confirmation tap or resume countdown delay is required after a normal pause. Extended interruptions exceeding configured re-warmup thresholds (Section 10.11.2) fall under advisory coach recommendations.
 
@@ -1471,6 +1470,33 @@ WebServerManager does not own:
 - **Developer & Service Pages:** `simulator.html` and `service.html` provide top-bar navigation links to each other, to `/` (`index.html`), and to `/tablet.html`.
 - **End-User Interfaces:** `index.html` and `tablet.html` contain **zero outbound links** to service or simulator interfaces. User-facing interfaces remain strictly isolated from diagnostic and developer utilities.
 
+#### 10.12.3 Control, Workout & History API Reference
+
+Control endpoints enqueue commands into the bounded runtime queue and return `200 {"status":"queued"}` on success or `503` if the runtime is unavailable or the queue is full.
+
+| Method & Endpoint | Body / Params | Notes & Error Codes |
+|---|---|---|
+| `POST /api/v1/control/quickstart` | — | Triggers QuickStart (also aliased under `/api/control/*`). |
+| `POST /api/v1/control/stop` | — | Triggers Stop (also aliased under `/api/control/*`). |
+| `POST /api/v1/control/pause` | — | Pauses active workout. |
+| `POST /api/v1/control/resume` | — | Resumes suspended workout. |
+| `POST /api/v1/control/speed` | `{"speed": <kmh>}` or `{"delta": <kmh>}` | Also accepts `deltaSpeed` or query params. `400` if missing. |
+| `POST /api/v1/control/incline` | `{"incline": <pct>}` or `{"delta": <pct>}` | Also accepts `deltaIncline` or query params. `400` if missing. |
+| `POST /api/v1/control/selectuser` | `{"userId": <u8>}` | Switches active user profile. `400` if missing. |
+| `POST /api/v1/control/mode` | `{"userId": <u8>, "isManual": <bool>}` | Switches between Manual and Interval mode. |
+| `POST /api/v1/control/workout/select` | `{"userId": <u8>, "workoutId": <u16>}` | Bumps `lastUsedTimestamp` (`max + 1`), saves settings, and arms workout. |
+| `POST /api/v1/control/workout/cutdrag` | — | Ends active `WORK` step early and jumps to next `REST` step. |
+| `POST /api/v1/control/workout/skiptodrag` | — | Skips forward from `WARMUP`/`REST` to next `WORK` step (sets `rampCancelable`). |
+| `POST /api/v1/control/workout/cancelramp` | — | Cancels a user-initiated `skiptodrag`. Returns `409 Conflict` if no cancelable ramp. |
+| `POST /api/v1/control/workout/extendrest` | — | Adds rest duration to active `REST` step. |
+| `POST /api/v1/control/workout/acceptspeedshift` | — | Accepts suggested work-speed delta for remaining reps in segment. |
+| `POST /api/v1/control/workout/rejectspeedshift` | — | Rejects suggested work-speed delta. |
+| `POST /api/v1/control/workout/finalize` | — | Finalizes active or suspended session and triggers summary. |
+| `POST /api/v1/settings/workout` | `{"userId": <u8>, "workout": {...}}` | Creates or updates workout (max 4 KB body). Returns `409` if 16-workout limit reached. |
+| `POST /api/v1/settings/workout/delete` | `{"userId": <u8>, "workoutId": <u16>}` | Atomic delete. Returns `409` if session state is `Running`. |
+| `GET /api/v1/history?userId=<u8>` | Optional `&id=<entryId>` | Returns list of summaries (omitting `laps`/`samples`), or full entry when `id` is supplied (`404` if missing). |
+| `POST /api/v1/history` | `{"userId": <u8>, "entry": {...}}` | Max **8192 bytes** body. Requires non-empty `entry.id` (deduplicates by `id`), retains **5 newest** entries per user sorted by `startedAt` descending. Returns `409` if session state is `Running`. |
+
 ### 10.13 AI-Assisted Development Protocol
 
 1. Read-only repository inspection.
@@ -1482,6 +1508,7 @@ WebServerManager does not own:
 7. Independent read-only review.
 
 The implementation agent's own report is not approval.
+For web files, maintain one authoritative source per page and merge concurrent edits by reviewing diffs; do not create duplicate page files.
 
 Stop and review when:
 
@@ -1574,7 +1601,7 @@ StrideControl separates workout configuration and post-run analysis from in-run 
    - Companion interface accessible from phone, tablet, or desktop browser at `/`.
    - Allows switching between existing runner profiles, copying workouts between runners, and building structured interval sessions (warmup, repeating work/rest groups, progressive speed delta, cooldown).
    - Provides post-run history review with speed and heart-rate telemetry charts, summary statistics, and PNG card export.
-   - Preserves the active tab (e.g., History) when switching between runner profiles.
+   - Preserves the History tab on user switch and reloads its data. When switching users from the editor, mobile returns to the workout list; desktop selects the new user's most recent workout.
 
 2. **Tablet Running Console (`tablet.html`):**
    - In-run console overlay designed for the tablet mounted over the treadmill console at `/tablet.html`.
@@ -1620,8 +1647,8 @@ Engaged when waking the tablet or when switching profiles at standstill:
 - **Mode Buttons (`MANUELL`, `INTERVALL`):** Tapping either mode switches directly to the corresponding operational view and dismisses the launcher.
 
 #### 14.3.2 Screens 1 & 2: Manual Control Mode
-- **Incline Quick Keys (0, 1, 2, 4, 6, 8, 10, 12 %):** Top-anchored buttons with blue bottom border. Tapping dispatches a target incline order (0.1% resolution supported) to `TreadmillController`.
-- **Speed Quick Keys (4, 6, 8, 10, 12, 14, 16, 18 km/h):** Bottom-anchored buttons with red bottom border. Tapping dispatches a target speed order to `TreadmillController`.
+- **Incline Quick Keys (default: 0, 1, 2, 3, 4, 5, 6, 8 %; configurable per user):** Top-anchored buttons with blue bottom border. Tapping dispatches a target incline order (0.1% resolution supported) to `TreadmillController`.
+- **Speed Quick Keys (default: 6, 8, 10, 12, 14, 15, 16, 18 km/h; configurable per user):** Bottom-anchored buttons with red bottom border. Tapping dispatches a target speed order to `TreadmillController`.
 - **`[ HVILE ]` Preset Button (Blue accent):** Centered above the speed row. Dispatches the profile's configured recovery speed target (e.g., 6.0 km/h).
 - **`[ DRAG ]` Preset Button (Red accent):** Centered above the speed row. Dispatches the profile's configured work speed target (e.g., 16.0 km/h).
 
@@ -1635,7 +1662,7 @@ Engaged when waking the tablet or when switching profiles at standstill:
   - **`[ KUTT DRAG ]` (Blue accent):** Immediate early termination of a work rep. Logs the repetition as partially completed and dispatches a target speed order for the configured recovery pace. Transitions to Screen 5A.
 - **Screen 5A: Rest Interval - Step 1 (Speed+ Prompt & Toast):**
   - **Toast Banner:** Slides down from top with previous rep metrics (e.g., "DRAG 4 FULLFØRT · SNITTPULS 168") and dismisses automatically after 4 seconds.
-  - **Circular Countdown Timer:** Depletes synchronously with remaining recovery time.
+  - **Circular Countdown Timer:** Depletes over the 15-second prompt window (`SPEED_PROMPT_DURATION_MS = 15000`), independent of remaining rest time.
   - **`[ JA ]` / `[ NEI ]` (Speed Adjustment):** Tapping `JA` adds +0.2 km/h (or configured step) to all remaining work intervals in the session. Tapping `NEI` keeps the original planned speed. If countdown expires without input, the original plan is retained. Both choices advance UI to Step 2.
 - **Screen 5B: Rest Interval - Step 2 (Manual Rest Override):**
   - Displayed while rest time continues to count down.
@@ -1651,7 +1678,7 @@ Engaged when waking the tablet or when switching profiles at standstill:
 
 #### 14.3.4 Screen 9: Post-Workout Summary
 - Displays total time, distance, average speed, max speed, and heart-rate session metrics.
-- Displays `ØKT SYNKRONISERT OG LAGRET`.
+- Dispatches session summary to `POST /api/v1/history` in the background (only for sessions ≥ 2 min, downsampled to ~150 points); no storage-success message is shown without confirmation.
 - **`[ FERDIG ]`:** Resets local workout accumulators, closes the summary modal, and returns to launcher state.
 
 #### 14.3.5 Session History Synchronization
@@ -1659,9 +1686,10 @@ Engaged when waking the tablet or when switching profiles at standstill:
 - Firmware retains up to 5 completed workouts per user in LittleFS (`/hist_<uid>.json`) using atomic temporary-file writes and renames.
 - `index.html` fetches summaries via `GET /api/v1/history?userId=<id>` for canvas graph rendering and image export.
 
-#### 14.3.6 Incline Ramp Cancellation
-- When an upcoming step targets a new incline and triggers pre-fire (`session.rampPreFireActive == true`), the UI surfaces an "Avbryt" action button while `session.rampCancelable == true`.
-- Tapping dispatches `POST /api/v1/control/workout/cancelramp`, aborting the upcoming incline shift without interrupting planned speed or step timing.
+#### 14.3.6 User-Initiated Skip-to-Drag Cancellation (`cancelramp`)
+- When the runner manually taps **Gå til drag** (`POST /api/v1/control/workout/skiptodrag`) during `WARMUP` or `REST`, `WorkoutSession` sets `userSkipActive_ = true`, saves the remaining step duration (`savedTargetDurationMs_`), and immediately pre-fires the upcoming `WORK` step's speed and incline targets.
+- While `session.rampPreFireActive == true` and `session.rampCancelable == true` (i.e., `userSkipActive_` is active, session is `Running`, and `stepElapsedMs_ < savedTargetDurationMs_`), `tablet.html` displays the **Avbryt** button.
+- Tapping **Avbryt** dispatches `POST /api/v1/control/workout/cancelramp` (returns `409 Conflict` if not cancelable), restores the original step duration and targets, and cancels the skip. Automatic pre-fire transitions are **not** cancelable.
 
 ### 14.4 Configuration Modals (Screens 10–12)
 
@@ -1810,6 +1838,30 @@ Persistent user configuration, custom workout libraries, and quick-key assignmen
 - **Segment Hierarchy:** Workouts contain up to 16 segments (`MAX_SEGMENTS_PER_WORKOUT = 16`), defined as either `SINGLE_STEP` or `REPEATING_GROUP` (up to 8 steps per group).
 - **Rep-Based Speed Progression:** Work steps support linear speed deltas across rep iterations (`speedProgressionPerRepKmh`), computed deterministically on step entry.
 - **Incline Coupling:** Each step can optionally define and command an authoritative target incline (`targetInclinePct`, `setIncline = true`), triggering pre-fire ramp sequences ahead of step transition.
+
+#### Workout Sorting and Recent Selection
+- Firmware assigns `lastUsedTimestamp = maxLastUsed + 1` as a monotonic counter on save/select. Both `index.html` and `tablet.html` sort workouts descending by `lastUsedTimestamp`; the top two appear as quick buttons on the treadmill.
+
+#### Text Workout Editor (`index.html`)
+
+```text
+Navn: 8×1 km
+- Oppvarming 3km 6:00/km
+
+4x
+- Drag 1km 4:20/km 2%
+- Hvile 2min30s
+
+- Nedjogg 3km 6:00/km
+```
+
+- Supports Norwegian and English step names; durations `20s`, `2min30s`, `1h`, `800m`, `1km`; speed `4:20/km` or `13,8km/t`; incline `2%`; and per-rep progression `+0,1km/t`. A `4x` line starts a repeating group; a blank line closes it.
+
+#### Per-Step Speed Progression
+- `WorkoutStep` supports `speedProgressionPerRepKmh` on `WORK` steps, validated to −2.0 … +2.0 km/h in `SettingsService.cpp`, persisted alongside segment-level fields for backward compatibility.
+
+#### History Entry Format and Limits
+- Stored in `/hist_<uid>.json` using atomic `.tmp` + rename. Maximum 5 entries per user, **8192-byte** POST body, non-empty `entry.id` for deduplication, and approximately 150 downsampled samples from `tablet.html`. Entries are skipped for sessions shorter than 2 minutes; POST returns `409` while a session is `Running`. Entries are sorted by `startedAt` descending.
 
 ---
 
