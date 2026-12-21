@@ -681,6 +681,17 @@ Timestamp filtering uses approximately 300 microseconds micro-glitch rejection a
 
 Approximately 2 Hz at 1 km/h, 9 Hz at 10 km/h, and 22 Hz at 25 km/h, with one accepted falling edge per rotation.
 
+Verified on physical Sportsmaster T610 (`GPIO 46` via `U1` PC817 after replacing open `R1` 10 kΩ):
+- **Asymmetric double-pulse / PC817 bounce suppression (`SpeedSensor.cpp`):** The T610 emits a short partner/bounce edge (`~4.5 %` of the revolution: `~49 ms` at `1 km/h`, `~10.3 ms` at `5 km/h`). Keeping a pure `FALLING` ISR with `glitchRejectUs = 300 µs`, `pulseLockoutUs = 2000 µs`, and `elapsed < lastPulseIntervalUs / 4` suppresses both partner pulses and slow PC817 edge bounce without ever dropping a real revolution.
+- **Verified live sweep (`1 → 25 → 1 km/h`, 12 samples/step, 0 dropped pulses):**
+  - `1 km/h`: `1.07 km/h` (`0.96 Hz`)
+  - `5 km/h`: `5.06 km/h` (`4.54 Hz`) UP / `4.99 km/h` (`4.47 Hz`) DOWN
+  - `10 km/h`: `9.97 km/h` (`8.95 Hz`) UP / `9.80 km/h` (`8.79 Hz`) DOWN
+  - `15 km/h`: `14.89 km/h` (`13.35 Hz`) UP / `14.83 km/h` (`13.30 Hz`) DOWN
+  - `20 km/h`: `19.63 km/h` (`17.61 Hz`) UP / `19.63 km/h` (`17.60 Hz`) DOWN
+  - `25 km/h`: `24.33 km/h` (`21.82 Hz`, median `24.50 km/h`)
+  - `1 km/h` DOWN: `1.10 km/h` (`0.99 Hz`, median `1.07 km/h`)
+
 ### 6.6 Continuity and Faults
 
 A missing pulse timeout forces speed to zero. RUNNING with no valid pulses for more than 2 seconds logs a mismatch fault.

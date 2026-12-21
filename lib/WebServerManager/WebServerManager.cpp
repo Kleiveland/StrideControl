@@ -2126,6 +2126,18 @@ void WebServerManager::registerRoutes() {
                 jinc["acceptedPulseCount"] = inc.acceptedPulseCount;
                 jinc["rejectedPulseCount"] = inc.rejectedPulseCount;
                 jinc["lastPulseAgeMs"] = inc.lastPulseAgeMs;
+                const SpeedSensorState spd = SpeedSensor::getActiveState();
+                JsonObject jspd = doc["speed"].to<JsonObject>();
+                jspd["status"] = speedSensorStatusName(spd.status);
+                jspd["signalPresent"] = spd.signalPresent;
+                jspd["measurementValid"] = spd.measurementValid;
+                jspd["frequencyHz"] = spd.frequencyHz;
+                jspd["speedKmh"] = spd.speedKmh;
+                jspd["pulseIntervalUs"] = spd.pulseIntervalUs;
+                jspd["acceptedPulseCount"] = spd.acceptedPulseCount;
+                jspd["rejectedGlitchCount"] = spd.rejectedGlitchCount;
+                jspd["rejectedLockoutCount"] = spd.rejectedLockoutCount;
+                jspd["lastPulseAgeMs"] = spd.lastPulseAgeMs;
             }
         }
         if (systemManager_) {

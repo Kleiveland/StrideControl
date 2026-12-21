@@ -64,6 +64,10 @@ struct SpeedSensor::Impl {
         isrData.rejectedGlitchCount++;
       } else if (elapsed < config.pulseLockoutUs) {
         isrData.rejectedLockoutCount++;
+      } else if (isrData.hasValidInterval && elapsed < (isrData.lastPulseIntervalUs / 4U)) {
+        // Suppress asymmetric double-pulse / slow PC817 edge bounce within the same revolution
+        // without ever dropping a real revolution pulse.
+        isrData.rejectedLockoutCount++;
       } else {
         isrData.lastPulseIntervalUs = elapsed;
         isrData.lastAcceptedTimestampUs = timestampUs;
@@ -279,6 +283,17 @@ SpeedSensorState SpeedSensor::getState() const {
     portENTER_CRITICAL(&impl_->stateMux);
     snap = impl_->state;
     portEXIT_CRITICAL(&impl_->stateMux);
+  }
+  return snap;
+}
+
+SpeedSensorState SpeedSensor::getActiveState() {
+  SpeedSensorState snap{};
+  Impl* inst = Impl::activeInstance;
+  if (inst && inst->ready.load()) {
+    portENTER_CRITICAL(&inst->stateMux);
+    snap = inst->state;
+    portEXIT_CRITICAL(&inst->stateMux);
   }
   return snap;
 }

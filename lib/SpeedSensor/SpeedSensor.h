@@ -27,6 +27,7 @@ class SpeedSensor {
   bool evaluate(uint32_t nowUs32);
 
   SpeedSensorState getState() const;
+  static SpeedSensorState getActiveState();
   bool isReady() const;
   SpeedObservationMode getObservationMode() const;
 
