@@ -131,10 +131,10 @@ Any future supervisory safety layer shall be architecturally separate from:
 - The treadmill mainboard retains motor power, incline power, and original safety logic.
 - The web UI is stateless and consumes authoritative internal state.
 - Instant Speed, Instant Incline, Num0-Num9, CLR, and Enter are actively generated with continuous O2 emulation.
-- Speed+ and Speed- are actively generated through separate relay outputs.
+- Speed+, Speed-, Incline+, and Incline- are actively generated through the SN74HC4066N quad bilateral switch on the 10-pin IDC pass-through (X4; NC loops, HIGH=idle, LOW=press).
 - Physical Quick Start, Stop, Speed+/-, and Incline+/- are passively recognized from O1/O2 activity.
 - No Phase D command is actively injected through O2.
-- Incline targets are whole percentages because active Incline+/- outputs are not installed.
+- Incline targets are whole percentages for numeric O2 Instant Incline entry, while active Incline+/- switching supports 0.1% increments via X4.
 
 ### 3.1 Layered Module Architecture
 
@@ -276,9 +276,9 @@ O1 is the read-only scanner and phase-reference bus. O2 is the response bus used
 | O1 bit | ESP32 GPIO |
 |---:|---:|
 | Bit 0 | GPIO 4 |
-| Bit 1 | GPIO 5 |
+| Bit 1 | GPIO 7 |
 | Bit 2 | GPIO 6 |
-| Bit 3 | GPIO 7 |
+| Bit 3 | GPIO 41 |
 | Bit 4 | GPIO 15 |
 
 #### 4.2.2 Verified O1 Phases
@@ -402,7 +402,7 @@ Closed-loop sequence:
 Active outputs:
 
 - O2: Instant Speed, Instant Incline, Num0-Num9, CLR, Enter
-- Separate relays: Speed+, Speed-
+- SN74HC4066N switches (X4): Speed+, Speed-, Incline+, Incline-
 
 Passively recognized:
 
@@ -943,8 +943,8 @@ Reducing the persisted maximum requires validated evidence. Stability, repetitio
 
 ### 8.8 Incline Calibration
 
-- `PULSES_PER_PERCENT_UP = 3086.0f`
-- `PULSES_PER_PERCENT_DOWN = 2943.0f`
+- `pulsesPerPercentUp = 579.0f`
+- `pulsesPerPercentDown = 575.0f`
 
 #### Incline Command Resolution
 
@@ -954,9 +954,9 @@ Current simulator and console command behavior is verified as:
 ButtonId::InclinePlus
 ButtonId::InclineMinus
 ```
-= ±0.5% incline resolution
+= ±0.1% incline resolution
 
-The command path uses 0.5% increments clamped to: `0.0% -> 15.0%`.
+The command path uses 0.1% increments clamped to: `0.0% -> 15.0%`.
 
 Observed incline telemetry may retain decimals derived from physical tracking and pulse integration. The simulator must mirror production command resolution exactly and must not introduce synthetic 0.1% incline controls.
 
@@ -1818,7 +1818,7 @@ Persistent user configuration, custom workout libraries, and quick-key assignmen
 
 ### 15.1 Completed or Strongly Supported
 
-- [x] Incline calibration 3086/2943 pulses per percent
+- [x] Incline calibration 579.0/575.0 pulses per percent (200 µs pulse-width filter; superseded 3086/2943)
 - [x] Split-board MitM mapping
 - [x] O1/O2 phase and baseline model
 - [x] Atomic O2 data and direction control
