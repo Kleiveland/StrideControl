@@ -682,7 +682,7 @@ Timestamp filtering uses approximately 300 microseconds micro-glitch rejection a
 Approximately 2 Hz at 1 km/h, 9 Hz at 10 km/h, and 22 Hz at 25 km/h, with one accepted falling edge per rotation.
 
 Verified on physical Sportsmaster T610 (`GPIO 46` via `U1` PC817 after replacing open `R1` 10 kΩ):
-- **Asymmetric double-pulse / PC817 bounce suppression (`SpeedSensor.cpp`):** The T610 emits a short partner/bounce edge (`~4.5 %` of the revolution: `~49 ms` at `1 km/h`, `~10.3 ms` at `5 km/h`). Keeping a pure `FALLING` ISR with `glitchRejectUs = 300 µs`, `pulseLockoutUs = 2000 µs`, and `elapsed < lastPulseIntervalUs / 4` suppresses both partner pulses and slow PC817 edge bounce without ever dropping a real revolution.
+- **Asymmetric double-pulse / PC817 bounce suppression + 3-sample median (`SpeedSensor.cpp`):** The T610 emits a short partner/bounce edge (`~4.5 %` of the revolution: `~49 ms` at `1 km/h`, `~10.3 ms` at `5 km/h`). Keeping a pure `FALLING` ISR with `glitchRejectUs = 300 µs`, `pulseLockoutUs = 2000 µs`, and `elapsed < lastPulseIntervalUs / 4` suppresses both partner pulses and slow PC817 edge bounce without ever dropping a real revolution. A 3-sample rolling median on `pulseIntervalUs` eliminates single-pulse `±4.5 %` phase jumps (verified at `25 km/h`: **`24.46–24.52 km/h`**, spread **`0.06 km/h`** vs. `2.25 km/h` unfiltered) without affecting pulse-based distance (`acceptedPulseCount`).
 - **Verified live sweep (`1 → 25 → 1 km/h`, 12 samples/step, 0 dropped pulses):**
   - `1 km/h`: `1.07 km/h` (`0.96 Hz`)
   - `5 km/h`: `5.06 km/h` (`4.54 Hz`) UP / `4.99 km/h` (`4.47 Hz`) DOWN

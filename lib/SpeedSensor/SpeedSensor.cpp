@@ -19,6 +19,9 @@ struct SpeedSensor::Impl {
     uint64_t rejectedLockoutCount = 0;
     uint32_t lastAcceptedTimestampUs = 0;
     uint32_t lastPulseIntervalUs = 0;
+    uint32_t intervalHistory[3] = {0, 0, 0};
+    uint8_t intervalHistoryCount = 0;
+    uint8_t intervalHistoryIdx = 0;
     uint32_t isrSequence = 0;
     bool hasAcceptedPulse = false;
     bool hasValidInterval = false;
@@ -30,10 +33,28 @@ struct SpeedSensor::Impl {
       rejectedLockoutCount = 0;
       lastAcceptedTimestampUs = 0;
       lastPulseIntervalUs = 0;
+      intervalHistory[0] = 0;
+      intervalHistory[1] = 0;
+      intervalHistory[2] = 0;
+      intervalHistoryCount = 0;
+      intervalHistoryIdx = 0;
       isrSequence = 0;
       hasAcceptedPulse = false;
       hasValidInterval = false;
       awaitingReference = true;
+    }
+
+    uint32_t filteredIntervalUs() const {
+      if (intervalHistoryCount == 0) return lastPulseIntervalUs;
+      if (intervalHistoryCount == 1) return intervalHistory[0];
+      if (intervalHistoryCount == 2) return (intervalHistory[0] + intervalHistory[1]) / 2U;
+      uint32_t a = intervalHistory[0];
+      uint32_t b = intervalHistory[1];
+      uint32_t c = intervalHistory[2];
+      if (a > b) { uint32_t t = a; a = b; b = t; }
+      if (b > c) { uint32_t t = b; b = c; c = t; }
+      if (a > b) { uint32_t t = a; a = b; b = t; }
+      return b;
     }
   };
 
@@ -70,6 +91,11 @@ struct SpeedSensor::Impl {
         isrData.rejectedLockoutCount++;
       } else {
         isrData.lastPulseIntervalUs = elapsed;
+        isrData.intervalHistory[isrData.intervalHistoryIdx] = elapsed;
+        isrData.intervalHistoryIdx = static_cast<uint8_t>((isrData.intervalHistoryIdx + 1U) % 3U);
+        if (isrData.intervalHistoryCount < 3U) {
+          isrData.intervalHistoryCount++;
+        }
         isrData.lastAcceptedTimestampUs = timestampUs;
         isrData.hasValidInterval = true;
         isrData.acceptedPulseCount++;
@@ -119,9 +145,11 @@ struct SpeedSensor::Impl {
         result.state.speedKmh = 0.0f;
         result.state.status = SpeedSensorStatus::AwaitingInterval;
       } else {
+        const uint32_t effectiveIntervalUs = snap.filteredIntervalUs();
         result.state.signalPresent = true;
         result.state.measurementValid = true;
-        result.state.frequencyHz = 1000000.0f / static_cast<float>(snap.lastPulseIntervalUs);
+        result.state.pulseIntervalUs = effectiveIntervalUs;
+        result.state.frequencyHz = 1000000.0f / static_cast<float>(effectiveIntervalUs);
         result.state.speedKmh = result.state.frequencyHz * config.kmhPerHz * config.calibrationFactor;
         result.state.status = SpeedSensorStatus::Measuring;
       }
@@ -223,6 +251,8 @@ void SpeedSensor::update() {
         impl_->isrData.lastAcceptedTimestampUs == result.observedTimestampUs) {
       impl_->isrData.hasValidInterval = false;
       impl_->isrData.awaitingReference = true;
+      impl_->isrData.intervalHistoryCount = 0;
+      impl_->isrData.intervalHistoryIdx = 0;
     }
     portEXIT_CRITICAL(&impl_->isrMux);
   }
@@ -266,6 +296,8 @@ bool SpeedSensor::evaluate(uint32_t nowUs32) {
         impl_->isrData.lastAcceptedTimestampUs == result.observedTimestampUs) {
       impl_->isrData.hasValidInterval = false;
       impl_->isrData.awaitingReference = true;
+      impl_->isrData.intervalHistoryCount = 0;
+      impl_->isrData.intervalHistoryIdx = 0;
     }
     portEXIT_CRITICAL(&impl_->isrMux);
   }
