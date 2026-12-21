@@ -257,7 +257,7 @@ The tablet training UI uses the calibrated achievable speed range but must not e
 
 ## 4. Protocol and Hardware Mapping
 
-### 4.1 Harness Measurements, Verified
+### 4.1 Main Harness Measurements, Verified (Treadmill Mainboard Cable)
 
 - Black wire: +11.75 V DC constant
 - Brown wire: 0 V reference
@@ -306,8 +306,8 @@ When O1 enters `0x1F`, output O2 `0x00` for the first 1200 microseconds and `0xF
 | Shared MUTE (X5) | 45 | Active-low isolation of physical O2 sources |
 | TXS0108E OE (X6) | 2 | Output enable |
 | Buzzer ACK | 16 | Interrupt-driven closed-loop capture |
-| Speed Sensor | 46 | Isolated pulse input, falling edge (external 10 kΩ pull-up $R_5$) |
-| Incline Sensor | 14 | Isolated pulse input (X1:5) |
+| Speed Sensor | 46 | Isolated pulse input, falling edge (external 10 kΩ pull-up $R_5$, ESP32 `X1:6`) |
+| Incline Sensor | 14 | Isolated pulse input (ESP32 `X1:5`) |
 | Speed+ Switch (SN74HC4066N SW1) | 39 | X4:2, NC loop: HIGH=closed/idle, LOW=open/press |
 | Speed- Switch (SN74HC4066N SW2) | 38 | X4:1, NC loop: HIGH=closed/idle, LOW=open/press |
 | Incline+ Switch (SN74HC4066N SW3) | 1 | X4:3, NC loop: HIGH=closed/idle, LOW=open/press |
@@ -981,7 +981,7 @@ The console Man-in-the-Middle (MitM) interface provides fail-passive pass-throug
   - Driving GPIO 45 LOW actively isolates the console panel, enabling atomic O2 injection downstream from IC2 towards the motor controller.
 
 ### 9.3 Speed & Incline Adjustment Switches (10-Pin IDC Pass-Through & SN74HC4066N on X4)
-Fractional speed trimming and incline stepping use a **10-pin IDC pass-through module** inserted between the side panel and the console mainboard, built around an **SN74HC4066N** quad bilateral switch (`VDD = +5V` from IDC pin 1, `VSS = GND` from IDC pin 2). Because the console's side-panel switches are **Normally Closed (NC)** series loops, all four control GPIOs are held **`HIGH` at idle** (switches closed, loops intact) and pulsed **`LOW` on button press** (opening the series loop). External 10 kΩ pull-downs on the board keep `GPIO 45` safely `LOW` during boot before `ConsoleInterface::begin()` drives all four outputs `HIGH`:
+Fractional speed trimming and incline stepping use a **10-pin IDC pass-through module** inserted between the side panel and the console mainboard, built around an **SN74HC4066N** quad bilateral switch (`VDD = +5V` from IDC pin 1, `VSS = GND` from IDC pin 2). Because the console's side-panel switches are **Normally Closed (NC)** series loops, all four control GPIOs are held **`HIGH` at idle** (switches closed, loops intact) and pulsed **`LOW` on button press** (opening the series loop). External 10 kΩ pull-downs on the board keep the four control GPIOs (**GPIO 38, 39, 1, and 21**) safely `LOW` during boot before `ConsoleInterface::begin()` drives all four outputs `HIGH`:
 
 - **Speed− (`X4:1` -> SW2, pins 4 & 3, ctrl pin 5 / `2C`):** Driven via **GPIO 38** (80 ms `LOW` pulse / 80 ms `HIGH` pause).
 - **Speed+ (`X4:2` -> SW1, pins 1 & 2, ctrl pin 13 / `1C`):** Driven via **GPIO 39** (80 ms `LOW` pulse / 80 ms `HIGH` pause).
@@ -1005,7 +1005,7 @@ Fractional speed trimming and incline stepping use a **10-pin IDC pass-through m
 
 ### 9.4 Sensor & Buzzer Isolation (3× PC817)
 - **U1 (Speed Sensor):** Treadmill cable pin 7 (11.4 V idle) through $R_1 = 10\text{ k}\Omega$ into U1 pin 1 (Anode). Pins 2 (Cathode) and 3 (Emitter) bridged directly to System 0V. Pin 4 (Collector) pulled up via $R_5 = 10\text{ k}\Omega$ to +3.3V $\rightarrow$ **GPIO 46** via `ESP32 X1:6` (active-low pulse train).
-- **U2 (Incline Sensor):** Treadmill cable pin 11 (4.68 V pulse) through $R_2 = 1\text{ k}\Omega$ into U2 pin 1 (Anode). Pins 2 and 3 bridged to System 0V. Pin 4 (Collector) pulled up via $R_6 = 10\text{ k}\Omega$ to +3.3V $\rightarrow$ **GPIO 14** (active-low pulse train).
+- **U2 (Incline Sensor):** Treadmill cable pin 11 (4.68 V pulse) through $R_2 = 1\text{ k}\Omega$ into U2 pin 1 (Anode). Pins 2 and 3 bridged to System 0V. Pin 4 (Collector) pulled up via $R_6 = 10\text{ k}\Omega$ to +3.3V $\rightarrow$ **GPIO 14** via `ESP32 X1:5` (active-low pulse train).
 - **U3 (Buzzer Detection):** Treadmill buzzer (+) through $R_3 + R_4 = 440\text{ }\Omega$ ($2 \times 220\text{ }\Omega$) into U3 pin 1 (Anode). Treadmill buzzer (−) return connects directly to U3 pin 2 (Cathode) and is kept fully floating from System 0V to accommodate low-side switching. Pin 3 (Emitter) tied to System 0V. Pin 4 (Collector) pulled up via $R_7 = 10\text{ k}\Omega$ to +3.3V $\rightarrow$ **GPIO 16** (active-low ACK capture).
 
 ### 9.5 CSAFE RS232 Subsystem (SP3232)
@@ -1028,6 +1028,7 @@ Fractional speed trimming and incline stepping use a **10-pin IDC pass-through m
 - **Isolated RS232 GND (Brown-White):** Dedicated exclusively to **X1:2** and SP3232 RS232 ground.
 
 ### 9.8 Interface Board Terminal Pinout (X1 & X2 Headers)
+> **Note:** PCB headers X1/X2 below are separate from the ESP32 carrier board headers X1/X2 in Section 9.9.
 
 #### X1 Header (Inputs / Treadmill / External Interfaces)
 | Pin | Function | Level | Connection |
@@ -1052,8 +1053,8 @@ Fractional speed trimming and incline stepping use a **10-pin IDC pass-through m
 | **X2:2** | I²C SDA | 3.3V CMOS | **GPIO 47** |
 | **X2:3** | I²C SCL | 3.3V CMOS | **GPIO 48** |
 | **X2:4** | Buzzer Out | 3.3V active-low | **GPIO 16** (from U3:4 / $R_7$) |
-| **X2:5** | Incline Out | 3.3V active-low | **GPIO 14** (from U2:4 / $R_6$, via X1:5) |
-| **X2:6** | Speed Out | 3.3V active-low | **GPIO 46** (from U1:4 / $R_5$, via X1:6) |
+| **X2:5** | Incline Out | 3.3V active-low | **GPIO 14** (from U2:4 / $R_6$, to `ESP32 X1:5`) |
+| **X2:6** | Speed Out | 3.3V active-low | **GPIO 46** (from U1:4 / $R_5$, to `ESP32 X1:6`) |
 | **X2:7** | +3.3V In | +3.3V DC | From ESP32 3V3 pin |
 | **X2:8** | 0V / GND | 0V | From ESP32 GND pin (System 0V anchor) |
 | **X2:9** | +5V Out | +5.0V DC | To ESP32 5V/VIN pin (from $C_1+$) |
@@ -1519,7 +1520,7 @@ Stop and review when:
 - CSAFE watchdog: 1500 ms
 - Ghost-running mismatch: 2 seconds
 - STARTING command expiry: 5 seconds
-- Measured Quick Start dead time (physical button press to belt movement): ~4.4 seconds (5 manual measurements; pending automated verification with `DeadTimeTracker` once `SpeedSensor` `R1` is replaced)
+- Measured Quick Start dead time (physical button press to belt movement): ~4.5 seconds (pending automated verification with `DeadTimeTracker` once `SpeedSensor` input resistor `R1` on the Interface PCB is replaced)
 - Block Enter after unresolved digit, ambiguous ACK, edge loss, failed CLR, or exceeded recovery limit
 
 ---
