@@ -578,6 +578,14 @@ Verified on physical Sportsmaster T610:
 - **Direct register readout:** `ImuInterface::update()` reads `STATUS_REG` (`0x1E`) and contiguous gyro+accel registers (`0x22..0x2D`) directly instead of the 7-byte FIFO to avoid byte-shift corruption observed over `LTC4311`/Cat6.
 - **Measured deck angles:** `0%` → `ax = +0.031 g`, `ay = +0.030 g`, `az = +1.008 g` (`mag = 1.009 g`, filtered angle `-1.78°`, `varianceDeg2 = 0.0025–0.0047`); `15%` → `ax = -0.121 g`, `ay = +0.021 g`, `az = +1.000 g` (`mag = 1.007 g`, angle `+6.89°`; delta **`+8.67°` = `15.26%`**).
 - **Jump/footstrike response (deck stationary):** `varianceDeg2` rises from `0.0025–0.0047` (still) to `0.095–0.783` (jumping), confirming clean signal into `RunnerDynamics`.
+- **Live `RunnerDynamics` verification (`RunnerDynamicsConfig.h` tuned):**
+  - `WALK 4 km/h`: reached `ACTIVE` cleanly (never dropped to `SIDE_RAILS`, counted `+0.0062 km` over 25 s; `avgVar = 0.225`).
+  - `SIDE 3 km/h`: dropped cleanly to `SIDE_RAILS` within 4 s (`avgVar = 0.013` settled, `+0.0000 km`).
+  - `RUN 6 km/h`: `ACTIVE` within 4 s (`avgVar = 1.745`, `~19×` empty belt, `+0.0311 km`).
+  - `SIDE 7 km/h`: `SIDE_RAILS` immediately (`avgVar = 0.09` settled, `+0.0000 km`).
+  - `RUN 10 km/h`: `ACTIVE` within 2 s (`avgVar = 4.305`, `~60×` empty belt, `+0.0686 km`).
+  - `SIDE 11 km/h`: `SIDE_RAILS` immediately (`avgVar = 0.07` settled, `+0.0000 km` after stepping off).
+  - *Note:* Very slow `2 km/h` walking is visible in IMU (`avgVar = 0.041`), but `sideRailResumeTimeoutMs = 3000 ms` is tight for 3 slow steps (~`4.5 s`) when resuming directly from `SIDE_RAILS`.
 
 ### 5.3 Runner Presence
 
