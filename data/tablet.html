@@ -56,6 +56,9 @@ input{font:inherit;color:inherit}
 #dline{position:absolute;height:4px;background:var(--ink);outline:1px solid #fff;pointer-events:none;z-index:6;transition:transform 90ms}
 .gst{position:absolute;left:0;top:0;z-index:7;pointer-events:none;outline:3px solid var(--ink);background:#fff;opacity:.95}
 .n.chg{animation:blk 1s step-end infinite}
+.pdot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none;vertical-align:middle;margin-left:8px;background:#9A9AA6}
+.pdot.act{background:#16A34A}.pdot.pau{background:#DC2626}.pdot.unk{background:#9A9AA6}
+#m-fart,#r-fart{font-variant-numeric:tabular-nums;display:inline-block;text-align:right;min-width:3.2ch}
 #err{position:absolute;top:22px;right:20px;width:14px;height:14px;background:var(--dst);z-index:70}
 .hold{position:relative;overflow:hidden;width:100%;height:90px;padding:0 36px;display:flex;align-items:center;justify-content:space-between;font-size:40px;touch-action:none;background:var(--surf);font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 .hold b{position:absolute;left:0;top:0;bottom:0;width:0;background:#FFD0D5}
@@ -153,7 +156,7 @@ input{font:inherit;color:inherit}
       <div class="rowk" style="flex-direction:column;align-items:stretch;justify-content:space-between;padding:14px 0 6px"><span class="lab">DISTANSE</span><span class="hero"><b id="m-dist" style="font-size:134px">0,00</b><i style="font-size:40px">km</i></span></div>
     </div>
     <div style="display:flex;flex-direction:column;min-height:0">
-      <div class="rowk" style="flex:1.7"><span class="l"><span class="lab">FART</span><span class="s" id="m-fsub"></span></span><span class="v"><b class="n" id="m-fart" style="font-size:96px">–</b><span class="u" id="m-fu">/km</span></span></div>
+      <div class="rowk" style="flex:1.7"><span class="l"><span class="lab">FART<i class="pdot unk" id="m-pdot" style="display:none"></i></span><span class="s" id="m-fsub"></span></span><span class="v"><b class="n" id="m-fart" style="font-size:96px">–:––</b><span class="u" id="m-fu">/km</span></span></div>
       <div class="rowk" id="m-pr"><span class="l"><span class="lab">PULS</span></span><span class="v"><b class="n" id="m-puls" style="font-size:60px">--</b><span class="u">bpm</span></span></div>
       <div class="rowk"><span class="l"><span class="lab">STIGNING</span><span class="s" id="m-isub"></span></span><span class="v"><b class="n" id="m-inc" style="font-size:60px">0</b><span class="u">%</span></span></div>
       <div class="rowk" id="m-kr"><span class="l"><span class="lab">KLATRET</span></span><span class="v"><b class="n" id="m-klat" style="font-size:60px">0</b><span class="u">m</span></span></div>
@@ -197,7 +200,7 @@ input{font:inherit;color:inherit}
     <div style="display:flex;flex-direction:column;min-height:0">
       <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">ØKT IGJEN</span></span><span class="v"><b class="n" id="r-left" style="font-size:68px">--</b></span></div>
       <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">DISTANSE</span></span><span class="v"><b class="n" id="r-dist" style="font-size:68px">0,00</b><span class="u">km</span></span></div>
-      <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">FART</span><span class="s" id="r-fsub"></span></span><span class="v"><b class="n" id="r-fart" style="font-size:68px">–</b><span class="u" id="r-fu">/km</span></span></div>
+      <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">FART<i class="pdot unk" id="r-pdot" style="display:none"></i></span><span class="s" id="r-fsub"></span></span><span class="v"><b class="n" id="r-fart" style="font-size:68px">–:––</b><span class="u" id="r-fu">/km</span></span></div>
       <div class="rowk" id="r-pr"><span class="l"><span class="lab">PULS</span></span><span class="v"><b class="n" id="r-puls" style="font-size:60px">--</b><span class="u">bpm</span></span></div>
       <div class="rowk"><span class="l"><span class="lab">STIGNING</span><span class="s" id="r-isub"></span></span><span class="v"><b class="n" id="r-inc" style="font-size:60px">0</b><span class="u">%</span></span></div>
       <div class="rowk" id="r-kr"><span class="l"><span class="lab">KLATRET</span></span><span class="v"><b class="n" id="r-klat" style="font-size:60px">0</b><span class="u">m</span></span></div>
@@ -341,9 +344,9 @@ const roundToTenth = (value) => Math.round(value * 10) / 10;
 const formatOneDecimal = (n) => n.toFixed(1).replace('.', ',');
 const formatIntOrDecimal = (n) => (Number.isInteger(n) ? String(n) : formatOneDecimal(n));
 
-/** Speed in km/h -> pace "m:ss" per km. A placeholder is returned when the belt is (almost) stopped. */
+/** Speed in km/h -> pace "m:ss" per km. Returns placeholder when < 3.0 km/h or invalid. */
 function formatPace(kmh) {
-  if (!(kmh > 0.3)) return '–:––';
+  if (!Number.isFinite(kmh) || kmh < 3.0) return '–:––';
   const seconds = Math.round(3600 / kmh);
   return Math.floor(seconds / 60) + ':' + pad2(seconds % 60);
 }
@@ -677,7 +680,8 @@ function computePlanStats(workout, defaults) {
 }
 
 /** Returns a user-facing error message (Norwegian), or null when the workout can be saved. */
-function validateWorkout(workout, maxSpeedKmh) {
+function validateWorkout(workout, maxSpeedKmh, minSpeedKmh) {
+  const minS = (typeof minSpeedKmh === 'number' && Number.isFinite(minSpeedKmh) && minSpeedKmh > 0) ? minSpeedKmh : 0.8;
   if (!workout.name || !workout.name.trim()) return 'Gi økta et navn';
   if (workout.name.length > WORKOUT_LIMITS.maxNameLength) return 'Navnet kan maks ha ' + WORKOUT_LIMITS.maxNameLength + ' tegn';
   if (!workout.groups.length) return 'Økta trenger minst ett intervall';
@@ -689,7 +693,7 @@ function validateWorkout(workout, maxSpeedKmh) {
       if (step.k !== 'd' || step.sm !== 'fast') continue;
       if (!(step.vp >= -2 && step.vp <= 2)) return 'Økning per drag må ligge mellom −2 og +2 km/t';
       for (const endSpeed of [step.v, step.v + step.vp * (group.rep - 1)]) {
-        if (!(endSpeed >= 0.5 && endSpeed <= maxSpeedKmh)) return 'Dragfarten ender utenfor 0,5 til ' + formatIntOrDecimal(maxSpeedKmh) + ' km/t';
+        if (!(endSpeed >= minS && endSpeed <= maxSpeedKmh)) return 'Dragfarten ender utenfor ' + formatIntOrDecimal(minS) + ' til ' + formatIntOrDecimal(maxSpeedKmh) + ' km/t';
       }
     }
   }
@@ -1496,7 +1500,7 @@ setInterval(updateClock, 1000);
 // ===== Application state =====
 const state = {
   settings: null, rev: null, user: null, mode: null, screen: 'user', before: null,
-  T: null, live: false, lastOk: 0, lastTs: 0, capabilities: { maxSpeedKmh: 25, deadTimeMs: 3000 },
+  T: null, live: false, lastOk: 0, lastTs: 0, capabilities: { minSpeedKmh: 0.8, maxSpeedKmh: 25, deadTimeMs: 3000 },
   showPace: storage.get('sc_pace_v1') !== '0', workouts: [], selId: null,
   doneAck: false, lastState: null, suspendedAt: null, intStarted: false,
   t0: Date.now(), stale: false, noAuth: false,
@@ -2062,7 +2066,22 @@ function route(d) {
   }
 }
 
-// ===== Opptak til Ferdig-skjermen (fart/puls/avstand hvert 2. sekund) =====
+const minSpeedCap = () =>
+  state.capabilities && isFiniteNumber(state.capabilities.minSpeedKmh) && state.capabilities.minSpeedKmh > 0
+    ? state.capabilities.minSpeedKmh
+    : 0.8;
+function updatePresenceDot(id, d, spd) {
+  const el = byId(id);
+  if (!el) return;
+  if (!isFiniteNumber(spd) || spd <= 0.5) {
+    el.style.display = 'none';
+    return;
+  }
+  const pr = d && d.runner && typeof d.runner.presence === 'string' ? d.runner.presence.toUpperCase() : 'UNKNOWN';
+  el.className = 'pdot ' + (pr === 'ACTIVE' ? 'act' : pr && pr !== 'UNKNOWN' ? 'pau' : 'unk');
+  el.style.display = 'inline-block';
+}
+// ===== Opptak til Ferdig-skjermen (fart/puls/avstand/løperfart hvert 2. sekund + pauseeventer) =====
 function record(d) {
   const s = d.session || {},
     st = s.state;
@@ -2074,15 +2093,50 @@ function record(d) {
     state.rec = {
       s: [],
       next: 0,
+      ev: [],
+      pStart: null,
+      pReason: null,
+      pLastT: null,
+      pauseCount: 0,
+      pauseS: 0,
     };
   const t = isFiniteNumber(s.elapsedTimeMs) ? s.elapsedTimeMs : d.elapsedTimeMs;
-  if (!isFiniteNumber(t) || t < state.rec.next) return;
+  if (!isFiniteNumber(t)) return;
+  const spd = (d.speed && isFiniteNumber(d.speed.kmh)) ? d.speed.kmh : 0;
+  const pr = d.runner && typeof d.runner.presence === 'string' ? d.runner.presence.toUpperCase() : 'UNKNOWN';
+  const rSpd =
+    d.runner && isFiniteNumber(d.runner.speedKmh)
+      ? d.runner.speedKmh
+      : d.speed && isFiniteNumber(d.speed.runnerKmh)
+        ? d.speed.runnerKmh
+        : null;
+  const rReason = d.runner && d.runner.distancePauseReason != null ? d.runner.distancePauseReason : 0;
+  const isPausedMoving = spd > 0.5 && pr !== 'ACTIVE' && pr !== 'UNKNOWN';
+  if (isPausedMoving) {
+    if (state.rec.pStart == null) {
+      state.rec.pStart = t;
+      state.rec.pReason = rReason;
+      state.rec.pauseCount++;
+    }
+    state.rec.pLastT = t;
+  } else if (state.rec.pStart != null) {
+    const durS = Math.max(0, ((state.rec.pLastT != null ? state.rec.pLastT : t) - state.rec.pStart) / 1000);
+    state.rec.pauseS += durS;
+    if (durS > 1.0) {
+      state.rec.ev.push([Math.round(state.rec.pStart / 1000), Math.round(durS * 10) / 10, state.rec.pReason || 0]);
+    }
+    state.rec.pStart = null;
+    state.rec.pReason = null;
+    state.rec.pLastT = null;
+  }
+  if (t < state.rec.next) return;
   state.rec.next = t + 2000;
   state.rec.s.push({
     t,
-    v: (d.speed && d.speed.kmh) || 0,
+    v: spd,
     hr: d.heartRate && d.heartRate.valid ? d.heartRate.bpm : 0,
     d: s.totalValidatedDistanceKm || 0,
+    r: rSpd,
     step: s.stepIndex || 0,
     se: s.stepElapsedMs || 0,
   });
@@ -2098,6 +2152,8 @@ function countdownCheck(ms) {
   if (!entering || cdActive) return;
   apiRequest('/api/v1/capabilities/speed', null, 'GET').then((r) => {
     if (r.ok && r.data) {
+      if (isFiniteNumber(r.data.minSpeedKmh) && r.data.minSpeedKmh > 0)
+        state.capabilities.minSpeedKmh = r.data.minSpeedKmh;
       if (isFiniteNumber(r.data.maxAchievableSpeedKmh) && r.data.maxAchievableSpeedKmh > 0)
         state.capabilities.maxSpeedKmh = r.data.maxAchievableSpeedKmh;
       if (isFiniteNumber(r.data.deadTimeMs) && r.data.deadTimeMs >= 300)
@@ -2278,9 +2334,21 @@ function updMan() {
     isFiniteNumber(T.targetSpeedKmh) &&
     isFiniteNumber(spd) &&
     Math.abs(T.targetSpeedKmh - spd) > 0.2;
-  setText('m-fart', isFiniteNumber(spd) ? (belt || spd > 0.3 ? formatSpeed(spd) : formatSpeed(0)) : '--');
+  setText(
+    'm-fart',
+    isFiniteNumber(spd)
+      ? belt || spd > 0.5
+        ? formatSpeed(spd)
+        : state.showPace
+          ? '–:––'
+          : formatSpeed(0)
+      : state.showPace
+        ? '–:––'
+        : '--'
+  );
   setText('m-fu', speedUnitLabel());
   byId('m-fart').classList.toggle('chg', !!adjS);
+  updatePresenceDot('m-pdot', T, spd);
   setText(
     'm-fsub',
     adjS
@@ -2809,9 +2877,19 @@ function updRun(force) {
     isFiniteNumber(spd) &&
     Math.abs(T.targetSpeedKmh - spd) > 0.2 &&
     !paused;
-  setText('r-fart', isFiniteNumber(spd) ? formatSpeed(spd) : '--');
+  setText(
+    'r-fart',
+    paused && state.showPace
+      ? '–:––'
+      : isFiniteNumber(spd)
+        ? formatSpeed(spd)
+        : state.showPace
+          ? '–:––'
+          : '--'
+  );
   setText('r-fu', speedUnitLabel());
   byId('r-fart').classList.toggle('chg', !!adjS);
+  updatePresenceDot('r-pdot', T, paused ? 0 : spd);
   setText(
     'r-fsub',
     adjS
@@ -2932,6 +3010,69 @@ function samplesFromProfiles(sess) {
   });
   return out;
 }
+function utf8ByteLength(str) {
+  return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).length : str.length;
+}
+function capPauseEvents(events, maxCount) {
+  const valid = (events || []).filter((e) => Array.isArray(e) && e.length >= 2 && e[1] > 1.0);
+  if (valid.length <= maxCount) return valid.slice().sort((a, b) => a[0] - b[0]);
+  return valid
+    .slice()
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, maxCount)
+    .sort((a, b) => a[0] - b[0]);
+}
+function downsampleAnchors(samples, evList, targetCount) {
+  const n = samples.length;
+  if (n <= targetCount || targetCount <= 2) return samples.slice();
+  const keep = new Uint8Array(n);
+  keep[0] = 1;
+  keep[n - 1] = 1;
+  // Step transitions & local peaks/valleys
+  for (let i = 1; i < n - 1; i++) {
+    const prev = samples[i - 1], cur = samples[i], next = samples[i + 1];
+    if (cur.step != null && prev.step != null && cur.step !== prev.step) keep[i] = 1;
+    const cv = cur.r != null ? cur.r : cur.v, pv = prev.r != null ? prev.r : prev.v, nv = next.r != null ? next.r : next.v;
+    if ((cv > pv && cv >= nv) || (cv < pv && cv <= nv)) keep[i] = 1;
+  }
+  // Pause start/end boundaries
+  (evList || []).forEach((ev) => {
+    const s = ev[0], e = ev[0] + ev[1];
+    for (let i = 0; i < n; i++) {
+      const ts = Math.round(samples[i].t / 1000);
+      if (Math.abs(ts - s) <= 2 || Math.abs(ts - e) <= 2) keep[i] = 1;
+    }
+  });
+  const anchors = [];
+  for (let i = 0; i < n; i++) if (keep[i]) anchors.push(i);
+  if (anchors.length >= targetCount) {
+    const out = [];
+    for (let k = 0; k < targetCount; k++) {
+      out.push(samples[anchors[Math.min(anchors.length - 1, Math.round((k * (anchors.length - 1)) / (targetCount - 1)))]]);
+    }
+    return out;
+  }
+  const remain = targetCount - anchors.length;
+  const chosen = new Set(anchors);
+  const nonAnchors = [];
+  for (let i = 0; i < n; i++) if (!chosen.has(i)) nonAnchors.push(i);
+  for (let k = 0; k < remain && nonAnchors.length; k++) {
+    chosen.add(nonAnchors[Math.min(nonAnchors.length - 1, Math.round((k * (nonAnchors.length - 1)) / Math.max(1, remain - 1)))]);
+  }
+  return Array.from(chosen)
+    .sort((a, b) => a - b)
+    .map((i) => samples[i]);
+}
+function toSampleTuple(q) {
+  const rVal = q.r != null && Number.isFinite(q.r) ? Math.round(q.r * 10) : null;
+  return [
+    Math.round(q.t / 1000),
+    Math.round(q.v * 10),
+    q.hr ? Math.round(q.hr) : 0,
+    Math.round(q.d * 1000),
+    rVal,
+  ];
+}
 // Sammendrag til firmware (siste 5 per bruker). Samme id to ganger = ingen duplikat; kort økt (< 2 min) lagres ikke.
 function histPost(o) {
   if (!FEATURES.history || !state.user || o.durMs < 120000) return;
@@ -2944,8 +3085,11 @@ function histPost(o) {
   }
   if (state.histId === id || sent === id) return;
   state.histId = id;
-  const st = Math.max(1, Math.ceil(o.smp.length / 150)),
-    r1x = (v) => (v == null ? null : Math.round(v * 10) / 10);
+  const r1x = (v) => (v == null ? null : Math.round(v * 10) / 10);
+  const rec = state.rec || {};
+  const ev = capPauseEvents(rec.ev || [], 24);
+  const pauseCount = rec.pauseCount || 0;
+  const pauseS = Math.round((rec.pauseS || 0) * 10) / 10;
   const entry = {
     id,
     startedAt: Date.now() - o.durMs,
@@ -2961,7 +3105,10 @@ function histPost(o) {
       maxHr: o.hrMax ? Math.round(o.hrMax) : null,
       climbM: Math.round(o.climb),
       drags: o.nD,
+      pauseCount,
+      pauseS,
     },
+    ev,
     laps: o.laps.map((l) => [
       l.name,
       l.k,
@@ -2971,10 +3118,17 @@ function histPost(o) {
       l.hr ? Math.round(l.hr) : null,
       l.max ? Math.round(l.max) : null,
     ]),
-    samples: o.smp
-      .filter((q, i) => i % st === 0)
-      .map((q) => [Math.round(q.t / 1000), Math.round(q.v * 10), q.hr ? Math.round(q.hr) : 0, Math.round(q.d * 1000)]),
+    samples: o.smp.slice(0, 150).map(toSampleTuple),
   };
+  const MAX_BYTES = 7800;
+  let target = Math.min(o.smp.length, 150);
+  entry.samples = downsampleAnchors(o.smp, ev, target).map(toSampleTuple);
+  let payload = JSON.stringify({ userId: state.user.id, entry });
+  while (utf8ByteLength(payload) > MAX_BYTES && target > 2) {
+    target = Math.max(2, Math.floor(target * 0.8));
+    entry.samples = downsampleAnchors(o.smp, ev, target).map(toSampleTuple);
+    payload = JSON.stringify({ userId: state.user.id, entry });
+  }
   apiRequest('/api/v1/history', {
     userId: state.user.id,
     entry,
@@ -3230,8 +3384,8 @@ function enterSetup() {
       },
     });
   };
-  bind('st-h', 'su-h', 'h', 0.5, 20);
-  bind('st-d', 'su-d', 'd', 0.5, state.capabilities.maxSpeedKmh);
+  bind('st-h', 'su-h', 'h', minSpeedCap(), 20);
+  bind('st-d', 'su-d', 'd', minSpeedCap(), state.capabilities.maxSpeedKmh);
   paintSpeedMode();
   hrScanning = false;
   hrConnecting = false;
@@ -3349,7 +3503,7 @@ function enterEdit() {
 }
 async function saveEdit() {
   const d = editor.draft,
-    err = validateWorkout(d, state.capabilities.maxSpeedKmh);
+    err = validateWorkout(d, state.capabilities.maxSpeedKmh, minSpeedCap());
   if (err) {
     showToast(err);
     return;

@@ -144,6 +144,8 @@ details.tips li{margin-bottom:2px}
 .chart text{fill:var(--lab2)}
 .chart line{stroke:var(--sep)}
 .chart .ph{stroke:var(--lab)}
+.chart .vb{stroke:#9A9AA6;opacity:.85}
+.chart .pb{fill:var(--red);opacity:.12}
 .chart .pp{stroke:var(--red)}
 .laps{margin:14px 16px 0;overflow:hidden;background:var(--card);box-shadow:var(--shadow)}
 .lap{display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr .8fr .8fr;gap:6px;align-items:center;padding:9px 14px;font-size:13px;border-top:.5px solid var(--sep2)}
@@ -550,7 +552,7 @@ const formatOneDecimal = (n) => n.toFixed(1).replace('.', ',');
 const formatIntOrDecimal = (n) => (Number.isInteger(n) ? String(n) : formatOneDecimal(n));
 
 function formatPace(kmh) {
-  if (!(kmh > 0.3)) return '–:––';
+  if (!Number.isFinite(kmh) || kmh < 3.0) return '–:––';
   const seconds = Math.round(3600 / kmh);
   return Math.floor(seconds / 60) + ':' + pad2(seconds % 60);
 }
@@ -816,7 +818,8 @@ function computePlanStats(workout, defaults) {
   return { seq, T, D, K };
 }
 
-function validateWorkout(workout, maxSpeedKmh) {
+function validateWorkout(workout, maxSpeedKmh, minSpeedKmh) {
+  const minS = (typeof minSpeedKmh === 'number' && Number.isFinite(minSpeedKmh) && minSpeedKmh > 0) ? minSpeedKmh : 0.8;
   if (!workout.name || !workout.name.trim()) return 'Gi økta et navn';
   if (workout.name.length > WORKOUT_LIMITS.maxNameLength) return 'Navnet kan maks ha ' + WORKOUT_LIMITS.maxNameLength + ' tegn';
   if (!workout.groups.length) return 'Økta trenger minst ett intervall';
@@ -828,7 +831,7 @@ function validateWorkout(workout, maxSpeedKmh) {
       if (step.k !== 'd' || step.sm !== 'fast') continue;
       if (!(step.vp >= -2 && step.vp <= 2)) return 'Økning per drag må ligge mellom −2 og +2 km/t';
       for (const endSpeed of [step.v, step.v + step.vp * (group.rep - 1)]) {
-        if (!(endSpeed >= 0.5 && endSpeed <= maxSpeedKmh)) return 'Dragfarten ender utenfor 0,5 til ' + formatIntOrDecimal(maxSpeedKmh) + ' km/t';
+        if (!(endSpeed >= minS && endSpeed <= maxSpeedKmh)) return 'Dragfarten ender utenfor ' + formatIntOrDecimal(minS) + ' til ' + formatIntOrDecimal(maxSpeedKmh) + ' km/t';
       }
     }
   }
@@ -1539,7 +1542,7 @@ const DOT = {
 const state = {
   settings: null,
   user: null,
-  capabilities: { maxSpeedKmh: 25 },
+  capabilities: { minSpeedKmh: 0.8, maxSpeedKmh: 25 },
   showPace: storage.get('sc_pace_v1') !== '0',
   workouts: [],
   workoutsVersion: 0,
@@ -2635,8 +2638,14 @@ async function openHist(id) {
   if (h && !PC()) h.scrollTop = 0;
 }
 
+function hasRunnerSamples(smp) {
+  return smp.some((q) => Array.isArray(q) && q.length >= 5 && q[4] != null && Number.isFinite(q[4]) && q[4] >= 0);
+}
+
 function histChart(e, W2, H2, L, R, y0, yb) {
   const smp = e.samples || [],
+    ev = Array.isArray(e.ev) ? e.ev : [],
+    hasR = hasRunnerSamples(smp),
     yi = yInfo(smp),
     maxT = Math.max((e.summary || {}).s || 1, smp.length ? smp[smp.length - 1][0] : 1),
     X = (t) => L + (t / maxT) * (R - L),
@@ -2649,11 +2658,31 @@ function histChart(e, W2, H2, L, R, y0, yb) {
   });
   for (let i = 0; i <= 4; i++)
     g += '<text x="' + (L + ((R - L) * i) / 4) + '" y="' + (H2 - 6) + '" text-anchor="' + (i === 0 ? 'start' : i === 4 ? 'end' : 'middle') + '">' + formatDuration((maxT * i) / 4) + '</text>';
-  const pp = smp.map((q) => X(q[0]).toFixed(1) + ',' + Y(q[1] / 10).toFixed(1)).join(' '),
+  const bands = ev
+    .filter((b) => Array.isArray(b) && b.length >= 2 && b[1] > 0)
+    .map((b) => {
+      const x1 = clamp(X(b[0]), L, R),
+        x2 = clamp(X(b[0] + b[1]), L, R);
+      return '<rect class="pb" x="' + x1.toFixed(1) + '" y="' + y0 + '" width="' + Math.max(1.5, x2 - x1).toFixed(1) + '" height="' + (yb - y0) + '"/>';
+    })
+    .join('');
+  const beltPts = smp.map((q) => X(q[0]).toFixed(1) + ',' + Y((q[1] || 0) / 10).toFixed(1)).join(' '),
+    runPts = hasR
+      ? smp
+          .filter((q) => q.length >= 5 && q[4] != null && Number.isFinite(q[4]) && q[4] >= 0)
+          .map((q) => X(q[0]).toFixed(1) + ',' + Y(q[4] / 10).toFixed(1))
+          .join(' ')
+      : '',
     hp = smp.filter((q) => q[2] > 0).map((q) => X(q[0]).toFixed(1) + ',' + YH(q[2]).toFixed(1)).join(' ');
   return (
+    bands +
     (hp ? '<polyline points="' + hp + '" fill="none" class="pp" stroke-width="2.2" stroke-linejoin="round"/>' : '') +
-    (pp ? '<polyline points="' + pp + '" fill="none" class="ph" stroke-width="2.4" stroke-linejoin="round"/>' : '') +
+    (hasR && beltPts ? '<polyline points="' + beltPts + '" fill="none" class="vb" stroke-width="1.4" stroke-linejoin="round"/>' : '') +
+    (hasR && runPts
+      ? '<polyline points="' + runPts + '" fill="none" class="ph" stroke-width="2.4" stroke-linejoin="round"/>'
+      : beltPts
+        ? '<polyline points="' + beltPts + '" fill="none" class="ph" stroke-width="2.4" stroke-linejoin="round"/>'
+        : '') +
     g
   );
 }
@@ -2698,7 +2727,11 @@ function renderHistDetail() {
 }
 
 function yInfo(smp) {
-  const v = smp.map((q) => q[1] / 10).filter((x) => x > 0.5);
+  const v = [];
+  smp.forEach((q) => {
+    if (q[1] / 10 > 0.5) v.push(q[1] / 10);
+    if (q.length >= 5 && q[4] != null && Number.isFinite(q[4]) && q[4] / 10 > 0.5) v.push(q[4] / 10);
+  });
   let lo = v.length ? Math.max(0, Math.floor(Math.min.apply(null, v) - 1)) : 0,
     hi = v.length ? Math.ceil(Math.max.apply(null, v) + 1) : 20;
   if (hi - lo < 6) hi = lo + 6;
@@ -2809,8 +2842,25 @@ function histImage() {
     pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
     g.stroke();
   };
+  const ev = Array.isArray(e.ev) ? e.ev : [];
+  if (ev.length) {
+    g.fillStyle = 'rgba(248, 40, 59, 0.12)';
+    ev.forEach((b) => {
+      if (Array.isArray(b) && b.length >= 2 && b[1] > 0) {
+        const x1 = clamp(X(b[0]), L, R),
+          x2 = clamp(X(b[0] + b[1]), L, R);
+        g.fillRect(x1, T0, Math.max(2, x2 - x1), B - T0);
+      }
+    });
+  }
+  const hasR = hasRunnerSamples(smp);
   line(smp.filter((q) => q[2] > 0).map((q) => [X(q[0]), YH(q[2])]), '#F8283B', 4);
-  line(smp.map((q) => [X(q[0]), Y(q[1] / 10)]), '#03000B', 4.5);
+  if (hasR) {
+    line(smp.map((q) => [X(q[0]), Y((q[1] || 0) / 10)]), '#9A9AA6', 2.2);
+    line(smp.filter((q) => q.length >= 5 && q[4] != null && Number.isFinite(q[4]) && q[4] >= 0).map((q) => [X(q[0]), Y(q[4] / 10)]), '#03000B', 4.5);
+  } else {
+    line(smp.map((q) => [X(q[0]), Y((q[1] || 0) / 10)]), '#03000B', 4.5);
+  }
   const foot = [];
   if (fast) foot.push((iv ? 'Raskeste drag ' : 'Maksfart ') + formatSpeed(fast) + ' ' + speedUnitLabel());
   if (iv && s.drags) foot.push(s.drags + ' drag');
@@ -3055,8 +3105,12 @@ async function pollActive() {
 async function init() {
   state.showPace = storage.get('sc_pace_v1') !== '0';
   request('/api/v1/capabilities/speed').then((r) => {
-    if (r.ok && r.data && isFiniteNumber(r.data.maxAchievableSpeedKmh) && r.data.maxAchievableSpeedKmh > 0)
-      state.capabilities.maxSpeedKmh = r.data.maxAchievableSpeedKmh;
+    if (r.ok && r.data) {
+      if (isFiniteNumber(r.data.minSpeedKmh) && r.data.minSpeedKmh > 0)
+        state.capabilities.minSpeedKmh = r.data.minSpeedKmh;
+      if (isFiniteNumber(r.data.maxAchievableSpeedKmh) && r.data.maxAchievableSpeedKmh > 0)
+        state.capabilities.maxSpeedKmh = r.data.maxAchievableSpeedKmh;
+    }
   });
   if (!(await load())) {
     setHtmlIfChanged(byId('w-ses'), '<div class="empty"><b>Får ikke kontakt med mølla</b>Prøver igjen …</div>');
