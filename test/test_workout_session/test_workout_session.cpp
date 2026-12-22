@@ -1464,6 +1464,133 @@ void test_low_speed_awaiting_interval_defers_suspend() {
     TEST_ASSERT_EQUAL(WorkoutSessionState::Suspended, session2.getSnapshot().state);
 }
 
+void test_task3_runtime_overrides_survive_2x_stop_and_estop() {
+    WorkoutSession session;
+    session.begin();
+    ExpandedWorkout ew = createTestExpandedWorkout();
+    session.armWorkout(&ew, 1000);
+    session.update(makeAppSnapshot(9.0f, 0.0, true, CsafeMachineState::InUse), 1000);
+    session.clearPendingCommandIntent();
+
+    // Adjust speed and incline (0.1% float resolution) during active step
+    session.reportWorkSpeedAdjustment(12.3f);
+    session.reportStepInclineAdjustment(2.4f);
+
+    // 2x Stop -> Suspend -> belt stop -> Resume
+    session.registerPhysicalStop(1500);
+    session.registerPhysicalStop(1800);
+    session.update(makeAppSnapshot(0.0f, 0.0, true, CsafeMachineState::Ready), 2000);
+    session.clearPendingCommandIntent();
+    session.update(makeAppSnapshot(5.0f, 0.0, true, CsafeMachineState::InUse), 2500);
+
+    WorkoutCommandIntent intent = session.getPendingCommandIntent();
+    TEST_ASSERT_TRUE(intent.hasSpeedTarget);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.3f, intent.targetSpeedKmh);
+    TEST_ASSERT_TRUE(intent.hasInclineTarget);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2.4f, intent.targetInclinePct);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2.4f, session.getSnapshot().targetInclinePct);
+
+    // E-Stop -> clear -> belt stop -> Resume must also reissue overrides
+    session.clearPendingCommandIntent();
+    session.registerEmergencyStop(3000);
+    session.registerEmergencyStopCleared();
+    session.update(makeAppSnapshot(0.0f, 0.0, true, CsafeMachineState::Ready), 3100);
+    session.clearPendingCommandIntent();
+    session.update(makeAppSnapshot(5.0f, 0.0, true, CsafeMachineState::InUse), 3500);
+
+    intent = session.getPendingCommandIntent();
+    TEST_ASSERT_TRUE(intent.hasSpeedTarget);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.3f, intent.targetSpeedKmh);
+    TEST_ASSERT_TRUE(intent.hasInclineTarget);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2.4f, intent.targetInclinePct);
+}
+
+void test_task3_runtime_override_does_not_leak_to_next_step() {
+    WorkoutSession session;
+    session.begin();
+    ExpandedWorkout ew = createTestExpandedWorkout();
+    session.armWorkout(&ew, 1000);
+    session.update(makeAppSnapshot(9.0f, 0.0, true, CsafeMachineState::InUse), 1000);
+    session.clearPendingCommandIntent();
+
+    session.reportWorkSpeedAdjustment(13.5f);
+    session.reportStepInclineAdjustment(3.7f);
+
+    // Advance to step 1: overrides must be cleared
+    TEST_ASSERT_TRUE(session.advanceToNextStep(1500));
+    const auto snap = session.getSnapshot();
+    if (snap.currentStep.speedMode == SpeedMode::FIXED) {
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, snap.currentStep.targetSpeedKmh, snap.targetSpeedKmh);
+    }
+    if (snap.currentStep.setIncline) {
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, static_cast<float>(snap.currentStep.targetInclinePct), snap.targetInclinePct);
+    } else {
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, snap.targetInclinePct);
+    }
+}
+
+void test_task3_freerun_resume_and_no_overwrite_of_structured_workout() {
+    WorkoutSession session;
+    session.begin();
+    ExpandedWorkout ew = createTestExpandedWorkout();
+    session.armWorkout(&ew, 1000, 1);
+    session.update(makeAppSnapshot(9.0f, 0.0, true, CsafeMachineState::InUse), 1000);
+    const uint32_t origGen = session.getSessionGeneration();
+    const uint16_t origId = session.getSnapshot().workoutId;
+
+    // Pause structured workout, toggle manual GUI mode, resume
+    session.registerPhysicalStop(1500);
+    session.setDesiredGuiMode(1, true, 1550);
+    session.update(makeAppSnapshot(0.0f, 0.0, true, CsafeMachineState::Paused), 1600);
+    session.update(makeAppSnapshot(5.0f, 0.0, true, CsafeMachineState::InUse), 2000);
+
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
+    TEST_ASSERT_EQUAL_UINT16(origId, session.getSnapshot().workoutId);
+    TEST_ASSERT_EQUAL_UINT32(origGen, session.getSessionGeneration());
+}
+
+void test_task3_continuation_window_uint32_wraparound() {
+    WorkoutSessionConfig cfg{};
+    cfg.continuationWindowDurationMs = 10000;
+    WorkoutSession session;
+    session.begin(cfg);
+    ExpandedWorkout ew = createTestExpandedWorkout();
+    const uint32_t startMs = 0xFFFFFF00U;
+    session.armWorkout(&ew, startMs);
+    session.update(makeAppSnapshot(9.0f, 0.0, true, CsafeMachineState::InUse), startMs);
+
+    session.registerPhysicalStop(startMs + 100U);
+    session.registerPhysicalStop(0xFFFFFF90U); // Continuation starts near wraparound
+    TEST_ASSERT_TRUE(session.getSnapshot().continuationWindowActive);
+
+    // 5000 ms after 0xFFFFFF90U wraps past 0
+    session.update(makeAppSnapshot(0.0f, 0.0, true, CsafeMachineState::Ready), 0xFFFFFF90U + 5000U);
+    TEST_ASSERT_TRUE(session.getSnapshot().continuationWindowActive);
+    TEST_ASSERT_EQUAL_UINT32(5000U, session.getSnapshot().continuationWindowRemainingMs);
+
+    // 10000 ms elapsed -> expires cleanly
+    session.update(makeAppSnapshot(0.0f, 0.0, true, CsafeMachineState::Ready), 0xFFFFFF90U + 10000U);
+    TEST_ASSERT_FALSE(session.getSnapshot().continuationWindowActive);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Completed, session.getSnapshot().state);
+}
+
+void test_task3_shift_prompt_clears_when_returned_to_planned() {
+    WorkoutSession session;
+    session.begin();
+    ExpandedWorkout ew = createTestExpandedWorkout();
+    // Ensure step 0 is WORK with known target speed
+    ew.steps[0].role = StepRole::WORK;
+    ew.steps[0].speedMode = SpeedMode::FIXED;
+    ew.steps[0].targetSpeedKmh = 12.0f;
+    session.armWorkout(&ew, 1000);
+    session.update(makeAppSnapshot(12.0f, 0.0, true, CsafeMachineState::InUse), 1000);
+
+    session.reportWorkSpeedAdjustment(12.5f); // Sets pendingShiftPrompt_
+    session.reportWorkSpeedAdjustment(12.02f); // Within 0.05 -> must clear pendingShiftPrompt_
+    session.advanceToNextStep(1500);
+    TEST_ASSERT_FALSE(session.getSnapshot().speedAdjustmentPromptActive);
+}
+
 void run_all_workout_session_tests() {
     UNITY_BEGIN();
     RUN_TEST(test_session_reject_null_or_empty);
@@ -1511,6 +1638,11 @@ void run_all_workout_session_tests() {
     RUN_TEST(test_repeated_inuse_snapshots_no_repeated_transition);
     RUN_TEST(test_manual_history_survives_interval_rearm_and_negative_cases);
     RUN_TEST(test_low_speed_awaiting_interval_defers_suspend);
+    RUN_TEST(test_task3_runtime_overrides_survive_2x_stop_and_estop);
+    RUN_TEST(test_task3_runtime_override_does_not_leak_to_next_step);
+    RUN_TEST(test_task3_freerun_resume_and_no_overwrite_of_structured_workout);
+    RUN_TEST(test_task3_continuation_window_uint32_wraparound);
+    RUN_TEST(test_task3_shift_prompt_clears_when_returned_to_planned);
     UNITY_END();
 }
 

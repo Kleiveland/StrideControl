@@ -225,16 +225,22 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         nowMs
     );
 
-    if (inclineTracker_.isHomedSettled()) {
+    if (inclineTracker_.isHomedSettled() && !session_.isActive()) {
         requestInclineCommissioningAction(true, true);
         inclineTracker_.onHomedConfirmed(nowMs);
     }
 
     const auto ctrlSnap = controller_.getSnapshot();
-    const float commandedSpeed = ctrlSnap.correctedConsoleSpeedValid ? ctrlSnap.correctedConsoleSpeedKmh : ctrlSnap.acceptedPhysicalSpeedTargetKmh;
+    const bool learningCommandTrusted =
+        ctrlSnap.speedCommandTrustedForLearning && ctrlSnap.correctedConsoleSpeedValid;
+    const float commandedSpeed = learningCommandTrusted ? ctrlSnap.correctedConsoleSpeedKmh : 0.0f;
     const auto sessSnap = session_.getSnapshot();
 
     portENTER_CRITICAL(&speedLearningMux_);
+    if (ctrlSnap.speedLearningTrustRevision != lastSpeedLearningTrustRevision_) {
+        lastSpeedLearningTrustRevision_ = ctrlSnap.speedLearningTrustRevision;
+        speedLearningTracker_.resetSettling(nowMs);
+    }
     speedLearningTracker_.update(
         snapshot.speed.speedKmh,
         snapshot.speed.measurementValid,
@@ -271,6 +277,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
     if (currentEstop != previousEstopActive_) {
         previousEstopActive_ = currentEstop;
         if (currentEstop) {
+            inclineTracker_.abort(nowMs);
+            dispatcher_.clearAllTargets();
             session_.registerEmergencyStop(nowMs);
             DiagnosticsLog::instance().addEntryf("[Safety] Emergency Stop engaged at %lu ms", static_cast<unsigned long>(nowMs));
             Serial.printf("[Safety] Emergency Stop engaged at %lu ms\n", static_cast<unsigned long>(nowMs));
@@ -347,18 +355,62 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                 }
             } else if (btnEvent.button == ButtonId::QuickStart) {
                 // Physical QuickStart is handled by treadmill hardware independently.
-                // Observed passively via CSAFE InUse and belt movement in WorkoutSession::update().
+                // On T610, QuickStart drives incline toward 0% (Down). Publish direction hint only.
+                controller_.publishInclineDirectionHint(
+                    static_cast<uint8_t>(InclineDirection::Down),
+                    InclineDirectionHintSource::PhysicalQuickStart,
+                    eventTs
+                );
             } else if (btnEvent.button == ButtonId::SpeedPlus || btnEvent.button == ButtonId::SpeedMinus) {
                 if (rampTestTracker_.active()) continue;
                 const float delta = (btnEvent.button == ButtonId::SpeedPlus) ? 0.1f : -0.1f;
-                const float acceptedTarget = controller_.getSnapshot().acceptedPhysicalSpeedTargetKmh;
+                const auto curCtrl = controller_.getSnapshot();
                 const float beltMovingThreshold = session_.getConfig().beltMovingThresholdKmh;
-                const float currentSpd = (acceptedTarget > beltMovingThreshold) ? acceptedTarget : snapshot.speed.speedKmh;
-                const float newSpeed = (currentSpd + delta > 0.0f) ? (currentSpd + delta) : 0.0f;
-                session_.reportWorkSpeedAdjustment(newSpeed);
+                bool hasValidBase = false;
+                float currentSpd = 0.0f;
+                if (curCtrl.physicalSpeedTargetValid && curCtrl.acceptedPhysicalSpeedTargetKmh > beltMovingThreshold) {
+                    currentSpd = curCtrl.acceptedPhysicalSpeedTargetKmh;
+                    hasValidBase = true;
+                } else if (snapshot.speed.measurementValid && snapshot.speed.speedKmh > beltMovingThreshold) {
+                    currentSpd = snapshot.speed.speedKmh;
+                    hasValidBase = true;
+                }
+                if (hasValidBase) {
+                    const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
+                    float newSpeed = currentSpd + delta;
+                    if (newSpeed <= 0.0f) {
+                        newSpeed = 0.0f;
+                    } else {
+                        if (newSpeed < 0.8f) newSpeed = 0.8f;
+                        if (newSpeed > maxSpeed) newSpeed = maxSpeed;
+                    }
+                    // Passive observation only: never sends command back to treadmill,
+                    // and marks speed as untrusted for automatic NVS calibration learning.
+                    controller_.observePhysicalSpeedAdjustment(newSpeed, eventTs);
+                    session_.reportWorkSpeedAdjustment(newSpeed);
+                }
             } else if (btnEvent.button == ButtonId::InclinePlus || btnEvent.button == ButtonId::InclineMinus) {
-                // Physical incline adjustment is handled by treadmill hardware independently.
-                // Observed passively via snapshot.incline.estimatedInclinePct; no outbound command.
+                const bool isPlus = (btnEvent.button == ButtonId::InclinePlus);
+                const float delta = isPlus ? 0.1f : -0.1f;
+                const uint8_t dirHint = static_cast<uint8_t>(isPlus ? InclineDirection::Up : InclineDirection::Down);
+                const InclineDirectionHintSource source = isPlus
+                    ? InclineDirectionHintSource::PhysicalInclinePlus
+                    : InclineDirectionHintSource::PhysicalInclineMinus;
+                const auto curCtrl = controller_.getSnapshot();
+                if (curCtrl.inclineTargetValid) {
+                    const float newInc = curCtrl.acceptedInclineTargetPct + delta;
+                    controller_.observePhysicalInclineAdjustment(newInc, dirHint, source, eventTs);
+                    session_.reportStepInclineAdjustment(newInc);
+                } else if (snapshot.incline.initialized &&
+                           snapshot.incline.positionTrusted &&
+                           std::isfinite(snapshot.incline.estimatedInclinePct)) {
+                    const float newInc = snapshot.incline.estimatedInclinePct + delta;
+                    controller_.observePhysicalInclineAdjustment(newInc, dirHint, source, eventTs);
+                    session_.reportStepInclineAdjustment(newInc);
+                } else {
+                    // Do not invent an authoritative target from invalid sensor data; publish hint only.
+                    controller_.publishInclineDirectionHint(dirHint, source, eventTs);
+                }
             }
 
             // Capture last pressed macro-button for telemetry (all 6 Phase-D buttons).
@@ -613,23 +665,38 @@ void ControlRuntime::runTaskLoop() {
 void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
     ControlCommand cmd{};
     size_t processed = 0;
+    bool hasStagedSpeedInBatch = false;
+    float stagedSpeedInBatch = 0.0f;
+    bool hasStagedInclineInBatch = false;
+    float stagedInclineInBatch = 0.0f;
+    const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
     while (commandQueue_ != nullptr && xQueueReceive(commandQueue_, &cmd, 0) == pdTRUE && processed < 8) {
         const uint32_t cmdNowMs = (cmd.timestampMs != 0) ? cmd.timestampMs : nowMs;
         switch (cmd.type) {
             case ControlCommandType::QuickStart:
                 if (!rampTestTracker_.active()) {
-                    controller_.submitSpeedTarget(1.0f, cmdNowMs);
+                    if (controller_.submitSpeedTarget(1.0f, cmdNowMs)) {
+                        stagedSpeedInBatch = 1.0f;
+                        hasStagedSpeedInBatch = true;
+                    }
                 }
                 break;
             case ControlCommandType::Stop:
                 rampTestTracker_.abort(cmdNowMs);
                 inclineTracker_.abort(cmdNowMs);
+                dispatcher_.clearAllTargets();
                 controller_.submitStop(cmdNowMs);
+                hasStagedSpeedInBatch = false;
+                stagedSpeedInBatch = 0.0f;
                 break;
             case ControlCommandType::Pause:
+                dispatcher_.clearWorkoutTargets();
                 session_.suspend(cmdNowMs);
+                hasStagedSpeedInBatch = false;
+                stagedSpeedInBatch = 0.0f;
                 break;
             case ControlCommandType::Resume:
+                inclineTracker_.abort(cmdNowMs);
                 if (!session_.isActive() && !rampTestTracker_.active()) {
                     controller_.submitSpeedTarget(1.0f, cmdNowMs);
                 }
@@ -649,6 +716,17 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 ctx.timestampMs = cmdNowMs;
                 dispatcher_.stageSpeedTarget(cmd.data.target.speedKmh, ctx);
                 session_.reportWorkSpeedAdjustment(cmd.data.target.speedKmh);
+                if (std::isfinite(cmd.data.target.speedKmh)) {
+                    float staged = cmd.data.target.speedKmh;
+                    if (staged > 0.0f) {
+                        if (staged < 0.8f) staged = 0.8f;
+                        if (staged > maxSpeed) staged = maxSpeed;
+                    } else {
+                        staged = 0.0f;
+                    }
+                    stagedSpeedInBatch = staged;
+                    hasStagedSpeedInBatch = true;
+                }
                 portENTER_CRITICAL(&requestedTargetMux_);
                 requestedSpeedKmh_ = cmd.data.target.speedKmh; requestedSpeedActive_ = true; requestedSpeedSinceMs_ = cmdNowMs;
                 portEXIT_CRITICAL(&requestedTargetMux_);
@@ -664,7 +742,16 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                     ctx.origin = TargetOrigin::StandaloneManual;
                 }
                 ctx.timestampMs = cmdNowMs;
+                inclineTracker_.abort(cmdNowMs);
                 dispatcher_.stageInclineTarget(cmd.data.target.inclinePct, ctx);
+                session_.reportStepInclineAdjustment(cmd.data.target.inclinePct);
+                if (std::isfinite(cmd.data.target.inclinePct)) {
+                    float inc = std::round(cmd.data.target.inclinePct * 10.0f) / 10.0f;
+                    if (inc < 0.0f) inc = 0.0f;
+                    if (inc > 15.0f) inc = 15.0f;
+                    stagedInclineInBatch = inc;
+                    hasStagedInclineInBatch = true;
+                }
                 portENTER_CRITICAL(&requestedTargetMux_);
                 requestedInclinePct_ = cmd.data.target.inclinePct; requestedInclineActive_ = true; requestedInclineSinceMs_ = cmdNowMs;
                 portEXIT_CRITICAL(&requestedTargetMux_);
@@ -675,23 +762,25 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                     break;
                 }
                 const float acceptedTarget = controller_.getSnapshot().acceptedPhysicalSpeedTargetKmh;
-                // Anchor on the actual, observed belt speed whenever the accepted target isn't yet a
-                // confirmed, sane baseline (e.g. 0.0 right after startup while the belt may already be
-                // moving) - never invent a target relative to a value we haven't actually confirmed.
+                // Anchor on the staged batch target when multiple StepSpeed commands arrive in one tick;
+                // otherwise prefer accepted target or fall back to observed belt speed.
                 const float observedSpd = (orchestrator_ != nullptr) ? orchestrator_->getSnapshot().speed.speedKmh : 0.0f;
-                // Belt moving threshold from WorkoutSessionConfig
                 const float beltMovingThreshold = session_.getConfig().beltMovingThresholdKmh;
-                const bool usedObserved = (acceptedTarget <= beltMovingThreshold);
-                const float currentSpd = usedObserved ? observedSpd : acceptedTarget;
+                const bool usedObserved = (!hasStagedSpeedInBatch && acceptedTarget <= beltMovingThreshold);
+                const float currentSpd = hasStagedSpeedInBatch
+                    ? stagedSpeedInBatch
+                    : (usedObserved ? observedSpd : acceptedTarget);
 
                 DiagnosticsLog::instance().addEntryf(
-                    "[StepSpeed] delta=%.2f: accepted=%.2f, observed=%.2f, threshold=%.2f -> baseline=%.2f (%s)",
-                    cmd.data.stepSpeed.deltaSpeedKmh, acceptedTarget, observedSpd, beltMovingThreshold, currentSpd,
-                    usedObserved ? "FALLBACK to observedSpd" : "used acceptedTarget");
+                    "[StepSpeed] delta=%.2f: accepted=%.2f, observed=%.2f, threshold=%.2f, staged=%d -> baseline=%.2f (%s)",
+                    cmd.data.stepSpeed.deltaSpeedKmh, acceptedTarget, observedSpd, beltMovingThreshold,
+                    hasStagedSpeedInBatch ? 1 : 0, currentSpd,
+                    hasStagedSpeedInBatch ? "used batchStaged" : (usedObserved ? "FALLBACK to observedSpd" : "used acceptedTarget"));
                 Serial.printf(
-                    "[StepSpeed] delta=%.2f: accepted=%.2f, observed=%.2f, threshold=%.2f -> baseline=%.2f (%s)\n",
-                    cmd.data.stepSpeed.deltaSpeedKmh, acceptedTarget, observedSpd, beltMovingThreshold, currentSpd,
-                    usedObserved ? "FALLBACK to observedSpd" : "used acceptedTarget");
+                    "[StepSpeed] delta=%.2f: accepted=%.2f, observed=%.2f, threshold=%.2f, staged=%d -> baseline=%.2f (%s)\n",
+                    cmd.data.stepSpeed.deltaSpeedKmh, acceptedTarget, observedSpd, beltMovingThreshold,
+                    hasStagedSpeedInBatch ? 1 : 0, currentSpd,
+                    hasStagedSpeedInBatch ? "used batchStaged" : (usedObserved ? "FALLBACK to observedSpd" : "used acceptedTarget"));
                 TargetContext ctx;
                 if (session_.isActive()) {
                     ctx.origin = TargetOrigin::SessionManualAdjustment;
@@ -701,15 +790,26 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                     ctx.origin = TargetOrigin::StandaloneManual;
                 }
                 ctx.timestampMs = cmdNowMs;
+                float nextSpeed = currentSpd + cmd.data.stepSpeed.deltaSpeedKmh;
+                if (nextSpeed <= 0.0f) {
+                    nextSpeed = 0.0f;
+                } else {
+                    if (nextSpeed < 0.8f) nextSpeed = 0.8f;
+                    if (nextSpeed > maxSpeed) nextSpeed = maxSpeed;
+                }
+                stagedSpeedInBatch = nextSpeed;
+                hasStagedSpeedInBatch = true;
                 dispatcher_.stepSpeedTarget(cmd.data.stepSpeed.deltaSpeedKmh, currentSpd, ctx);
-                session_.reportWorkSpeedAdjustment(currentSpd + cmd.data.stepSpeed.deltaSpeedKmh);
+                session_.reportWorkSpeedAdjustment(nextSpeed);
                 portENTER_CRITICAL(&requestedTargetMux_);
-                requestedSpeedKmh_ = currentSpd + cmd.data.stepSpeed.deltaSpeedKmh; requestedSpeedActive_ = true; requestedSpeedSinceMs_ = cmdNowMs;
+                requestedSpeedKmh_ = nextSpeed; requestedSpeedActive_ = true; requestedSpeedSinceMs_ = cmdNowMs;
                 portEXIT_CRITICAL(&requestedTargetMux_);
                 break;
             }
             case ControlCommandType::StepIncline: {
-                const float currentInc = controller_.getSnapshot().acceptedInclineTargetPct;
+                const float currentInc = hasStagedInclineInBatch
+                    ? stagedInclineInBatch
+                    : controller_.getSnapshot().acceptedInclineTargetPct;
                 TargetContext ctx;
                 if (session_.isActive()) {
                     ctx.origin = TargetOrigin::SessionManualAdjustment;
@@ -719,9 +819,15 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                     ctx.origin = TargetOrigin::StandaloneManual;
                 }
                 ctx.timestampMs = cmdNowMs;
+                float nextInc = std::round((currentInc + cmd.data.stepIncline.deltaInclinePct) * 10.0f) / 10.0f;
+                if (nextInc < 0.0f) nextInc = 0.0f;
+                if (nextInc > 15.0f) nextInc = 15.0f;
+                stagedInclineInBatch = nextInc;
+                hasStagedInclineInBatch = true;
                 dispatcher_.stepInclineTarget(cmd.data.stepIncline.deltaInclinePct, currentInc, ctx);
+                session_.reportStepInclineAdjustment(nextInc);
                 portENTER_CRITICAL(&requestedTargetMux_);
-                requestedInclinePct_ = currentInc + cmd.data.stepIncline.deltaInclinePct; requestedInclineActive_ = true; requestedInclineSinceMs_ = cmdNowMs;
+                requestedInclinePct_ = nextInc; requestedInclineActive_ = true; requestedInclineSinceMs_ = cmdNowMs;
                 portEXIT_CRITICAL(&requestedTargetMux_);
                 break;
             }
@@ -998,6 +1104,10 @@ void ControlRuntime::publishInclineVerificationCommandInput() {
     input.commandSequence = ctrlSnap.acceptedInclineTargetSequence;
     input.commandTimestampMs = ctrlSnap.acceptedInclineTargetTimestampMs;
     input.commandTimestampValid = ctrlSnap.inclineTargetValid && ctrlSnap.acceptedInclineTargetTimestampMs != 0;
+    input.directionHint = ctrlSnap.inclineDirectionHint;
+    input.directionHintSequence = ctrlSnap.inclineDirectionHintSequence;
+    input.directionHintTimestampMs = ctrlSnap.inclineDirectionHintTimestampMs;
+    input.directionHintSource = ctrlSnap.inclineDirectionHintSource;
 
     portENTER_CRITICAL(&inclineCommandContextMux_);
     publishedInclineCommandContext_ = input;

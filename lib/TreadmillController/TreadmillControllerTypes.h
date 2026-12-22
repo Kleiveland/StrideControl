@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "../ConsoleInterface/ConsoleTypes.h"
 #include "../SpeedCalibration/SpeedCalibrationTypes.h"
+#include "../InclineVerifier/InclineVerifierTypes.h"
 
 namespace stridecontrol {
 
@@ -29,6 +30,8 @@ struct TreadmillControllerSnapshot {
     bool physicalSpeedTargetValid = false;
     float correctedConsoleSpeedKmh = 0.0f;
     bool correctedConsoleSpeedValid = false;
+    bool speedCommandTrustedForLearning = false;
+    uint32_t speedLearningTrustRevision = 0;
     SpeedCalibrationResultStatus lastCalibrationStatus = SpeedCalibrationResultStatus::InvalidInput;
 
     // Incline context
@@ -36,6 +39,10 @@ struct TreadmillControllerSnapshot {
     bool inclineTargetValid = false;
     uint32_t acceptedInclineTargetSequence = 0;
     uint32_t acceptedInclineTargetTimestampMs = 0;
+    uint8_t inclineDirectionHint = 0;
+    uint32_t inclineDirectionHintSequence = 0;
+    uint32_t inclineDirectionHintTimestampMs = 0;
+    InclineDirectionHintSource inclineDirectionHintSource = InclineDirectionHintSource::None;
 
     // Active command tracking
     uint32_t activeRequestId = 0;

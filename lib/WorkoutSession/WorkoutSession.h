@@ -52,8 +52,9 @@ public:
     void registerEmergencyStop(uint32_t nowMs);
     void registerEmergencyStopCleared();
 
-    // Speed adjustment shift handlers
+    // Speed & incline adjustment handlers
     void reportWorkSpeedAdjustment(float actualSpeedKmh);
+    void reportStepInclineAdjustment(float actualInclinePct);
     void acceptSpeedAdjustmentShift();
     void rejectSpeedAdjustmentShift();
 
@@ -134,7 +135,7 @@ private:
 
     // Stop hierarchy tracking
     uint8_t physicalStopCount_ = 0;
-    uint32_t continuationWindowExpiresMs_ = 0;
+    uint32_t continuationWindowStartedMs_ = 0;
     bool isEmergencyStopped_ = false;
     bool wasEmergencyStopped_ = false;
     bool eStopRestartPending_ = false;
@@ -165,9 +166,15 @@ private:
     bool acknowledgedHasSpeed_ = false;
     float acknowledgedSpeedTargetKmh_ = 0.0f;
     bool acknowledgedHasIncline_ = false;
-    uint8_t acknowledgedInclineTargetPct_ = 0;
+    float acknowledgedInclineTargetPct_ = 0.0f;
     bool restartReissuePending_ = false;
     uint32_t lastHandledAbortedRequestId_ = 0;
+
+    // Temporary per-step runtime overrides (preserved across 1x/2x Stop & E-Stop, cleared on step advance)
+    bool hasRuntimeSpeedOverride_ = false;
+    float runtimeSpeedOverrideKmh_ = 0.0f;
+    bool hasRuntimeInclineOverride_ = false;
+    float runtimeInclineOverridePct_ = 0.0f;
 
     // Low-speed sensor debounce
     bool lowSpeedDebounceActive_ = false;

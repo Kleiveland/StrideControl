@@ -111,7 +111,7 @@ bool SpeedCalibration::validateCandidate(const SpeedConfig& config, char* errBuf
         return false;
     }
     if (!std::isfinite(config.maxAchievableSpeedKmh) ||
-        config.maxAchievableSpeedKmh <= 0.0f ||
+        config.maxAchievableSpeedKmh < 0.8f ||
         config.maxAchievableSpeedKmh > 25.0f) {
         setValidationError(errBuf, errBufLen, "Max achievable speed must be between 0.8 and 25.0 km/h");
         return false;

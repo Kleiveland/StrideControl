@@ -480,7 +480,36 @@ bool ApplicationOrchestrator::executePipelineStep(const ApplicationTickContext& 
         deps_.imuInterface->update();
     }
 
-    // Physical incline direction detection from IMU (independent of commanded direction)
+    // Incline direction authority:
+    // 1. Prefer valid, non-stale command direction hints over IMU inference.
+    // 2. Use IMU direction only when authoritative command direction is Unknown.
+    // 3. Never clear a newer pending command hint when an earlier movement stops.
+    const InclineVerificationCommandInput inclineHintCtx = readInclineCommandContext();
+    bool newCommandHintArrived = false;
+    if (inclineHintCtx.directionHintSequence != 0) {
+        const bool isNewer = !hasAppliedDirectionHintSeq_ ||
+            (static_cast<int32_t>(inclineHintCtx.directionHintSequence - lastAppliedDirectionHintSeq_) > 0);
+        const uint32_t hintAgeMs = context.nowMs - inclineHintCtx.directionHintTimestampMs;
+        constexpr uint32_t kMaxDirectionHintAgeMs = 10000U;
+        if (isNewer && hintAgeMs <= kMaxDirectionHintAgeMs) {
+            hasAppliedDirectionHintSeq_ = true;
+            lastAppliedDirectionHintSeq_ = inclineHintCtx.directionHintSequence;
+            const auto hintDir = (inclineHintCtx.directionHint <= static_cast<uint8_t>(InclineDirection::Down))
+                ? static_cast<InclineDirection>(inclineHintCtx.directionHint)
+                : InclineDirection::Unknown;
+            if (hintDir != InclineDirection::Unknown) {
+                activeCommandDirectionHint_ = hintDir;
+                inclineDirectionDisagreement_ = false;
+                newCommandHintArrived = true;
+                if (deps_.inclineSensor != nullptr &&
+                    deps_.inclineSensor->getObservationMode() == InclineObservationMode::HardwareInterrupt) {
+                    deps_.inclineSensor->setExpectedDirection(hintDir);
+                }
+            }
+        }
+    }
+
+    // Physical incline direction detection from IMU (fallback when command direction is Unknown)
     if (deps_.inclineSensor != nullptr &&
         deps_.imuInterface != nullptr &&
         deps_.inclineSensor->getObservationMode() == InclineObservationMode::HardwareInterrupt) {
@@ -489,23 +518,46 @@ bool ApplicationOrchestrator::executePipelineStep(const ApplicationTickContext& 
         if (incNow.moving) {
             if (!imuInclineMoveTracking_) {
                 imuInclineMoveTracking_ = true;
-                imuInclineMoveStartDeg_ = imuNow.deckAngleValid ? imuNow.filteredDeckAngleDeg : 0.0f;
+                imuInclineMoveStartValid_ = imuNow.deckAngleValid;
+                if (imuNow.deckAngleValid) {
+                    imuInclineMoveStartDeg_ = imuNow.filteredDeckAngleDeg;
+                }
                 imuDetectedInclineDir_ = InclineDirection::Unknown;
+                inclineDirectionDisagreement_ = false;
             } else if (imuNow.deckAngleValid) {
-                const float deltaDeg = imuNow.filteredDeckAngleDeg - imuInclineMoveStartDeg_;
-                const float dirThresholdDeg = (imuNow.angleVarianceDeg2 > 0.05f) ? 0.35f : 0.18f;
-                if (deltaDeg >= dirThresholdDeg && imuDetectedInclineDir_ != InclineDirection::Up) {
-                    imuDetectedInclineDir_ = InclineDirection::Up;
-                    deps_.inclineSensor->setExpectedDirection(InclineDirection::Up);
-                } else if (deltaDeg <= -dirThresholdDeg && imuDetectedInclineDir_ != InclineDirection::Down) {
-                    imuDetectedInclineDir_ = InclineDirection::Down;
-                    deps_.inclineSensor->setExpectedDirection(InclineDirection::Down);
+                if (!imuInclineMoveStartValid_) {
+                    // Establish movement reference from the first valid IMU angle sample.
+                    imuInclineMoveStartDeg_ = imuNow.filteredDeckAngleDeg;
+                    imuInclineMoveStartValid_ = true;
+                } else {
+                    const float deltaDeg = imuNow.filteredDeckAngleDeg - imuInclineMoveStartDeg_;
+                    const float dirThresholdDeg = (imuNow.angleVarianceDeg2 > 0.05f) ? 0.35f : 0.18f;
+                    InclineDirection imuDir = InclineDirection::Unknown;
+                    if (deltaDeg >= dirThresholdDeg) {
+                        imuDir = InclineDirection::Up;
+                    } else if (deltaDeg <= -dirThresholdDeg) {
+                        imuDir = InclineDirection::Down;
+                    }
+                    if (imuDir != InclineDirection::Unknown) {
+                        if (activeCommandDirectionHint_ != InclineDirection::Unknown) {
+                            // Authoritative command direction wins; record strong disagreement only.
+                            inclineDirectionDisagreement_ = (imuDir != activeCommandDirectionHint_);
+                        } else if (imuDetectedInclineDir_ != imuDir) {
+                            imuDetectedInclineDir_ = imuDir;
+                            deps_.inclineSensor->setExpectedDirection(imuDir);
+                        }
+                    }
                 }
             }
         } else if (imuInclineMoveTracking_) {
             imuInclineMoveTracking_ = false;
+            imuInclineMoveStartValid_ = false;
             imuDetectedInclineDir_ = InclineDirection::Unknown;
-            deps_.inclineSensor->setExpectedDirection(InclineDirection::Unknown);
+            inclineDirectionDisagreement_ = false;
+            if (!newCommandHintArrived) {
+                activeCommandDirectionHint_ = InclineDirection::Unknown;
+                deps_.inclineSensor->setExpectedDirection(InclineDirection::Unknown);
+            }
         }
     }
 
@@ -519,7 +571,11 @@ bool ApplicationOrchestrator::executePipelineStep(const ApplicationTickContext& 
     portEXIT_CRITICAL(&inclineCommissioningActionMux_);
 
     if (localConfirmHomed && deps_.inclineSensor != nullptr) {
-        deps_.inclineSensor->confirmHomedAtZero();
+        // Test A/C (T610): Never auto-confirm homed at 0% if a new SetIncline / resume command
+        // interrupted an active descent before reaching physical 0%.
+        if (!newCommandHintArrived) {
+            deps_.inclineSensor->confirmHomedAtZero();
+        }
     }
     if (localZeroImu && deps_.imuInterface != nullptr) {
         deps_.imuInterface->setCurrentAngleAsZero();

@@ -55,7 +55,7 @@ bool WorkoutSession::begin(const WorkoutSessionConfig& config) {
     restExtensionSecondsTotal_ = 0;
 
     physicalStopCount_ = 0;
-    continuationWindowExpiresMs_ = 0;
+    continuationWindowStartedMs_ = 0;
     isEmergencyStopped_ = false;
     eStopRestartPending_ = false;
 
@@ -72,7 +72,11 @@ bool WorkoutSession::begin(const WorkoutSessionConfig& config) {
     acknowledgedHasSpeed_ = false;
     acknowledgedSpeedTargetKmh_ = 0.0f;
     acknowledgedHasIncline_ = false;
-    acknowledgedInclineTargetPct_ = 0;
+    acknowledgedInclineTargetPct_ = 0.0f;
+    hasRuntimeSpeedOverride_ = false;
+    runtimeSpeedOverrideKmh_ = 0.0f;
+    hasRuntimeInclineOverride_ = false;
+    runtimeInclineOverridePct_ = 0.0f;
     restartReissuePending_ = false;
     lastHandledAbortedRequestId_ = 0;
     lowSpeedDebounceActive_ = false;
@@ -189,7 +193,7 @@ bool WorkoutSession::armWorkout(const ExpandedWorkout* workout, uint32_t nowMs, 
     restExtensionSecondsTotal_ = 0;
 
     physicalStopCount_ = 0;
-    continuationWindowExpiresMs_ = 0;
+    continuationWindowStartedMs_ = 0;
     isEmergencyStopped_ = false;
     wasEmergencyStopped_ = false;
     snapshot_.wasEmergencyStopped = false;
@@ -206,7 +210,11 @@ bool WorkoutSession::armWorkout(const ExpandedWorkout* workout, uint32_t nowMs, 
     acknowledgedHasSpeed_ = false;
     acknowledgedSpeedTargetKmh_ = 0.0f;
     acknowledgedHasIncline_ = false;
-    acknowledgedInclineTargetPct_ = 0;
+    acknowledgedInclineTargetPct_ = 0.0f;
+    hasRuntimeSpeedOverride_ = false;
+    runtimeSpeedOverrideKmh_ = 0.0f;
+    hasRuntimeInclineOverride_ = false;
+    runtimeInclineOverridePct_ = 0.0f;
     restartReissuePending_ = false;
     lastHandledAbortedRequestId_ = 0;
     preFireTargetStepIndex_ = UINT8_MAX;
@@ -249,7 +257,7 @@ bool WorkoutSession::startFreeRun(uint32_t nowMs, uint8_t userId) {
         // Same user resuming into Manual: preserve all accumulated totals. Only clear
         // stop/continuation bookkeeping, exactly as a normal resume() would.
         physicalStopCount_ = 0;
-        continuationWindowExpiresMs_ = 0;
+        continuationWindowStartedMs_ = 0;
         isEmergencyStopped_ = false;
         wasEmergencyStopped_ = false;
         snapshot_.wasEmergencyStopped = false;
@@ -295,7 +303,7 @@ bool WorkoutSession::startFreeRun(uint32_t nowMs, uint8_t userId) {
         isRestExtendedCurrent_ = false;
         restExtensionSecondsTotal_ = 0;
         physicalStopCount_ = 0;
-        continuationWindowExpiresMs_ = 0;
+        continuationWindowStartedMs_ = 0;
         isEmergencyStopped_ = false;
         wasEmergencyStopped_ = false;
         snapshot_.wasEmergencyStopped = false;
@@ -309,7 +317,11 @@ bool WorkoutSession::startFreeRun(uint32_t nowMs, uint8_t userId) {
         acknowledgedHasSpeed_ = false;
         acknowledgedSpeedTargetKmh_ = 0.0f;
         acknowledgedHasIncline_ = false;
-        acknowledgedInclineTargetPct_ = 0;
+        acknowledgedInclineTargetPct_ = 0.0f;
+        hasRuntimeSpeedOverride_ = false;
+        runtimeSpeedOverrideKmh_ = 0.0f;
+        hasRuntimeInclineOverride_ = false;
+        runtimeInclineOverridePct_ = 0.0f;
         restartReissuePending_ = false;
         lastHandledAbortedRequestId_ = 0;
         preFireTargetStepIndex_ = UINT8_MAX;
@@ -370,7 +382,7 @@ void WorkoutSession::setDesiredGuiMode(uint8_t userId, bool isManual, uint32_t n
         totalValidatedDistanceKm_ = 0.0;
         totalElevationMeters_ = 0.0;
         physicalStopCount_ = 0;
-        continuationWindowExpiresMs_ = 0;
+        continuationWindowStartedMs_ = 0;
         isEmergencyStopped_ = false;
         eStopRestartPending_ = false;
         pendingShiftPrompt_ = false;
@@ -379,6 +391,10 @@ void WorkoutSession::setDesiredGuiMode(uint8_t userId, bool isManual, uint32_t n
         speedAdjustmentShiftSegmentId_ = UINT16_MAX;
         hasPriorStep_ = false;
         speedAdjustmentPromptExpiresMs_ = 0;
+        hasRuntimeSpeedOverride_ = false;
+        runtimeSpeedOverrideKmh_ = 0.0f;
+        hasRuntimeInclineOverride_ = false;
+        runtimeInclineOverridePct_ = 0.0f;
         preFireTargetStepIndex_ = UINT8_MAX;
         preFireSent_ = false;
         preFireLeadMs_ = 0;
@@ -406,6 +422,12 @@ void WorkoutSession::startStep(uint8_t stepIndex, uint32_t nowMs, double current
         finalizeActiveStepProfile();
     }
     hasPriorStep_ = true;
+
+    // Clear temporary per-step runtime overrides on step entry so they never leak to the next step.
+    hasRuntimeSpeedOverride_ = false;
+    runtimeSpeedOverrideKmh_ = 0.0f;
+    hasRuntimeInclineOverride_ = false;
+    runtimeInclineOverridePct_ = 0.0f;
 
     snapshot_.currentStepIndex = stepIndex;
     snapshot_.currentStep = workout_->steps[stepIndex];
@@ -535,13 +557,20 @@ uint32_t WorkoutSession::estimateSpeedRampMs(float fromKmh, float toKmh) const {
 }
 
 void WorkoutSession::emitStepCommandIntent(const ExpandedStep& step, bool forceReissue) {
+    const bool isPreFireCandidate = (preFireTargetStepIndex_ != UINT8_MAX &&
+                                     step.stepIndex == preFireTargetStepIndex_ &&
+                                     step.stepIndex != snapshot_.currentStepIndex);
+
     bool shouldHaveSpeed = (step.speedMode == SpeedMode::FIXED);
     float effectiveSpeed = 0.0f;
-    if (shouldHaveSpeed) {
+    if (!isPreFireCandidate && hasRuntimeSpeedOverride_) {
+        shouldHaveSpeed = true;
+        effectiveSpeed = runtimeSpeedOverrideKmh_;
+    } else if (shouldHaveSpeed) {
         effectiveSpeed = step.targetSpeedKmh;
         if (step.role == StepRole::WORK) {
             effectiveSpeed += speedAdjustmentShiftAppliedKmh_;
-            if (effectiveSpeed < 0.5f) effectiveSpeed = 0.5f;
+            if (effectiveSpeed < 0.8f) effectiveSpeed = 0.8f;
             if (effectiveSpeed > 25.0f) effectiveSpeed = 25.0f;
         }
     }
@@ -555,10 +584,19 @@ void WorkoutSession::emitStepCommandIntent(const ExpandedStep& step, bool forceR
     }
 
     bool shouldHaveIncline = step.setIncline;
-    uint8_t effectiveIncline = shouldHaveIncline ? step.targetInclinePct : 0;
+    float effectiveIncline = 0.0f;
+    if (!isPreFireCandidate && hasRuntimeInclineOverride_) {
+        shouldHaveIncline = true;
+        effectiveIncline = runtimeInclineOverridePct_;
+    } else if (shouldHaveIncline) {
+        effectiveIncline = static_cast<float>(step.targetInclinePct);
+    }
+    effectiveIncline = std::round(effectiveIncline * 10.0f) / 10.0f;
+    if (effectiveIncline < 0.0f) effectiveIncline = 0.0f;
+    if (effectiveIncline > 15.0f) effectiveIncline = 15.0f;
 
     if (forceReissue || (shouldHaveIncline != acknowledgedHasIncline_) ||
-        (shouldHaveIncline && effectiveIncline != acknowledgedInclineTargetPct_)) {
+        (shouldHaveIncline && std::abs(effectiveIncline - acknowledgedInclineTargetPct_) >= 0.05f)) {
         pendingIntent_.hasInclineTarget = shouldHaveIncline;
         pendingIntent_.targetInclinePct = effectiveIncline;
         acknowledgedHasIncline_ = shouldHaveIncline;
@@ -574,7 +612,7 @@ void WorkoutSession::emitStepCommandIntent(const ExpandedStep& step, bool forceR
         pendingIntent_.sessionGeneration = sessionGeneration_;
         pendingIntent_.intentSequence = ++intentSequence_;
         pendingIntent_.stepIndex = step.stepIndex;
-        pendingIntent_.isPreFire = (preFireTargetStepIndex_ != UINT8_MAX && step.stepIndex == preFireTargetStepIndex_ && step.stepIndex != snapshot_.currentStepIndex);
+        pendingIntent_.isPreFire = isPreFireCandidate;
         pendingIntent_.timestampMs = lastUpdateTimestampMs_;
     }
 }
@@ -621,14 +659,14 @@ void WorkoutSession::registerPhysicalStop(uint32_t nowMs) {
     if (physicalStopCount_ == 1) {
         // 1x Stop: Suspends session (Pause)
         suspend(nowMs);
-        continuationWindowExpiresMs_ = 0;
+        continuationWindowStartedMs_ = 0;
         snapshot_.continuationWindowActive = false;
     } else if (physicalStopCount_ == 2) {
-        // 2x Stop: Resets machine targets, preserves 30-second continuation window
+        // 2x Stop: Resets machine targets, preserves continuation window
         suspend(nowMs);
         clearPendingCommandIntent();
         restartReissuePending_ = true;
-        continuationWindowExpiresMs_ = nowMs + config_.continuationWindowDurationMs;
+        continuationWindowStartedMs_ = nowMs;
         snapshot_.continuationWindowActive = true;
         snapshot_.continuationWindowRemainingMs = config_.continuationWindowDurationMs;
     } else if (physicalStopCount_ >= 3) {
@@ -654,13 +692,37 @@ void WorkoutSession::registerEmergencyStopCleared() {
 }
 
 void WorkoutSession::reportWorkSpeedAdjustment(float actualSpeedKmh) {
-    if (snapshot_.state == WorkoutSessionState::Running && snapshot_.currentStep.role == StepRole::WORK) {
+    if (snapshot_.state != WorkoutSessionState::Running || !std::isfinite(actualSpeedKmh)) {
+        return;
+    }
+    if (actualSpeedKmh > 0.0f) {
+        float clamped = actualSpeedKmh;
+        if (clamped < 0.8f) clamped = 0.8f;
+        if (clamped > 25.0f) clamped = 25.0f;
+        hasRuntimeSpeedOverride_ = true;
+        runtimeSpeedOverrideKmh_ = clamped;
+    }
+    if (snapshot_.currentStep.role == StepRole::WORK) {
         float plannedSpeed = snapshot_.currentStep.targetSpeedKmh + speedAdjustmentShiftAppliedKmh_;
         netWorkSpeedDeltaKmh_ = actualSpeedKmh - plannedSpeed;
         if (std::abs(netWorkSpeedDeltaKmh_) >= 0.05f) {
             pendingShiftPrompt_ = true;
+        } else {
+            pendingShiftPrompt_ = false;
+            snapshot_.speedAdjustmentPromptActive = false;
         }
     }
+}
+
+void WorkoutSession::reportStepInclineAdjustment(float actualInclinePct) {
+    if (snapshot_.state != WorkoutSessionState::Running || !std::isfinite(actualInclinePct)) {
+        return;
+    }
+    float rounded = std::round(actualInclinePct * 10.0f) / 10.0f;
+    if (rounded < 0.0f) rounded = 0.0f;
+    if (rounded > 15.0f) rounded = 15.0f;
+    hasRuntimeInclineOverride_ = true;
+    runtimeInclineOverridePct_ = rounded;
 }
 
 void WorkoutSession::acceptSpeedAdjustmentShift() {
@@ -695,15 +757,16 @@ void WorkoutSession::update(
         lastHandledAbortedRequestId_ = applicationSnapshot.commandExecutionStatus.abortedRequestId;
     }
 
-    // Check continuation-window timeout
+    // Check continuation-window timeout (uint32_t wraparound-safe)
     if (snapshot_.continuationWindowActive) {
-        if (nowMs >= continuationWindowExpiresMs_) {
+        const uint32_t elapsedMs = static_cast<uint32_t>(nowMs - continuationWindowStartedMs_);
+        if (elapsedMs >= config_.continuationWindowDurationMs) {
             snapshot_.continuationWindowActive = false;
             snapshot_.continuationWindowRemainingMs = 0;
             finalizeSession(nowMs);
             return;
         } else {
-            snapshot_.continuationWindowRemainingMs = continuationWindowExpiresMs_ - nowMs;
+            snapshot_.continuationWindowRemainingMs = config_.continuationWindowDurationMs - elapsedMs;
         }
     }
 
@@ -779,9 +842,15 @@ void WorkoutSession::update(
         if (!beltMoving) {
             beltHasStoppedSinceSuspend_ = true;
         } else if (confirmedRunning && beltHasStoppedSinceSuspend_ && !isEmergencyStopped_) {
-            if (desiredGuiIsManual_) {
+            const bool switchFreeRunUser =
+                desiredGuiIsManual_ &&
+                snapshot_.workoutId == kFreeRunWorkoutId &&
+                snapshot_.armedUserId != desiredGuiUserId_;
+            if (switchFreeRunUser) {
                 startFreeRun(nowMs, desiredGuiUserId_);
             } else {
+                // Resume existing paused session (FreeRun for same user, or structured workout
+                // which manual mode must never silently overwrite).
                 physicalStopCount_ = 0;
                 snapshot_.physicalStopCount = 0;
                 snapshot_.continuationWindowActive = false;
@@ -1028,6 +1097,10 @@ bool WorkoutSession::resume(uint32_t nowMs) {
         runtimeStepTargetDurationMs_ += rampMs;
     }
 
+    // Confirmed T610 Test A/B/C:
+    // - 1x Stop (Test B): T610 preserves speed and incline during pause (forceReissue = false).
+    // - 2x Stop (Test A) & E-Stop (Test C): Reissue effective speed/incline immediately with
+    //   forceReissue = true (using active per-step overrides if present) without waiting for 0% homing.
     const bool forceReissue = wasEmergencyStopped_ || restartReissuePending_;
     emitStepCommandIntent(snapshot_.currentStep, forceReissue);
     wasEmergencyStopped_ = false;
@@ -1191,6 +1264,10 @@ bool WorkoutSession::abortSession(uint32_t nowMs) {
     preFireSent_ = false;
     pendingShiftPrompt_ = false;
     netWorkSpeedDeltaKmh_ = 0.0f;
+    hasRuntimeSpeedOverride_ = false;
+    runtimeSpeedOverrideKmh_ = 0.0f;
+    hasRuntimeInclineOverride_ = false;
+    runtimeInclineOverridePct_ = 0.0f;
     lowSpeedDebounceActive_ = false;
     clearPendingCommandIntent();
     return true;
@@ -1221,6 +1298,10 @@ bool WorkoutSession::finalizeSession(uint32_t nowMs) {
     preFireSent_ = false;
     pendingShiftPrompt_ = false;
     netWorkSpeedDeltaKmh_ = 0.0f;
+    hasRuntimeSpeedOverride_ = false;
+    runtimeSpeedOverrideKmh_ = 0.0f;
+    hasRuntimeInclineOverride_ = false;
+    runtimeInclineOverridePct_ = 0.0f;
     lowSpeedDebounceActive_ = false;
     clearPendingCommandIntent();
     return true;

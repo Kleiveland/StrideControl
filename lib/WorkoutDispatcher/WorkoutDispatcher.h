@@ -81,6 +81,7 @@ public:
     void stepInclineTarget(float deltaPct, float currentInclinePct = 0.0f, uint32_t nowMs = 0, TargetOrigin origin = TargetOrigin::StandaloneManual);
 
     StagedTargets getStagedTargets() const;
+    void setMaxAchievableSpeedKmh(float maxSpeedKmh);
 
     static const char* version();
 
@@ -88,6 +89,7 @@ private:
     void validateRetainedTargets(const WorkoutSession& session, uint32_t nowMs);
 
     StagedTargets staged_{};
+    float maxAchievableSpeedKmh_ = 25.0f;
 };
 
 } // namespace stridecontrol

@@ -471,6 +471,58 @@ void test_unknown_direction_window_pulse_incorporation() {
     sensor.end();
 }
 
+void test_stop_committed_resets_direction_state() {
+    InclineSensor sensor;
+    InclineSensorConfig cfg{};
+    cfg.inputPin = GPIO_NUM_2;
+    cfg.movementStopTimeoutMs = 100;
+
+    InclineCalibration cal{};
+    cal.pulsesPerPercentUp = 3000.0f;
+    cal.pulsesPerPercentDown = 3000.0f;
+
+    TEST_ASSERT_TRUE(sensor.begin(cfg, cal, InclineObservationMode::SoftwareObservation));
+    VirtualInclineAdapter adapter(sensor);
+    TEST_ASSERT_TRUE(sensor.restorePosition(1.0f, true));
+
+    // Move Up by 0.1% (300 pulses)
+    TEST_ASSERT_TRUE(sensor.setExpectedDirection(InclineDirection::Up));
+    InclinePulseObservation obs{};
+    obs.pulseCount = 300;
+    obs.direction = InclineDirection::Unknown;
+    obs.signalValid = true;
+    TEST_ASSERT_TRUE(adapter.injectObservation(obs, 50));
+    TEST_ASSERT_TRUE(sensor.evaluate(50));
+    TEST_ASSERT_TRUE(sensor.getState().moving);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.10f, sensor.getState().estimatedInclinePct);
+
+    // Settle stop
+    obs.pulseCount = 0;
+    TEST_ASSERT_TRUE(adapter.injectObservation(obs, 200));
+    TEST_ASSERT_TRUE(sensor.evaluate(200));
+    InclineState stopped = sensor.getState();
+    TEST_ASSERT_FALSE(stopped.moving);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.10f, stopped.estimatedInclinePct);
+
+    // Subsequent Unknown-direction pulses must NOT inherit stale Up direction
+    obs.pulseCount = 300;
+    obs.direction = InclineDirection::Unknown;
+    TEST_ASSERT_TRUE(adapter.injectObservation(obs, 300));
+    TEST_ASSERT_TRUE(sensor.evaluate(300));
+    InclineState nextMove = sensor.getState();
+    TEST_ASSERT_TRUE(nextMove.moving);
+    TEST_ASSERT_EQUAL(InclineDirection::Unknown, nextMove.lastKnownDirection);
+    // Position remains at 1.10% until direction is resolved
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.10f, nextMove.estimatedInclinePct);
+
+    // Resolving direction to Down must incorporate those 300 pulses as Down (-0.10% -> 1.00%)
+    TEST_ASSERT_TRUE(sensor.setExpectedDirection(InclineDirection::Down));
+    TEST_ASSERT_TRUE(sensor.evaluate(310));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.00f, sensor.getState().estimatedInclinePct);
+
+    sensor.end();
+}
+
 void run_all_tests() {
     UNITY_BEGIN();
     RUN_TEST(test_incline_initialization_modes);
@@ -485,6 +537,7 @@ void run_all_tests() {
     RUN_TEST(test_pulse_lost_fault);
     RUN_TEST(test_orchestrator_external_step_integration);
     RUN_TEST(test_unknown_direction_window_pulse_incorporation);
+    RUN_TEST(test_stop_committed_resets_direction_state);
     UNITY_END();
 }
 

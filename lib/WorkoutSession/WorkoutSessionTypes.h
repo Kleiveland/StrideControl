@@ -46,7 +46,7 @@ struct WorkoutCommandIntent {
     bool hasSpeedTarget = false;
     float targetSpeedKmh = 0.0f;
     bool hasInclineTarget = false;
-    uint8_t targetInclinePct = 0;
+    float targetInclinePct = 0.0f;
 
     // Provenance & Identity
     uint32_t sessionGeneration = 0;
@@ -116,7 +116,7 @@ struct WorkoutSessionSnapshot {
     bool hasSpeedTarget = false;
     float targetSpeedKmh = 0.0f;
     bool hasInclineTarget = false;
-    uint8_t targetInclinePct = 0;
+    float targetInclinePct = 0.0f;
 
     // Special runtime modifiers
     bool isPartialDrag = false;

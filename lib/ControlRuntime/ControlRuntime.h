@@ -114,6 +114,7 @@ public:
     void setMaintenanceService(MaintenanceService* maint) { maintenanceService_ = maint; }
     void onSpeedConfigUpdated(const SpeedConfig& config) override {
         calibration_.setConfiguration(config);
+        dispatcher_.setMaxAchievableSpeedKmh(calibration_.getMaxAchievableSpeedKmh());
         portENTER_CRITICAL(&speedLearningMux_);
         speedLearningTracker_.setActiveSpeedConfig(config);
         portEXIT_CRITICAL(&speedLearningMux_);
@@ -226,6 +227,7 @@ private:
     CsafeMachineState previousCsafeQualifiedState_ = CsafeMachineState::Unknown;
     bool csafeStateInitialized_ = false;
     bool previousEstopActive_ = false;
+    uint32_t lastSpeedLearningTrustRevision_ = 0;
 
     RampTestTracker rampTestTracker_;
     InclineCommissioningTracker inclineTracker_;

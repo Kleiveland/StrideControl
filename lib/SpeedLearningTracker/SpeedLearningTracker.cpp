@@ -37,6 +37,13 @@ void SpeedLearningTracker::resetSession() {
     stationarySinceMs_ = 0;
 }
 
+void SpeedLearningTracker::resetSettling(uint32_t nowMs) {
+    medianBuffer_ = {0.0f, 0.0f, 0.0f};
+    medianCount_ = 0;
+    lastCommandedSpeedKmh_ = 0.0f;
+    commandStableSinceMs_ = nowMs;
+}
+
 float SpeedLearningTracker::filterMedian3(float s0, float s1, float s2) {
     if (s0 > s1) std::swap(s0, s1);
     if (s1 > s2) std::swap(s1, s2);

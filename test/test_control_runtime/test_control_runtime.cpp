@@ -1480,7 +1480,123 @@ void run_all_control_runtime_tests() {
     RUN_TEST(test_control_runtime_rejects_manual_speed_while_ramp_active);
     RUN_TEST(test_control_runtime_stop_aborts_ramp_tracker);
     RUN_TEST(test_ramp_tracker_consecutive_runs_reset_cleanly);
+    RUN_TEST(test_speed_calibration_rejects_below_min_speed);
+    RUN_TEST(test_controller_min_speed_clamp_and_zero_stop);
+    RUN_TEST(test_controller_passive_physical_adjustments_and_hints);
+    RUN_TEST(test_step_speed_batch_uses_staged_target);
     UNITY_END();
+}
+
+// ============================================================================
+// Task 2: Incline Direction, Physical Button Sync & Speed Learning Integrity
+// ============================================================================
+
+static void test_speed_calibration_rejects_below_min_speed() {
+    SpeedConfig cfg{};
+    cfg.maxAchievableSpeedKmh = 0.5f;
+    char err[64]{0};
+    TEST_ASSERT_FALSE(SpeedCalibration::validateCandidate(cfg, err, sizeof(err)));
+
+    cfg.maxAchievableSpeedKmh = 0.8f;
+    TEST_ASSERT_TRUE(SpeedCalibration::validateCandidate(cfg, err, sizeof(err)));
+}
+
+static void test_controller_min_speed_clamp_and_zero_stop() {
+    TreadmillController ctrl(s_console, s_calibration, s_diagnostics);
+    TEST_ASSERT_TRUE(ctrl.begin());
+
+    // Positive sub-minimum speed must clamp to 0.8 km/h
+    TEST_ASSERT_TRUE(ctrl.submitSpeedTarget(0.3f, 1000));
+    auto snap = ctrl.getSnapshot();
+    TEST_ASSERT_TRUE(snap.physicalSpeedTargetValid);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.8f, snap.acceptedPhysicalSpeedTargetKmh);
+    TEST_ASSERT_FALSE(snap.speedCommandTrustedForLearning);
+
+    // Wait/drain any event
+    ctrl.update(1010);
+
+    // Zero speed must route to Stop, not clamp to 0.8 km/h
+    // Force idle by ending & restarting cleanly for isolated check
+    ctrl.end();
+    TEST_ASSERT_TRUE(ctrl.begin());
+    TEST_ASSERT_TRUE(ctrl.submitSpeedTarget(0.0f, 2000));
+    snap = ctrl.getSnapshot();
+    TEST_ASSERT_EQUAL(CommandType::Stop, snap.activeCommandType);
+
+    // Non-finite must be rejected
+    ctrl.end();
+    TEST_ASSERT_TRUE(ctrl.begin());
+    TEST_ASSERT_FALSE(ctrl.submitSpeedTarget(NAN, 3000));
+    ctrl.end();
+}
+
+static void test_controller_passive_physical_adjustments_and_hints() {
+    TreadmillController ctrl(s_console, s_calibration, s_diagnostics);
+    TEST_ASSERT_TRUE(ctrl.begin());
+
+    // Passive speed adjustment clamps [0.8, maxSpeed] and invalidates learning trust
+    ctrl.observePhysicalSpeedAdjustment(0.4f, 1000);
+    auto snap = ctrl.getSnapshot();
+    TEST_ASSERT_TRUE(snap.physicalSpeedTargetValid);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.8f, snap.acceptedPhysicalSpeedTargetKmh);
+    TEST_ASSERT_FALSE(snap.correctedConsoleSpeedValid);
+    TEST_ASSERT_FALSE(snap.speedCommandTrustedForLearning);
+    TEST_ASSERT_FALSE(ctrl.isBusy());
+
+    // Passive incline adjustment rounds to 0.1%, clamps [0.0, 15.0], publishes hint
+    ctrl.observePhysicalInclineAdjustment(1.24f, static_cast<uint8_t>(InclineDirection::Up),
+                                          InclineDirectionHintSource::PhysicalInclinePlus, 1100);
+    snap = ctrl.getSnapshot();
+    TEST_ASSERT_TRUE(snap.inclineTargetValid);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.2f, snap.acceptedInclineTargetPct);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(InclineDirection::Up), snap.inclineDirectionHint);
+    TEST_ASSERT_EQUAL_UINT32(1, snap.inclineDirectionHintSequence);
+    TEST_ASSERT_EQUAL(InclineDirectionHintSource::PhysicalInclinePlus, snap.inclineDirectionHintSource);
+
+    // Physical QuickStart publishes Down hint without changing accepted incline target
+    ctrl.publishInclineDirectionHint(static_cast<uint8_t>(InclineDirection::Down),
+                                     InclineDirectionHintSource::PhysicalQuickStart, 1200);
+    snap = ctrl.getSnapshot();
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.2f, snap.acceptedInclineTargetPct);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(InclineDirection::Down), snap.inclineDirectionHint);
+    TEST_ASSERT_EQUAL_UINT32(2, snap.inclineDirectionHintSequence);
+    TEST_ASSERT_EQUAL(InclineDirectionHintSource::PhysicalQuickStart, snap.inclineDirectionHintSource);
+
+    ctrl.end();
+}
+
+static void test_step_speed_batch_uses_staged_target() {
+    ControlRuntime runtime(s_console, s_calibration, s_diagnostics);
+    TEST_ASSERT_TRUE(runtime.begin());
+
+    ControlCommand setCmd{};
+    setCmd.type = ControlCommandType::SetSpeed;
+    setCmd.data.target.speedKmh = 10.0f;
+    setCmd.timestampMs = 1000;
+    TEST_ASSERT_TRUE(runtime.stageCommand(setCmd));
+
+    ControlCommand stepUp1{};
+    stepUp1.type = ControlCommandType::StepSpeed;
+    stepUp1.data.stepSpeed.deltaSpeedKmh = 0.1f;
+    stepUp1.timestampMs = 1001;
+    TEST_ASSERT_TRUE(runtime.stageCommand(stepUp1));
+
+    ControlCommand stepUp2{};
+    stepUp2.type = ControlCommandType::StepSpeed;
+    stepUp2.data.stepSpeed.deltaSpeedKmh = 0.1f;
+    stepUp2.timestampMs = 1002;
+    TEST_ASSERT_TRUE(runtime.stageCommand(stepUp2));
+
+    // Processing batch should advance 10.0 -> 10.1 -> 10.2
+    ApplicationSnapshot snap = makeAuthoritativeSnapshot(1005, 10.0f, 0.0);
+    runtime.update(snap, 1005);
+    float reqSpd = 0.0f, reqInc = 0.0f;
+    bool spdAct = false, incAct = false;
+    runtime.getRequestedTargets(reqSpd, spdAct, reqInc, incAct);
+    TEST_ASSERT_TRUE(spdAct);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 10.2f, reqSpd);
+
+    runtime.end();
 }
 
 #if defined(ARDUINO)

@@ -492,30 +492,34 @@ bool InclineSensor::setExpectedDirection(InclineDirection newDirection) {
 
       // If direction was Unknown at movement start and is now resolved (e.g. from IMU),
       // apply the resolved direction retroactively from the start of the movement so early
-      // pulses are not locked in with the wrong sign.
+      // If a movement or an armed candidate burst already started with Unknown direction,
+      // resolve its initial direction without dropping baseline pulses or disarming the burst.
       const bool resolvingInitialDirection =
           modelSnap.moving &&
           modelSnap.baselineDirection == InclineDirection::Unknown &&
           newDirection != InclineDirection::Unknown;
+      const bool resolvingBurstDirection =
+          !modelSnap.moving &&
+          isrSnap.burstArmed &&
+          modelSnap.baselineDirection == InclineDirection::Unknown &&
+          newDirection != InclineDirection::Unknown;
 
-      if (!resolvingInitialDirection) {
+      if (!resolvingInitialDirection && !resolvingBurstDirection) {
         impl_->baselineInclinePct = posRes.value;
         impl_->baselineAcceptedPulseCount = isrSnap.acceptedPulseCount;
       }
       impl_->baselineDirection = newDirection;
       impl_->expectedDirection = newDirection;
-      if (newDirection != InclineDirection::Unknown) {
-        impl_->lastKnownDirection = newDirection;
-      }
+      impl_->lastKnownDirection = newDirection;
 
-      if (!modelSnap.moving) {
+      if (!modelSnap.moving && !resolvingBurstDirection) {
         impl_->minimumQualifiedBurstPulseCount = isrSnap.acceptedPulseCount;
         if (isrSnap.burstArmed) {
           impl_->positionTrusted = false;
         }
       }
 
-      if (!resolvingInitialDirection && posRes.exceededLimit) {
+      if (!resolvingInitialDirection && !resolvingBurstDirection && posRes.exceededLimit) {
         impl_->positionLimitLatched = true;
         impl_->positionTrusted = false;
       }
@@ -526,7 +530,12 @@ bool InclineSensor::setExpectedDirection(InclineDirection newDirection) {
     portEXIT_CRITICAL(&impl_->modelMux);
 
     if (committed) {
-      if (!modelSnap.moving && isrSnap.burstArmed) {
+      const bool shouldDisarmBurst =
+          !modelSnap.moving &&
+          isrSnap.burstArmed &&
+          !(modelSnap.baselineDirection == InclineDirection::Unknown &&
+            newDirection != InclineDirection::Unknown);
+      if (shouldDisarmBurst) {
         impl_->disarmCandidateBurstIfUnchanged(isrSnap.isrSequence, isrSnap.burstStartUs, isrSnap.burstStartPulseCount);
       }
       return true;
@@ -713,6 +722,9 @@ void InclineSensor::Impl::evaluateInternal(uint32_t nowMs, uint32_t nowUs) {
           signalPresent = false;
           baselineInclinePct = posRes.value;
           baselineAcceptedPulseCount = isrSnap.acceptedPulseCount;
+          baselineDirection = InclineDirection::Unknown;
+          expectedDirection = InclineDirection::Unknown;
+          lastKnownDirection = InclineDirection::Unknown;
           movementPulseCount = calcMovementPulseCount;
           movementDurationMs = (nowMs >= movementStartedMs) ? (nowMs - movementStartedMs) : 0;
           

@@ -53,6 +53,20 @@ public:
 
     bool submitStop(uint32_t requestTimestampMs);
 
+    // Passive observations from physical treadmill keypad (never send outbound commands)
+    void observePhysicalSpeedAdjustment(float newTargetKmh, uint32_t timestampMs);
+    void observePhysicalInclineAdjustment(
+        float newTargetPct,
+        uint8_t directionHint,
+        InclineDirectionHintSource source,
+        uint32_t timestampMs
+    );
+    void publishInclineDirectionHint(
+        uint8_t directionHint,
+        InclineDirectionHintSource source,
+        uint32_t timestampMs
+    );
+
     void update(uint32_t nowMs);
 
     TreadmillControllerSnapshot getSnapshot() const;

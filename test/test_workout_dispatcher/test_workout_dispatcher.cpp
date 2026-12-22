@@ -941,6 +941,52 @@ void test_retained_incline_target_invalidated_on_step_mismatch() {
     TEST_ASSERT_EQUAL_UINT8(0, staged.inclineStepIndex);
 }
 
+void test_task3_dispatcher_clamping_and_suspend_clearing() {
+    WorkoutSession session;
+    session.begin();
+    ExpandedWorkout ew = createTestWorkout();
+    session.armWorkout(&ew, 1000);
+    session.update(makeAppSnapshot(10.0f, 0.0), 1000);
+
+    MockTargetSink mock;
+    mock.busy = true;
+
+    WorkoutDispatcher dispatcher;
+    dispatcher.begin();
+    dispatcher.setMaxAchievableSpeedKmh(20.0f);
+
+    TargetContext ctx;
+    ctx.origin = TargetOrigin::SessionManualAdjustment;
+    ctx.sessionGeneration = session.getSessionGeneration();
+    ctx.stepIndex = session.getCurrentStepIndex();
+    ctx.timestampMs = 1000;
+
+    // Incline clamps to [0.0, 15.0] at 0.1% resolution
+    dispatcher.stepInclineTarget(2.0f, 14.5f, ctx);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 15.0f, dispatcher.getStagedTargets().inclinePct);
+    dispatcher.clearInclineTarget();
+    dispatcher.stepInclineTarget(-0.5f, 0.2f, ctx);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, dispatcher.getStagedTargets().inclinePct);
+
+    // Speed clamps to [0.8, maxSpeed] while preserving 0.0f stop
+    dispatcher.stepSpeedTarget(5.0f, 18.0f, ctx);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 20.0f, dispatcher.getStagedTargets().speedKmh);
+    dispatcher.clearSpeedTarget();
+    dispatcher.stepSpeedTarget(0.2f, 0.1f, ctx);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.8f, dispatcher.getStagedTargets().speedKmh);
+    dispatcher.clearSpeedTarget();
+    dispatcher.stepSpeedTarget(-2.0f, 1.0f, ctx);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, dispatcher.getStagedTargets().speedKmh);
+
+    // Suspend clears staged workout/session-manual targets
+    session.suspend(1100);
+    mock.busy = false;
+    dispatcher.update(session, mock, 1120);
+    TEST_ASSERT_FALSE(dispatcher.hasPendingTargets());
+    TEST_ASSERT_EQUAL_UINT32(0, mock.speedSubmitCount);
+    TEST_ASSERT_EQUAL_UINT32(0, mock.inclineSubmitCount);
+}
+
 void run_all_workout_dispatcher_tests() {
     UNITY_BEGIN();
     RUN_TEST(test_dispatcher_combined_incline_and_speed);
@@ -968,6 +1014,7 @@ void run_all_workout_dispatcher_tests() {
     RUN_TEST(test_commissioning_target_invalidated_when_session_active);
     RUN_TEST(test_clear_incline_target_resets_all_eight_fields);
     RUN_TEST(test_retained_incline_target_invalidated_on_step_mismatch);
+    RUN_TEST(test_task3_dispatcher_clamping_and_suspend_clearing);
     UNITY_END();
 }
 

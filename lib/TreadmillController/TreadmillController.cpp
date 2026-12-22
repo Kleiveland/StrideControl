@@ -91,9 +91,13 @@ bool TreadmillController::submitSpeedTarget(
         return submitStop(requestTimestampMs);
     }
 
-    // Apply maximum achievable speed ceiling
+    // Apply physical speed bounds [0.8, maxAchievableSpeedKmh] for positive targets
+    constexpr float kMinPhysicalSpeedKmh = 0.8f;
     const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
     float targetSpeed = desiredPhysicalSpeedKmh;
+    if (targetSpeed < kMinPhysicalSpeedKmh) {
+        targetSpeed = kMinPhysicalSpeedKmh;
+    }
     if (targetSpeed > maxSpeed) {
         targetSpeed = maxSpeed;
     }
@@ -128,6 +132,7 @@ bool TreadmillController::submitSpeedTarget(
     snapshot_.physicalSpeedTargetValid = true;
     snapshot_.correctedConsoleSpeedKmh = calResult.treadmillCommandKmh;
     snapshot_.correctedConsoleSpeedValid = true;
+    snapshot_.speedCommandTrustedForLearning = false;
     snapshot_.lastCalibrationStatus = calResult.status;
 
     snapshot_.activeRequestId = reqId;
@@ -192,6 +197,17 @@ bool TreadmillController::submitInclineTarget(
         return false;
     }
 
+    // Derive direction hint strictly from actual nonzero delta against previous target
+    uint8_t derivedDir = 0; // InclineDirection::Unknown
+    if (snapshot_.inclineTargetValid) {
+        const float deltaPct = targetInclinePct - snapshot_.acceptedInclineTargetPct;
+        if (deltaPct > 0.001f) {
+            derivedDir = 1; // InclineDirection::Up
+        } else if (deltaPct < -0.001f) {
+            derivedDir = 2; // InclineDirection::Down
+        }
+    }
+
     snapshot_.acceptedInclineTargetPct = targetInclinePct;
     snapshot_.inclineTargetValid = true;
     snapshot_.acceptedInclineTargetSequence++;
@@ -199,6 +215,15 @@ bool TreadmillController::submitInclineTarget(
         snapshot_.acceptedInclineTargetSequence++;
     }
     snapshot_.acceptedInclineTargetTimestampMs = requestTimestampMs;
+    if (derivedDir != 0) {
+        snapshot_.inclineDirectionHint = derivedDir;
+        snapshot_.inclineDirectionHintSequence++;
+        if (snapshot_.inclineDirectionHintSequence == 0) {
+            snapshot_.inclineDirectionHintSequence++;
+        }
+        snapshot_.inclineDirectionHintTimestampMs = requestTimestampMs;
+        snapshot_.inclineDirectionHintSource = InclineDirectionHintSource::SetIncline;
+    }
 
     snapshot_.activeRequestId = reqId;
     snapshot_.activeRequestValid = true;
@@ -271,6 +296,76 @@ bool TreadmillController::submitStop(uint32_t requestTimestampMs) {
     return true;
 }
 
+void TreadmillController::observePhysicalSpeedAdjustment(float newTargetKmh, uint32_t timestampMs) {
+    if (!initialized_ || !std::isfinite(newTargetKmh)) {
+        return;
+    }
+    constexpr float kMinPhysicalSpeedKmh = 0.8f;
+    const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
+    float target = newTargetKmh;
+    if (target <= 0.0f) {
+        target = 0.0f;
+    } else {
+        if (target < kMinPhysicalSpeedKmh) target = kMinPhysicalSpeedKmh;
+        if (target > maxSpeed) target = maxSpeed;
+    }
+    snapshot_.acceptedPhysicalSpeedTargetKmh = target;
+    snapshot_.physicalSpeedTargetValid = true;
+    snapshot_.correctedConsoleSpeedValid = false;
+    snapshot_.speedCommandTrustedForLearning = false;
+    snapshot_.lastUpdateTimestampMs = timestampMs;
+}
+
+void TreadmillController::observePhysicalInclineAdjustment(
+    float newTargetPct,
+    uint8_t directionHint,
+    InclineDirectionHintSource source,
+    uint32_t timestampMs
+) {
+    if (!initialized_ || !std::isfinite(newTargetPct)) {
+        return;
+    }
+    float rounded = std::round(newTargetPct * 10.0f) / 10.0f;
+    if (rounded < 0.0f) rounded = 0.0f;
+    if (rounded > 15.0f) rounded = 15.0f;
+
+    snapshot_.acceptedInclineTargetPct = rounded;
+    snapshot_.inclineTargetValid = true;
+    snapshot_.acceptedInclineTargetSequence++;
+    if (snapshot_.acceptedInclineTargetSequence == 0) {
+        snapshot_.acceptedInclineTargetSequence++;
+    }
+    snapshot_.acceptedInclineTargetTimestampMs = timestampMs;
+    if (directionHint != 0) {
+        snapshot_.inclineDirectionHint = directionHint;
+        snapshot_.inclineDirectionHintSequence++;
+        if (snapshot_.inclineDirectionHintSequence == 0) {
+            snapshot_.inclineDirectionHintSequence++;
+        }
+        snapshot_.inclineDirectionHintTimestampMs = timestampMs;
+        snapshot_.inclineDirectionHintSource = source;
+    }
+    snapshot_.lastUpdateTimestampMs = timestampMs;
+}
+
+void TreadmillController::publishInclineDirectionHint(
+    uint8_t directionHint,
+    InclineDirectionHintSource source,
+    uint32_t timestampMs
+) {
+    if (!initialized_ || directionHint == 0) {
+        return;
+    }
+    snapshot_.inclineDirectionHint = directionHint;
+    snapshot_.inclineDirectionHintSequence++;
+    if (snapshot_.inclineDirectionHintSequence == 0) {
+        snapshot_.inclineDirectionHintSequence++;
+    }
+    snapshot_.inclineDirectionHintTimestampMs = timestampMs;
+    snapshot_.inclineDirectionHintSource = source;
+    snapshot_.lastUpdateTimestampMs = timestampMs;
+}
+
 void TreadmillController::update(uint32_t nowMs) {
     if (!initialized_) {
         return;
@@ -313,6 +408,14 @@ void TreadmillController::update(uint32_t nowMs) {
                     snapshot_.state = TreadmillControllerState::Completed;
                     snapshot_.busy = false;
                     snapshot_.activeRequestValid = false;
+                    if (snapshot_.activeCommandType == CommandType::SetSpeed &&
+                        snapshot_.correctedConsoleSpeedValid) {
+                        snapshot_.speedCommandTrustedForLearning = true;
+                        snapshot_.speedLearningTrustRevision++;
+                        if (snapshot_.speedLearningTrustRevision == 0) {
+                            snapshot_.speedLearningTrustRevision++;
+                        }
+                    }
                     break;
 
                 case CommandStatus::Failed:
@@ -325,6 +428,10 @@ void TreadmillController::update(uint32_t nowMs) {
                     snapshot_.state = TreadmillControllerState::CommandFailed;
                     snapshot_.busy = false;
                     snapshot_.activeRequestValid = false;
+                    if (snapshot_.activeCommandType == CommandType::SetSpeed) {
+                        snapshot_.correctedConsoleSpeedValid = false;
+                        snapshot_.speedCommandTrustedForLearning = false;
+                    }
 
                     if (event.outcome == ConsoleOutcome::WatchdogTimeout ||
                         event.outcome == ConsoleOutcome::PhaseTimeout ||

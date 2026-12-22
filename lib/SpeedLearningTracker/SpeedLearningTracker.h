@@ -109,6 +109,12 @@ public:
      */
     void resetSession();
 
+    /**
+     * @brief Clears settling timer and median pre-filter buffer without discarding
+     *        already-qualified candidates from earlier trusted windows.
+     */
+    void resetSettling(uint32_t nowMs);
+
     // Read-only queries for Service Console audit log
     const std::array<TrackedCandidate, kMaxTrackedCandidates>& getTrackedCandidates() const { return candidates_; }
     uint8_t getTrackedCandidateCount() const { return candidateCount_; }

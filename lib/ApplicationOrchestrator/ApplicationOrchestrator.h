@@ -157,8 +157,13 @@ private:
     bool pendingZeroImuAngle_ = false;
 
     bool imuInclineMoveTracking_ = false;
+    bool imuInclineMoveStartValid_ = false;
     float imuInclineMoveStartDeg_ = 0.0f;
     InclineDirection imuDetectedInclineDir_ = InclineDirection::Unknown;
+    InclineDirection activeCommandDirectionHint_ = InclineDirection::Unknown;
+    uint32_t lastAppliedDirectionHintSeq_ = 0;
+    bool hasAppliedDirectionHintSeq_ = false;
+    bool inclineDirectionDisagreement_ = false;
 
     ApplicationOrchestratorDependencies deps_{};
     ApplicationSnapshot publishedSnapshot_{};

@@ -2214,6 +2214,7 @@ void WebServerManager::registerRoutes() {
             verified = cfg.maxAchievableSpeedVerified;
         }
         JsonDocument doc;
+        doc["minSpeedKmh"] = 0.8f;
         doc["maxAchievableSpeedKmh"] = maxAchievableSpeedKmh;
         doc["verified"] = verified;
         doc["deadTimeMs"] = SettingsService::instance().getRampCalibrationConfig().deadTimeMs;

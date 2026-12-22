@@ -37,6 +37,18 @@ enum class InclineVerifierConfidence : uint8_t {
 };
 
 /**
+ * @brief Origin of an incline direction hint supplied to the orchestrator.
+ */
+enum class InclineDirectionHintSource : uint8_t {
+    None,
+    SetIncline,
+    StepIncline,
+    PhysicalInclinePlus,
+    PhysicalInclineMinus,
+    PhysicalQuickStart
+};
+
+/**
  * @brief Minimal, immutable command context input supplied to update().
  */
 struct InclineVerificationCommandInput {
@@ -45,6 +57,12 @@ struct InclineVerificationCommandInput {
     uint32_t commandSequence = 0;           ///< Monotonically increasing command sequence ID
     uint32_t commandTimestampMs = 0;        ///< Application timestamp of command issuance
     bool commandTimestampValid = false;     ///< True if commandTimestampMs is valid
+
+    // Direction authority hint (intended direction, NOT proof of physical movement)
+    uint8_t directionHint = 0;              ///< Cast of InclineDirection (0=Unknown, 1=Up, 2=Down)
+    uint32_t directionHintSequence = 0;     ///< Monotonically increasing hint sequence ID
+    uint32_t directionHintTimestampMs = 0;  ///< Application timestamp when hint was issued
+    InclineDirectionHintSource directionHintSource = InclineDirectionHintSource::None;
 };
 
 /**

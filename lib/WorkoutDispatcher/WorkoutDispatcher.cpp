@@ -1,9 +1,16 @@
 #include "WorkoutDispatcher.h"
+#include <cmath>
 
 namespace stridecontrol {
 
 void WorkoutDispatcher::begin() {
     clearAllTargets();
+}
+
+void WorkoutDispatcher::setMaxAchievableSpeedKmh(float maxSpeedKmh) {
+    if (std::isfinite(maxSpeedKmh) && maxSpeedKmh >= 0.8f && maxSpeedKmh <= 25.0f) {
+        maxAchievableSpeedKmh_ = maxSpeedKmh;
+    }
 }
 
 void WorkoutDispatcher::clearSpeedTarget() {
@@ -85,7 +92,12 @@ void WorkoutDispatcher::stepSpeedTarget(float deltaKmh, float currentSpeedKmh, c
     }
     staged_.pendingSpeed = true;
     staged_.speedKmh += deltaKmh;
-    if (staged_.speedKmh < 0.0f) staged_.speedKmh = 0.0f;
+    if (staged_.speedKmh <= 0.0f) {
+        staged_.speedKmh = 0.0f;
+    } else {
+        if (staged_.speedKmh < 0.8f) staged_.speedKmh = 0.8f;
+        if (staged_.speedKmh > maxAchievableSpeedKmh_) staged_.speedKmh = maxAchievableSpeedKmh_;
+    }
     staged_.speedOrigin = ctx.origin;
     staged_.speedSessionGeneration = ctx.sessionGeneration;
     staged_.speedIntentSequence = 0;
@@ -99,8 +111,10 @@ void WorkoutDispatcher::stepInclineTarget(float deltaPct, float currentInclinePc
         staged_.inclinePct = currentInclinePct;
     }
     staged_.pendingIncline = true;
-    staged_.inclinePct += deltaPct;
-    if (staged_.inclinePct < 0.0f) staged_.inclinePct = 0.0f;
+    float nextInc = std::round((staged_.inclinePct + deltaPct) * 10.0f) / 10.0f;
+    if (nextInc < 0.0f) nextInc = 0.0f;
+    if (nextInc > 15.0f) nextInc = 15.0f;
+    staged_.inclinePct = nextInc;
     staged_.inclineOrigin = ctx.origin;
     staged_.inclineSessionGeneration = ctx.sessionGeneration;
     staged_.inclineIntentSequence = 0;
@@ -149,7 +163,7 @@ void WorkoutDispatcher::validateRetainedTargets(const WorkoutSession& session, u
     if (staged_.pendingSpeed) {
         bool valid = true;
         if (staged_.speedOrigin == TargetOrigin::WorkoutGenerated) {
-            if (!sessionActive || staged_.speedSessionGeneration != currentGeneration) {
+            if (!sessionActive || session.isSuspended() || staged_.speedSessionGeneration != currentGeneration) {
                 valid = false;
             } else if (staged_.speedIsPreFire) {
                 if (currentStep == staged_.speedStepIndex) {
@@ -165,7 +179,7 @@ void WorkoutDispatcher::validateRetainedTargets(const WorkoutSession& session, u
                 }
             }
         } else if (staged_.speedOrigin == TargetOrigin::SessionManualAdjustment) {
-            if (!sessionActive || staged_.speedSessionGeneration != currentGeneration) {
+            if (!sessionActive || session.isSuspended() || staged_.speedSessionGeneration != currentGeneration) {
                 valid = false;
             }
         } else if (staged_.speedOrigin == TargetOrigin::StandaloneManual) {
@@ -183,7 +197,7 @@ void WorkoutDispatcher::validateRetainedTargets(const WorkoutSession& session, u
     if (staged_.pendingIncline) {
         bool valid = true;
         if (staged_.inclineOrigin == TargetOrigin::WorkoutGenerated) {
-            if (!sessionActive || staged_.inclineSessionGeneration != currentGeneration) {
+            if (!sessionActive || session.isSuspended() || staged_.inclineSessionGeneration != currentGeneration) {
                 valid = false;
             } else if (staged_.inclineIsPreFire) {
                 if (currentStep == staged_.inclineStepIndex) {
@@ -199,7 +213,7 @@ void WorkoutDispatcher::validateRetainedTargets(const WorkoutSession& session, u
                 }
             }
         } else if (staged_.inclineOrigin == TargetOrigin::SessionManualAdjustment) {
-            if (!sessionActive || staged_.inclineSessionGeneration != currentGeneration) {
+            if (!sessionActive || session.isSuspended() || staged_.inclineSessionGeneration != currentGeneration) {
                 valid = false;
             }
         } else if (staged_.inclineOrigin == TargetOrigin::StandaloneManual) {
@@ -246,7 +260,7 @@ void WorkoutDispatcher::update(
             intent.sessionGeneration != staged_.inclineSessionGeneration ||
             intent.intentSequence >= staged_.inclineIntentSequence) {
             staged_.pendingIncline = true;
-            staged_.inclinePct = static_cast<float>(intent.targetInclinePct);
+            staged_.inclinePct = intent.targetInclinePct;
             staged_.inclineOrigin = TargetOrigin::WorkoutGenerated;
             staged_.inclineSessionGeneration = intent.sessionGeneration;
             staged_.inclineIntentSequence = intent.intentSequence;
