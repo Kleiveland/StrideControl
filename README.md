@@ -1,24 +1,52 @@
 # StrideControl
 
-Older commercial treadmills like the Sportsmaster T610 and Runfit 99 are built like tanks, but their control panels are completely outdated. No Bluetooth, no interval shortcuts, and clunky segment displays.
+Older commercial treadmills like the Sportsmaster T610 and Runfit 99 are built to last, but their consoles feel dated. There is no Bluetooth, the displays are limited, and running structured intervals is awkward.
 
-StrideControl is a hardware mod that fixes this. It uses an ESP32-S3 to hijack the internal keyboard bus (MitM) and reads raw hardware interrupts directly from the motor controller. This lets you control the machine from a web dashboard on a mounted tablet, while also broadcasting your actual speed and incline to Zwift via Bluetooth FTMS.
+StrideControl is a low-cost, reversible DIY upgrade that solves this without permanently modifying the machine. You need to solder the interface hardware yourself, but installation inside the treadmill is non-invasive with no cut wires. The controller sits between the original buttons and the console, and hosts a web interface you open on a tablet or phone over Wi-Fi.
 
 ## What it does
-* Replaces the old panel interface with a self-hosted web dashboard.
-* Adds physical-feeling interval shortcuts (Rest/Sprint) that the original panel lacks.
-* Tracks true speed and distance by counting motor pulses, bypassing the inaccurate stock display.
-* Broadcasts data to Zwift and Strava over Bluetooth FTMS.
-* Leaves the original hardware intact: if the ESP32 dies, the original panel still works.
 
-## Parts Needed (BOM)
-To build the interface board, you need:
-* **MCU:** ESP32-S3-N16R8 (Dual Core, 16MB Flash, 8MB PSRAM). Get one with an external antenna connector; the motor casing has a lot of EMI.
-* **Display:** Lenovo Tab M10 FHD or any modern tablet.
-* **Analog Switch:** SN74HC4066 to intercept and inject signals into the 16-pin capacitive keyboard bus.
-* **Speed Isolation:** PC817 Optocoupler + 1k resistor. (The motor pulse is 12V, the ESP32 will fry without this).
-* **Incline Shifter:** BSS138 Logic Level Converter (Drops the 5V incline pulse to 3.3V).
-* **Serial Interface:** MAX3232 RS232-to-TTL module to read the treadmill's RJ45 CSAFE port.
+- **Self-hosted tablet UI:** Control the treadmill from a browser on any tablet or phone (tested on a Lenovo Tab M10). No app or cloud service needed.
+- **Custom quick keys:** Jump straight to your own speed and incline presets.
+- **Interval workouts:** Build and run interval sessions, with workout history saved on the device.
+- **Actual speed and incline:** Counts the treadmill's physical speed and incline pulses rather than relying only on the displayed target.
+- **Bluetooth for Zwift:** Sends live speed and incline over Bluetooth FTMS and running pod (RSC) profiles. Two-way control from Zwift (FTMS Control Point) is planned.
+- **Optional cadence and step-off detection:** An optional motion sensor tracks cadence and detects when you step onto the side rails while the belt keeps spinning.
+- **Original panel stays intact:** The original buttons and the tablet work side by side.
 
-## Setup
-Everything you need to know about the hardware timings and pin logic is documented in [DESIGN_GUIDE.md](./DESIGN_GUIDE.md).
+## Hardware overview
+
+- **Controller:** ESP32-S3-N16R8 (16 MB Flash, 8 MB PSRAM).
+- **Display:** Any tablet or phone with a modern web browser.
+- **Optional sensor:** Motion sensor for cadence and side-rail detection.
+
+### Current prototype
+The working prototype uses off-the-shelf analog switches (`4066`-series), optocouplers, logic level shifters, and an RS-232-to-TTL module for the treadmill's RJ45 CSAFE port. Because the `4066` switches depend on power/control signals to stay closed, full power-off pass-through is not yet guaranteed in this revision.
+
+### Planned hardware revision (in progress)
+The next revision moves to two small pass-through PCBs (a main controller board and a sensor tap board), built mostly with through-hole components for easier soldering:
+
+- Deterministic buffers (`SN74LVC`/`SN74CBT` powered from the treadmill) and normally-closed PhotoMOS relays so the original buttons stay connected even when the ESP32 is powered off.
+- `SP3232` RS-232 interface for the CSAFE port.
+- Open PCB schematics and a full Mouser/LCSC parts list once the layout is locked down.
+
+Wiring details, connector pinouts, and component notes are tracked in [HARDWARE.md](./HARDWARE.md).
+
+## Compatibility
+
+Built and tested on a **Sportsmaster T610** (DK City platform).
+
+The **Runfit 99** was also sold under several other brand names that may share the same console and wiring:
+
+- **DK City** Runfit 99
+- **Eurosport Fitness** Runfit 99
+- **HealthStream** Runfit 99
+- **Magnum** Runfit 99
+- **LA Fitness** Runfit 99
+
+Compatibility with these rebranded versions has **not** been tested. Console revisions and regional models (120 V / 230 V) can differ, so check your connector pinouts and voltages before hooking anything up. If you test it on another model, feel free to open an issue or pull request.
+
+## Documentation
+
+- [DESIGN_GUIDE.md](./DESIGN_GUIDE.md): System architecture, protocol details, calibration, and API contracts.
+- [HARDWARE.md](./HARDWARE.md): Wiring, connectors, current prototype notes, and planned two-board PCB design.
