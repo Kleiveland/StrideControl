@@ -1,170 +1,198 @@
-# StrideControl PCB Architecture & Hardware Fail-Safe Design
+# StrideControl Hardware & PCB Architecture Guide
 
-This document describes the StrideControl interface board for the Sportsmaster T610 treadmill. The board uses PC817 optocouplers for sensor level conditioning and buzzer sensing, an SP3232-based RS232-to-TTL interface for CSAFE, and an LTC4311 I²C rise-time accelerator for the ESP32-S3. **The PCB is not globally galvanically isolated:** treadmill sensor ground is bonded to System 0V. Buzzer return is kept floating relative to System 0V. Galvanic isolation of the CSAFE RS232 interface depends on the actual U4 module and must be verified before claiming an isolated RS232 ground domain.
+This document defines the physical hardware architecture for the **Sportsmaster T610 / Runfit 99** treadmill interface, covering both the **current verified prototype** and the **target 2-board custom PCB design** (THT-friendly for hand-soldering).
+
+> **Isolation Disclaimer:** The prototype interface board is **not globally galvanically isolated**. Treadmill sensor ground (`Pin 2`) and 10-pin IDC ground are bonded to System 0V. Only the buzzer input return (`U3`) is kept floating relative to System 0V. Galvanic isolation of the CSAFE RS232 interface (`U4`) depends on the specific transceiver module installed and must be verified physically.
+>
+> **Terminology & Connector Naming:**
+> - The 16-pin ribbon cable between the touch keypad and console board carries 5 scanner/phase lines (`O1`) and 8 keypad return lines (`O2`).
+> - Interface PCB headers **`X1` and `X2`** (12-pin) are distinct from ESP32 carrier board headers **`X1` and `X2`**.
 
 ## Table of Contents
-- Bill of Materials (BOM)
-1. Power Distribution & Grounding Architecture
-2. Terminal Header Pinout (X1 & X2)
-3. Optocoupler Input & Output Interfaces (U1–U3)
-4. CSAFE RS232 Subsystem (SP3232)
-5. I²C Bus Accelerator & IMU Interface (LTC4311)
-6. ESP32-S3 Board Connectors (X2, X3, X4 & Control Leads)
-7. Electrical Compatibility & Verification Notes
-
-> **Connector naming:** Interface PCB headers `X1` and `X2` are distinct from ESP32 carrier board headers `X1` and `X2`.
+1. [Verified T610 Harness Measurements](#1-verified-t610-harness-measurements)
+2. [ESP32-S3-N16R8 GPIO Mapping (Verified)](#2-esp32-s3-n16r8-gpio-mapping-verified)
+3. [Prototype Bill of Materials (BOM)](#3-prototype-bill-of-materials-bom)
+4. [Power Distribution, Ground Domains & Isolation](#4-power-distribution-ground-domains--isolation)
+5. [Prototype Terminal Headers & Subsystems](#5-prototype-terminal-headers--subsystems)
+6. [Electrical Compatibility & Verification Notes](#6-electrical-compatibility--verification-notes)
+7. [Target Custom 2-Board PCB Design (THT + SOIC-20)](#7-target-custom-2-board-pcb-design-tht--soic-20)
 
 ---
 
-## Bill of Materials (BOM)
+## 1. Verified T610 Harness Measurements
+
+### 1.1 Mainboard Cable (12-Pin JST-XH, Right Side of Console)
+- **Black:** +11.75 V DC constant | **Brown / Pin 2:** 0 V reference
+- **Pin 6 & Pin 12:** +5.0 V DC constant
+- **Pin 7 (Speed):** 11.4 V at rest; 8.97 Hz @ 10 km/h, 22.3 Hz @ 25 km/h
+- **Pin 11 (Incline):** 4.682 V at rest; ~394 Hz while moving
+- **Pin 10:** 0.09 V at rest (unused)
+
+### 1.2 Side-Panel 10-Pin IDC Cable (Left Side of Console)
+
+| IDC Pin | Signal | Type | Routing / Connection |
+| :---: | :--- | :--- | :--- |
+| **1** | `+5V` | Power | Direct bypass + `SN74HC4066N` pin 14 (`VDD`) on prototype |
+| **2** | `GND` | Ground | Direct bypass + `SN74HC4066N` pin 7 (`VSS`), ESP32 GND (`X1:10` / `X2:2`), ext. 5V GND |
+| **3** | `NC` | Unused | Direct bypass |
+| **4** | `Incline +` | NC loop | Series cut via SW3 (pins 8 & 9, ctrl pin 6 / `3C` ← `X4:3`, **GPIO 1**) / PhotoMOS 3 |
+| **5** | `Stop / Pause` | NC loop | Direct bypass (never interrupted) |
+| **6** | `Speed +` | NC loop | Series cut via SW1 (pins 1 & 2, ctrl pin 13 / `1C` ← `X4:2`, **GPIO 39**) / PhotoMOS 1 |
+| **7** | `Speed -` | NC loop | Series cut via SW2 (pins 4 & 3, ctrl pin 5 / `2C` ← `X4:1`, **GPIO 38**) / PhotoMOS 2 |
+| **8** | `Quick Start` | NO / Panel | Direct bypass |
+| **9** | `Incline -` | NC loop | Series cut via SW4 (pins 11 & 10, ctrl pin 12 / `4C` ← `X4:4`, **GPIO 21**) / PhotoMOS 4 |
+| **10** | `E-Stop` | Safety | Direct bypass + 10 kΩ series / 20 kΩ to GND divider (~3.33 V) → carrier `X2:1` (**GPIO 18**) |
+
+---
+
+## 2. ESP32-S3-N16R8 GPIO Mapping (Verified)
+
+| Signal | GPIO | Direction / Notes |
+| --- | ---: | --- |
+| Keypad scanner (`O1[0..4]`) | `4, 7, 6, 41, 15` | Read-only scanner phase inputs (`GPIO 8` passive `INPUT` reserve on `TXS 1:A6`) |
+| Keypad return (`O2[0..7]`) | `5, 42, 10, 9, 12, 11, 3, 13` | Bidirectional return bus (atomic register bank writes; GPIO 3 reserved for `O2_6`) |
+| `MUTE` (`X5`) | `45` | Isolates physical keypad return lines during injection |
+| `TXS OE` (`X6`) | `2` | Level-shifter Output Enable (10 kΩ pull-down to GND) |
+| `Buzzer ACK` | `16` | Active-low optocoupler input (`U3`, 10 kΩ pull-up to 3.3 V) |
+| `Speed Sensor` | `46` | Active-low optocoupler input (`U1`, 10 kΩ pull-up to 3.3 V). *Strapping pin—see Section 6.* |
+| `Incline Sensor` | `14` | Active-low optocoupler input (`U2`, 10 kΩ pull-up to 3.3 V) |
+| `Speed -` / `Speed +` | `38` / `39` | Carrier `X4:1` / `X4:2` side-panel NC loop control |
+| `Incline +` / `Incline -` | `1` / `21` | Carrier `X4:3` / `X4:4` side-panel NC loop control |
+| `CSAFE TX / RX` | `17` / `40` | 9600 baud UART via `SP3232` (`R8` 1 kΩ / `R9` 2 kΩ divider on RX) |
+| `I2C SDA / SCL` | `47` / `48` | `LSM6DSOX` IMU via `LTC4311` active terminator |
+| `E-Stop` | `18` | Active-low safety lanyard monitor (carrier `X2:1`, internal pull-up) |
+
+---
+
+## 3. Prototype Bill of Materials (BOM)
 
 - **MCU:** ESP32-S3 (WROOM-1 / DevKit)
 - **U1 (PC817):** Optocoupler DIP-4, speed pulse level conditioning
 - **U2 (PC817):** Optocoupler DIP-4, incline pulse level conditioning
 - **U3 (PC817):** Optocoupler DIP-4, buzzer detection with floating input return
-- **U4 (SP3232 module):** 5V RS232-to-TTL transceiver module, CSAFE; **galvanic isolation not assumed** without module-specific evidence
+- **U4 (SP3232 module):** 5 V RS232-to-TTL transceiver module, CSAFE *(galvanic isolation not assumed without module-specific evidence)*
 - **U5 (LTC4311):** I²C active terminator / rise-time accelerator breakout
-- **C1:** 100 µF / 16V electrolytic capacitor, bulk decoupling on 5V rail
-- **R1 (10 kΩ, 0.25W):** U1 LED current limiting, 11.4V idle signal (**Interface PCB R1**, separate from the **MitM board OE pull-down R1** used with TXS0108E).
-- **R2 (1 kΩ, 0.25W):** U2 LED current limiting, 4.68V pulse
-- **R3 (220 Ω, 0.25W):** U3 LED series resistor, part 1
-- **R4 (220 Ω, 0.25W):** U3 LED series resistor, part 2; total 440 Ω
-- **U3 buzzer input voltage:** The actual buzzer drive voltage has **not been established** here. Measure the voltage across the buzzer leads during activation (including polarity and peak voltage) before confirming U3 LED current and R3/R4 power ratings; do not assume 5V or 12V.
-- **R5 (10 kΩ, 0.25W):** U1 collector pull-up to +3.3V
-- **R6 (10 kΩ, 0.25W):** U2 collector pull-up to +3.3V
-- **R7 (10 kΩ, 0.25W):** U3 collector pull-up to +3.3V
-- **R8 (1 kΩ, 0.25W):** CSAFE RXD voltage-divider upper leg
-- **R9 (2 kΩ, 0.25W):** CSAFE RXD divider lower leg, 2 × 1 kΩ in series
-- **Connectors:** 2 × 12-pin screw terminal headers (Interface PCB X1 and X2)
+- **Keypad MitM & Switches:** 2× `TXS0108E`, 2× `CD4066B`, 1× `SN74HC4066N`
+- **C1:** 100 µF / 16 V electrolytic capacitor, bulk decoupling on 5 V rail
+- **Resistors (0.25 W):**
+  - **R1 (10 kΩ):** U1 LED current limiting for 11.4 V idle signal *(Interface PCB R1, separate from MitM board OE pull-down)*
+  - **R2 (1 kΩ):** U2 LED current limiting for 4.68 V pulse
+  - **R3 (220 Ω) + R4 (220 Ω):** U3 LED series resistors (440 Ω total). *Note: Actual buzzer drive voltage has not been measured; verify peak voltage and polarity before finalizing U3 LED current and resistor power rating.*
+  - **R5, R6, R7 (10 kΩ each):** Collector pull-ups to +3.3 V for U1, U2, and U3
+  - **R8 (1 kΩ) / R9 (2 kΩ, 2× 1 kΩ series):** CSAFE RXD 5 V → 3.3 V voltage divider
+- **Connectors:** 2× 12-pin screw terminal headers (Interface PCB `X1` and `X2`), carrier headers `X1–X4`, 16P/10P IDC
 
 ---
 
-## 1. Power Distribution & Grounding Architecture
+## 4. Power Distribution, Ground Domains & Isolation
 
 ### Power Rails
-- **+5V (Red):** External USB enters Interface PCB **X1:12**, decoupled by **C1**, supplies U4 SP3232 module VCC (5V0), and routes via **X2:9** to ESP32 `5V/VIN`.
-- **+3.3V (Blue):** ESP32 LDO supply enters at Interface PCB **X2:7** and feeds **R5–R7**, LTC4311 `VIN`/`EN`, and remote IMU via **X1:8**.
+- **+5V (Red):** External USB enters Interface PCB **X1:12**, decoupled by **C1**, supplies `U4` SP3232 VCC (`5V0`), and routes via **X2:9** to ESP32 `5V/VIN`.
+- **+3.3V (Blue):** ESP32 LDO supply enters at Interface PCB **X2:7** and feeds **R5–R7**, `LTC4311` `VIN`/`EN`, and remote IMU via **X1:8**.
 
-### Ground Domains and Isolation Boundaries
-- **Common System 0V (Brown):** Interface PCB **X2:8** is the ESP32 GND reference. It bonds USB 0V (**X1:9**), **C1−**, treadmill sensor ground pin 2 (**X1:6**), U1/U2 pins 2 and 3, U3 output emitter pin 3, and U4 TTL GND (**X2:10**). The 10-pin IDC side-panel GND is also tied to this common reference. **U1/U2 therefore do not provide galvanic isolation between treadmill and ESP32**, despite using optocouplers; they provide pulse level conditioning and noise buffering.
-- **Buzzer input return:** U3 cathode connects to treadmill buzzer (−) at **X2:1** and is not bonded to System 0V. The buzzer input circuit remains isolated from the U3 transistor output by the PC817 optical barrier, subject to component ratings and wiring.
-- **RS232 reference (Brown-White):** **X1:2** connects to the U4 RS232-side reference and the PCB-side Cat6 shield. The shield is cut and insulated at the treadmill RJ45 end. **A standard SP3232 is not a galvanic isolator**: X1:2 must only be described as isolated from System 0V if U4 includes an independent isolation barrier (e.g., isolated DC/DC and signal isolators). Check the actual module schematic and unpowered continuity between **X1:2** and **X2:10** before asserting this separation.
+### Ground Domains & Isolation Boundaries
+- **Common System 0V (Brown):** Anchored at Interface PCB **X2:8** (ESP32 GND). Bonds USB 0V (**X1:9**), **C1(−)**, treadmill sensor ground Pin 2 (**X1:6**), `U1`/`U2` pins 2 and 3, `U3` emitter pin 3, `U4` TTL GND (**X2:10**), and 10-pin IDC GND. **U1 and U2 therefore act as opto-coupled level shifters/noise buffers, not galvanic isolators.**
+- **Buzzer Input Return (Floating):** `U3` cathode connects to treadmill buzzer (−) at **X2:1** and is **not** bonded to System 0V. Preserves low-side buzzer switching and the optical isolation barrier.
+- **RS232 Reference (Brown-White):** **X1:2** connects to `U4` RS232-side ground and PCB-side Cat6 shield (shield cut and insulated at treadmill RJ45 end). A standard `SP3232` shares ground internally; treat **X1:2** as potentially common-ground with **X2:10** unless module-specific isolation is verified.
 
 ---
 
-## 2. Terminal Header Pinout (Interface PCB X1 & X2)
+## 5. Prototype Terminal Headers & Subsystems
 
-### X1 Header (Inputs / Treadmill / External Interfaces)
+### 5.1 Interface PCB `X1` Header (12-Pin External / Treadmill)
 
 | Pin | Function | Direction | Signal Level | Wiring / Description |
 | :---: | :--- | :---: | :---: | :--- |
-| **X1:1** | Buzzer (+) | Input | Pulsed DC | Treadmill buzzer (+) → R3/R4 → U3 pin 1 (anode) |
-| **X1:2** | RS232 GND | Reference | RS232 reference; isolation conditional | U4 RS232 ground + Cat6 shield at PCB end |
-| **X1:3** | RS232 TXD | Output | ±5V to ±12V | U4 TXD pad → treadmill CSAFE RXD |
-| **X1:4** | RS232 RXD | Input | ±5V to ±12V | Treadmill CSAFE TXD → U4 RXD pad |
-| **X1:5** | Speed In | Input | 11.4V idle | Treadmill sensor pin 7 → R1 (10 kΩ) → U1 pin 1 |
-| **X1:6** | Sensor GND | Reference | 0V | Treadmill sensor pin 2 → System 0V |
-| **X1:7** | Incline In | Input | 4.68V logic | Treadmill sensor pin 11 → R2 (1 kΩ) → U2 pin 1 |
-| **X1:8** | +3.3V Out | Output | +3.3V DC | IMU power over Cat6 |
-| **X1:9** | USB 0V In | Reference | 0V | USB black → C1− and System 0V |
-| **X1:10** | I²C SCL | Bidirectional | 3.3V logic | IMU Cat6 green → LTC4311 SCL |
-| **X1:11** | I²C SDA | Bidirectional | 3.3V logic | IMU Cat6 orange → LTC4311 SDA |
-| **X1:12** | +5V In | Input | +5.0V DC | USB red → C1+ and U4 5V0 |
+| **X1:1** | Buzzer (+) | Input | Pulsed DC | Treadmill buzzer (+) → R3/R4 (440 Ω) → U3 pin 1 (anode) |
+| **X1:2** | RS232 GND | Reference | Conditional | U4 RS232 ground + Cat6 shield at PCB end |
+| **X1:3** | RS232 TXD | Output | ±5 V to ±12 V | U4 TXD pad → treadmill CSAFE RXD |
+| **X1:4** | RS232 RXD | Input | ±5 V to ±12 V | Treadmill CSAFE TXD → U4 RXD pad |
+| **X1:5** | Speed In | Input | 11.4 V idle | Treadmill pin 7 → R1 (10 kΩ) → U1 pin 1 |
+| **X1:6** | Sensor GND | Reference | 0 V | Treadmill pin 2 → System 0V |
+| **X1:7** | Incline In | Input | 4.68 V logic | Treadmill pin 11 → R2 (1 kΩ) → U2 pin 1 |
+| **X1:8** | +3.3V Out | Output | +3.3 V DC | IMU power over Cat6 |
+| **X1:9** | USB 0V In | Reference | 0 V | USB black → C1(−) and System 0V |
+| **X1:10** | I²C SCL | Bidirectional | 3.3 V logic | IMU Cat6 green → LTC4311 SCL |
+| **X1:11** | I²C SDA | Bidirectional | 3.3 V logic | IMU Cat6 orange → LTC4311 SDA |
+| **X1:12** | +5V In | Input | +5.0 V DC | USB red → C1(+) and U4 5V0 |
 
-### X2 Header (ESP32 Microcontroller & Power Routing)
+### 5.2 Interface PCB `X2` Header (12-Pin to ESP32 Carrier)
 
 | Pin | Function | Direction | Logic Level | ESP32 Pin / Description |
 | :---: | :--- | :---: | :---: | :--- |
-| **X2:1** | Buzzer (−) | Input | Floating | Treadmill buzzer (−) → U3 pin 2; **not** connected to ESP32/System 0V |
-| **X2:2** | I²C SDA | Bidirectional | 3.3V CMOS | GPIO 47 (`ESP32 X1:3`) ↔ LTC4311 SDA |
-| **X2:3** | I²C SCL | Bidirectional | 3.3V CMOS | GPIO 48 (`ESP32 X1:4`) ↔ LTC4311 SCL |
-| **X2:4** | Buzzer Signal | Output | 3.3V active-low | GPIO 16 (`ESP32 X1:7`) ← U3 collector / R7 |
-| **X2:5** | Incline Pulse | Output | 3.3V active-low | GPIO 14 (`ESP32 X1:5`) ← U2 collector / R6 |
-| **X2:6** | Speed Pulse | Output | 3.3V active-low | GPIO 46 (`ESP32 X1:6`) ← U1 collector / R5 |
-| **X2:7** | +3.3V In | Input | +3.3V DC | ESP32 3V3 (`ESP32 X1:2`), R5–R7/LTC4311/IMU supply |
-| **X2:8** | 0V / GND | Reference | 0V | ESP32 GND (`ESP32 X1:10`), System 0V anchor |
-| **X2:9** | +5V Out | Output | +5.0V DC | ESP32 5V/VIN (`ESP32 X1:1`), from C1+ |
-| **X2:10** | SP3232 TTL GND | Reference | 0V | Bonded internally to X2:8; check U4 RS232-side isolation separately |
-| **X2:11** | CSAFE RXD | Output | 3.3V UART TTL | GPIO 40 (`ESP32 X1:8`) ← R8/R9 divider midpoint |
-| **X2:12** | CSAFE TXD | Input | 3.3V UART TTL | GPIO 17 (`ESP32 X1:9`) → U4 TTL RXD |
+| **X2:1** | Buzzer (−) | Input | Floating | Treadmill buzzer (−) → U3 pin 2; **not** connected to ESP32 / 0V |
+| **X2:2** | I²C SDA | Bidirectional | 3.3 V CMOS | **GPIO 47** (`ESP32 X1:3`) ↔ LTC4311 SDA |
+| **X2:3** | I²C SCL | Bidirectional | 3.3 V CMOS | **GPIO 48** (`ESP32 X1:4`) ↔ LTC4311 SCL |
+| **X2:4** | Buzzer Signal | Output | 3.3 V active-low | **GPIO 16** (`ESP32 X1:7`) ← U3 collector / R7 |
+| **X2:5** | Incline Pulse | Output | 3.3 V active-low | **GPIO 14** (`ESP32 X1:5`) ← U2 collector / R6 |
+| **X2:6** | Speed Pulse | Output | 3.3 V active-low | **GPIO 46** (`ESP32 X1:6`) ← U1 collector / R5 |
+| **X2:7** | +3.3V In | Input | +3.3 V DC | ESP32 3V3 (`ESP32 X1:2`), supplies R5–R7, LTC4311, IMU |
+| **X2:8** | 0V / GND | Reference | 0 V | ESP32 GND (`ESP32 X1:10`), System 0V anchor |
+| **X2:9** | +5V Out | Output | +5.0 V DC | ESP32 5V/VIN (`ESP32 X1:1`), from C1(+) |
+| **X2:10** | SP3232 TTL GND | Reference | 0 V | Bonded internally to X2:8 |
+| **X2:11** | CSAFE RXD | Output | 3.3 V UART TTL | **GPIO 40** (`ESP32 X1:8`) ← R8/R9 divider midpoint |
+| **X2:12** | CSAFE TXD | Input | 3.3 V UART TTL | **GPIO 17** (`ESP32 X1:9`) → U4 TTL RXD |
+
+### 5.3 Optocouplers (`U1–U3`, 3× PC817)
+- **U1 (Speed):** `X1:5` → `R1` (10 kΩ) → `U1:1`. `U1:2` & `U1:3` bridged to System 0V (`X2:8`). `U1:4` pulled up by `R5` (10 kΩ) to +3.3 V → `X2:6` → **GPIO 46**.
+- **U2 (Incline):** `X1:7` → `R2` (1 kΩ) → `U2:1`. `U2:2` & `U2:3` bridged to System 0V (`X2:8`). `U2:4` pulled up by `R6` (10 kΩ) to +3.3 V → `X2:5` → **GPIO 14**.
+- **U3 (Buzzer):** `X1:1` → `R3+R4` (440 Ω) → `U3:1`. Floating return `X2:1` → `U3:2`. `U3:3` to System 0V (`X2:8`). `U3:4` pulled up by `R7` (10 kΩ) to +3.3 V → `X2:4` → **GPIO 16**.
+
+### 5.4 CSAFE (`SP3232`) & I²C (`LTC4311`)
+- **SP3232 (`U4`):** RS232 TXD/RXD on `X1:3`/`X1:4`; TTL RXD from **GPIO 17** (`X2:12`); TTL TXD (5 V) via `R8` (1 kΩ) / `R9` (2 kΩ) → `X2:11` → **GPIO 40**.
+- **LTC4311 (`U5`):** `VIN` and `EN` bridged to +3.3 V (`X2:7`). Connected in parallel across SDA (**GPIO 47**) and SCL (**GPIO 48**). Unused Cat6 pairs tied to System 0V (`X2:8`).
+
+### 5.5 ESP32-S3 Carrier Connectors (`X2–X6`) & Keypad MitM
+- **Carrier `X2` (E-Stop):** `X2:1` = **GPIO 18**, `X2:2` = `GND`.
+- **Carrier `X3` (16-Pin IDC, `2× TXS0108E` + `2× CD4066B`):** `X3:1` = `3V3`, `X3:2` = `GND`, `X3:3–7` = **GPIO 4, 7, 6, 41, 15** (`O1_0–O1_4`), `X3:8` = **GPIO 8** (reserve), `X3:9–16` = **GPIO 5, 42, 10, 9, 12, 11, 3, 13** (`O2_0–O2_7`).
+- **Loose Control Leads:** **`X5`** (`MUTE`, 10 kΩ pull-up to 5 V) = **GPIO 45**; **`X6`** (`TXS OE`, 10 kΩ pull-down to GND to prevent latch-up) = **GPIO 2**.
+- **Carrier `X4` (4-Pin `SN74HC4066N` Control):** `X4:1` = **GPIO 38** (Speed−), `X4:2` = **GPIO 39** (Speed+), `X4:3` = **GPIO 1** (Incline+), `X4:4` = **GPIO 21** (Incline−). `VDD = 5 V`; `HIGH` = closed/idle, `LOW` = open/press. External 10 kΩ pull-downs hold switches `LOW` (open) during boot until `ConsoleInterface::begin()` drives them `HIGH`.
 
 ---
 
-## 3. Optocoupler Input & Output Interfaces (U1–U3)
+## 6. Electrical Compatibility & Verification Notes
 
-### Speed Pulse (U1 - PC817)
-- **Input:** Treadmill pin 7 (11.4V idle) → **X1:5** → **R1 10 kΩ** → **U1 pin 1** (anode).
-- **Common-ground bridge:** U1 pin 2 (cathode) and pin 3 (emitter) bridged across DIP gap → **System 0V X2:8**. This defeats galvanic separation between treadmill sensor and ESP32 ground.
-- **Output:** U1 pin 4 (collector) pulled up by **R5 10 kΩ** to +3.3V (**X2:7**); signal to **X2:6**, **GPIO 46** via `ESP32 X1:6`, active-low pulses. GPIO 3 remains reserved for IDC `X3:15` / `O2_6`.
-
-### Incline Pulse (U2 - PC817)
-- **Input:** Treadmill pin 11 (4.68V pulse) → **X1:7** → **R2 1 kΩ** → **U2 pin 1** (anode).
-- **Common-ground bridge:** U2 pin 2 (cathode) and pin 3 (emitter) bridged → **System 0V X2:8**.
-- **Output:** U2 pin 4 (collector) pulled up by **R6 10 kΩ** to +3.3V (**X2:7**); signal to **X2:5**, **GPIO 14** via `ESP32 X1:5`, active-low pulses.
-
-### Buzzer Detection (U3 - PC817)
-- **Input:** Treadmill buzzer (+) → **X1:1** → **R3 220 Ω + R4 220 Ω** (440 Ω total) → **U3 pin 1** (anode).
-- **Floating return:** Buzzer (−) → **X2:1** → **U3 pin 2** (cathode). Do not bond this return to System 0V; it preserves the low-side buzzer switching path and the U3 optical isolation boundary.
-- **Output:** U3 pin 3 (emitter) to **System 0V X2:8**; pin 4 (collector) pulled up by **R7 10 kΩ** to +3.3V (**X2:7**); output **X2:4**, **GPIO 16**, active-low.
+1. **`SN74HC4066N` Logic-High Margin at 5 V:** Guaranteed CMOS $V_{IH} \approx 0.7 \times V_{CC} = 3.5\text{ V}$ at 5 V supply, while ESP32-S3 outputs ~3.3 V. Usually works at room temperature, but falls outside worst-case datasheet limits. Use a pin-compatible **`SN74HCT4066N`** (TTL threshold 2.0 V) if switching becomes unstable (replaced by Form B PhotoMOS on the custom PCB).
+2. **`GPIO 46` Strapping Pin:** Pulled up to 3.3 V by `R5` (10 kΩ). If manual flashing with `BOOT` (`GPIO 0` LOW) fails, temporarily disconnect **Interface PCB `X2:6` / carrier `X1:6`**.
+3. **Physical Verification Checklist:**
+   - Measure unpowered continuity between **`X1:2`** and **`X2:10`** and inspect `U4` to confirm whether CSAFE is truly isolated or common-ground.
+   - Measure buzzer peak voltage and polarity during activation to verify `R3`/`R4` (440 Ω) sizing.
+   - Confirm reliable `SN74HC4066N` switching across operating temperatures and verify `GPIO 46` does not block flashing.
 
 ---
 
-## 4. CSAFE RS232 Subsystem (SP3232)
+## 7. Target Custom 2-Board PCB Design (THT + SOIC-20)
 
-- **Module:** U4, SP3232-based 5V RS232-to-TTL transceiver. **Do not label it galvanically isolated unless the actual module has a verified isolation barrier.** A bare SP3232 shares a ground reference between its interfaces.
-- **RS232 treadmill side:** U4 TXD → **X1:3** → CSAFE RX; CSAFE TX → **X1:4** → U4 RXD; RS232 reference → **X1:2**. Cat6 shield terminates at the PCB and remains cut/insulated at treadmill RJ45.
-- **TTL ESP32 side:** **GPIO 17** → **X2:12** → U4 TTL RXD. U4 TTL TXD (5V) → **R8 1 kΩ / R9 2 kΩ** divider → **X2:11** → **GPIO 40** (~3.3V).
-- **Isolation verification required:** With power disconnected, measure continuity/resistance between **X1:2** and **X2:10** and inspect the U4 module design. Record whether the unpowered continuity test shows a direct connection or open circuit. A continuity test can reveal a direct ground bond, but absence of continuity alone does not prove rated galvanic isolation. Until confirmed, treat both sides as potentially common-ground.
+Splits the production hardware into two hand-solderable PCBs connected via shielded Cat6 to eliminate breadboard wiring, improve noise immunity, and achieve **true fail-passive operation** when USB 5 V is lost.
 
----
+### 7.1 Board 1 — Left Main Interface Board (Next to 16P & 10P IDC)
+- **ESP32-S3 DevKit** on THT female pin headers.
+- **16P IDC Keypad Bus MitM:**
+  - **Scanner (`O1`, 5 V → 3.3 V):** `SN74LVC245A` (SOIC-20), powered from 3.3 V only (5 V-tolerant inputs with $I_{\text{off}}$; eliminates latch-up).
+  - **Return (`O2`, Bidirectional):** `SN74LVC8T245` (SOIC-20), deterministic `DIR` + `/OE` with $I_{\text{off}}$ protection.
+  - **Keypad `MUTE` Switch:** `SN74CBT3245C` (SOIC-20), powered from treadmill +5 V with 10 kΩ pull-down on `/OE` → guaranteed closed (~5 Ω pass-through) if ESP32 loses power or crashes.
+- **10P IDC Side Panel + E-Stop:**
+  - **4× Form B (Normally Closed) PhotoMOS Relays** (`TLP4176G` or `AQY412EH`, DIP-4): Guaranteed **closed** at 0 mA (unpowered/booting/crashed), opened cleanly by driving GPIO `HIGH` (~3–5 mA via series resistor). Provides full galvanic isolation.
+  - E-Stop 10 kΩ / 20 kΩ voltage divider to **GPIO 18**.
+- **Sensors, CSAFE & I²C:**
+  - `U1–U3` (`PC817` DIP-4) placed close to ESP32 so long runs carry current-driven LED signals.
+  - Pin-header sockets for `SP3232` and `LTC4311` modules; dedicated shielded Cat6 entry for deck IMU.
 
-## 5. I²C Bus Accelerator & IMU Interface (LTC4311)
+### 7.2 Board 2 — Right Sensor-Tap Board (On 12P JST-XH)
+- 100% passive pass-through board: **2× 12-pin JST-XH 2.54 mm** (straight 1:1 copper pass-through; verify cable crimping before layout) + **1× Shielded RJ45 Jack** tapping sensors to Board 1.
 
-- **LTC4311:** Connected in parallel with the I²C bus to improve rise times on the extended Cat6 run.
-- **Enable:** `VIN` and `EN` bridged and tied to +3.3V (**X2:7**).
-- **SDA:** IMU **X1:11** ↔ LTC4311 SDA ↔ **X2:2**, **GPIO 47**.
-- **SCL:** IMU **X1:10** ↔ LTC4311 SCL ↔ **X2:3**, **GPIO 48**.
-- **Shielding:** Unused Cat6 conductor pairs tied to **System 0V X2:8** as reference/shield conductors.
+### 7.3 Inter-Board Cat6 S/FTP Cable Pinout (RJ45)
+Use a distinct cable color / silkscreen label to prevent confusion with CSAFE RJ45. Terminate shield to System 0V **on Board 1 only**.
 
----
+| Twisted Pair | Signal A | Signal B | Notes |
+| --- | --- | --- | --- |
+| **Pair 1** | `Speed (Pin 7)` | `Sensor GND` | 11.4 V current-driven into `U1` on Board 1 |
+| **Pair 2** | `Incline (Pin 11)` | `Sensor GND` | 4.68 V current-driven into `U2` on Board 1 |
+| **Pair 3** | `Buzzer (+)` *(or +5V)* | `Buzzer (-)` *(or GND)* | Keeps floating buzzer loop isolated & twisted |
+| **Pair 4** | `+5V` | `GND` | Power feed (parallels Pair 3 if buzzer is on left) |
 
-## 6. ESP32-S3 Board Connectors (X2, X3, X4 & Control Leads)
-
-In addition to carrier-board **X1** (10-pin connector to Interface PCB **X2**):
-
-- **Carrier X2 (2-pin E-Stop):** `X2:1` = **GPIO 18** (active-low); `X2:2` = **GND**.
-- **Carrier X3 (16-pin IDC, TXS0108E):** `X3:1` = `3V3` (`VCCA`); `X3:2` = `GND`; `X3:3–7` = **GPIO 4, 7, 6, 41, 15** (`O1_0–O1_4`); `X3:8` = **GPIO 8** (passive INPUT reserve, TXS 1:A6); `X3:9–16` = **GPIO 5, 42, 10, 9, 12, 11, 3, 13** (`O2_0–O2_7`).
-- **Loose leads:** **X5** (`MUTE` / `muteAll`, CD4066 / TXS) = **GPIO 45**; **X6** (`TXS OE`) = **GPIO 2**.
-- **Carrier X4 (4-pin SN74HC4066N control):** `X4:1` = **GPIO 38** (Speed−, SW2 `2C`, pin 5); `X4:2` = **GPIO 39** (Speed+, SW1 `1C`, pin 13); `X4:3` = **GPIO 1** (Incline+, SW3 `3C`, pin 6); `X4:4` = **GPIO 21** (Incline−, SW4 `4C`, pin 12). Supply `VDD = 5V`; NC loops are closed/idle at `HIGH` and opened/pressed at `LOW`. **External 10 kΩ pull-downs on GPIO 38, 39, 1 and 21 hold the switch controls LOW (loops open) during boot, until `ConsoleInterface::begin()` drives them HIGH.**
-
-### 10-Pin IDC Pass-Through Module (Side Panel ↔ Console Mainboard)
-
-| IDC Pin | Signal | Routing / Connection |
-| :---: | :--- | :--- |
-| **1** | +5V | Direct bypass + SN74HC4066N pin 14 (`VDD`) |
-| **2** | GND | Direct bypass + SN74HC4066N pin 7 (`VSS`), ESP32 GND (`X1:10` / `X2:2`), external 5V GND |
-| **3** | NC / Unused | Direct bypass |
-| **4** | Incline+ (NC) | Series cut through SW3 (pins 8 & 9, ctrl pin 6 / `3C` ← `X4:3`, GPIO 1) |
-| **5** | Stop / Pause (NC) | Direct bypass, uninterrupted |
-| **6** | Speed+ (NC) | Series cut through SW1 (pins 1 & 2, ctrl pin 13 / `1C` ← `X4:2`, GPIO 39) |
-| **7** | Speed− (NC) | Series cut through SW2 (pins 4 & 3, ctrl pin 5 / `2C` ← `X4:1`, GPIO 38) |
-| **8** | Quick Start | Direct bypass to panel |
-| **9** | Incline− (NC) | Series cut through SW4 (pins 11 & 10, ctrl pin 12 / `4C` ← `X4:4`, GPIO 21) |
-| **10** | E-Stop | Direct bypass + divider (10 kΩ series / 20 kΩ to GND, ~3.33V) to carrier `X2:1` (GPIO 18) |
-
----
-
-## 7. Electrical Compatibility & Verification Notes
-
-### SN74HC4066N logic-high margin at 5V
-The SN74HC4066N runs at **5.0V** while the ESP32-S3 control GPIOs provide approximately **3.3V HIGH**. For 74HC CMOS inputs, the guaranteed high threshold can be approximately **0.7 × VCC = 3.5V** at 5V supply, leaving 3.3V below the guaranteed threshold. A circuit may work in typical conditions without meeting worst-case datasheet limits. **Verify the actual device datasheet and temperature/voltage margins**; if needed, use a compatible **74HCT4066** with TTL-compatible input thresholds (verify package/pinout and electrical characteristics before substitution), or suitable level shifting.
-
-### GPIO 46 strapping / download mode
-**GPIO 46** is used for speed input and is pulled up by **R5 = 10 kΩ**. On ESP32-S3, GPIO 46 is a strapping pin, so its level may affect entry into the ROM download/boot mode when **GPIO 0 is LOW**. If manual flashing with BOOT held fails, temporarily disconnect **Interface PCB X2:6 / carrier X1:6** to remove the pull-up and retry. Check the ESP32-S3 boot-strapping requirements for the actual board revision.
-
-### Items requiring physical confirmation
-1. **U4 isolation:** Confirm whether the installed SP3232 module contains real galvanic isolation; do not infer this from separate RS232/TTL ground labels.
-2. **4066 control:** Confirm reliable HIGH/LOW switching at 5V supply across expected operating conditions, or resolve the logic-level margin.
-3. **Flashing:** Confirm GPIO 46 pull-up does not interfere with the intended service/programming workflow.
-
-The pin assignments and resistor values above reflect the provided wiring specification; they have not been independently checked against a schematic, physical PCB, or live repository in this document revision.
+### 7.4 Assembly Strategy (THT + SOIC-20)
+- **100% THT:** All 0.25 W resistors, capacitors, `PC817` (DIP-4), `TLP4176G`/`AQY412EH` (DIP-4), IDC/JST/RJ45 connectors, and module sockets.
+- **SOIC-20 (1.27 mm pitch) only:** `SN74LVC245A`, `SN74LVC8T245`, and `SN74CBT3245C` (hand-solderable with flux or on DIP-20 adapters).
+- Include labeled test points (`TP`) for `O1`, `O2`, `MUTE`, `Speed`, `Incline`, `Buzzer`, `3.3V`, `5V`, and `GND`.
+```[cite: 1]
