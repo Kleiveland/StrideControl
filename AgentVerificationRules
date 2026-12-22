@@ -1,0 +1,91 @@
+# StrideControl AI & Development Protocol
+
+This file defines how code changes, tests, and documentation updates are executed and verified in the StrideControl repository. For system architecture and protocols, see `DESIGN_GUIDE.md`. For physical wiring and PCB design, see `HARDWARE.md`.
+
+---
+
+## 1. Evidence Classification
+
+Always report verification using these exact evidence levels:
+
+```text
+VERIFIED BY FINAL SOURCE INSPECTION
+VERIFIED BY COMPILATION
+VERIFIED BY EXECUTED HOST TEST
+VERIFIED BY EXECUTED ESP32 TEST
+VERIFIED BY EXECUTED BROWSER TEST (MOCK OR TESTBENCH)
+VERIFIED BY RECORDED-DATA REPLAY
+VERIFIED ON PHYSICAL TREADMILL
+NOT EXECUTED
+```
+
+A clean build, zero warnings, comments, pseudocode, a compile probe, a Python model, or an implementation agent's own report is **not** functional verification.
+
+---
+
+## 2. AI-Assisted Development Protocol
+
+1. Read-only repository inspection.
+2. Short change contract.
+3. Narrow implementation of one logical group.
+4. Mechanical reread and search of final source.
+5. Clean build reported only as `VERIFIED BY COMPILATION`.
+6. Executed test with runtime output.
+7. Independent read-only review.
+
+### Web File Rule
+
+Maintain **one authoritative source file per web page** (`index.html`, `tablet.html`, `service.html`, `simulator.html`). Merge concurrent edits by reviewing diffs; never create duplicate page files.
+
+### Stop-and-Review Triggers
+
+Pause and ask for review before proceeding if:
+
+* More than three existing modules require modification.
+* A public type or snapshot DTO changes unexpectedly.
+* Two modules claim ownership of the same state.
+* Runtime evidence conflicts with `DESIGN_GUIDE.md`.
+* An interface workaround or permanent test hook is proposed.
+* Samples can be dropped without diagnostics, or configuration can be partially applied.
+* The GUI must understand private algorithm behavior.
+* Any automatic stop/pause safety behavior is proposed without separate safety analysis.
+
+---
+
+## 3. Governing Rules
+
+```text
+One owner per state.
+One logical change per test.
+One integration per build.
+Executed runtime tests before new feature expansion.
+Stable APIs before GUI integration.
+Recorded data before aggressive tuning.
+SettingsService before the commissioning page.
+WorkoutSession before FTMS.
+Safety analysis before automatic control actions.
+```
+
+---
+
+## 4. Test & Replay Strategy
+
+* **Host & ESP32 Tests:** Embedded Unity tests live under `test/` (including HIL simulator suites on `seeed_xiao_esp32s3_testbench`). Never alter production behavior solely for test convenience.
+* **Minimum Deterministic Coverage:**
+  * Config validation, staged apply, and rollback.
+  * Sample block validity, freshness expiry, timestamp/sequence rollover.
+  * `RunnerDynamics` states (`Candidate`, `Active`, `SideRailsCandidate`, `SideRails`, resume), cadence, and distance gating.
+  * Stopped speed vs. stale non-zero speed and pulse age.
+  * `SpeedCalibration` interpolation, boundaries, `SpeedLearningTracker` without live correction, and max achievable speed cap.
+* **CLR Verification Priority:** (1) No `Enter` after unverified sequence, (2) No direct retry after ambiguous/multi ACK, (3) Reliable CLR recovery, (4) Correct final value, (5) High success within 1 retry, (6) Low completion time.
+
+---
+
+## 5. Open Verification Items
+
+* \[ \] Validate ambiguous `Enter` behavior on physical treadmill.
+* \[ \] Run automated `DeadTimeTracker` verification on physical treadmill.
+* \[ \] End-to-end speed, incline, and CLR regression on physical treadmill.
+* \[ \] Implement PC-only external speed commissioning & max-achievable-speed flow in `service.html`.
+* \[ \] Implement `RecordedDataService` format and deterministic replay.
+* \[ \] Complete custom 2-board PCB layout (KiCad/EasyEDA), build, and qualify on T610.
