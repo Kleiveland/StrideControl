@@ -1,4 +1,5 @@
 #include "RunnerDynamics.h"
+#include <atomic>
 #include <cmath>
 #include <algorithm>
 #include <freertos/FreeRTOS.h>
@@ -197,6 +198,22 @@ struct RunnerDynamics::Impl {
     uint32_t rejectedIntervalCount_ = 0;
     uint32_t processedSampleCount_ = 0;
 
+    // Task 1 Diagnostic Instrumentation (independent of RunnerDynamicsState / ApplicationSnapshot)
+    std::atomic<uint32_t> opMutexSkipCount_{0};
+    std::atomic<uint32_t> diagSeq_{0};
+    uint32_t sideRailResumeTimeoutCount_ = 0;
+    uint32_t irregularResumeRejectCount_ = 0;
+    bool pauseTrackingInitialized_ = false;
+    uint32_t lastPauseUpdateMs_ = 0;
+    RunnerDistancePauseReason activePauseReason_ = RunnerDistancePauseReason::UnknownState;
+    uint32_t activePauseDurationMs_ = 0;
+    RunnerDistancePauseStats pauseStats_[kRunnerDistancePauseReasonCount]{};
+    RunnerPresenceTransitionEntry transitionLog_[kRunnerPresenceTransitionLogCapacity]{};
+    uint32_t transitionWriteIdx_ = 0;
+    uint32_t transitionCount_ = 0;
+    uint32_t transitionDroppedCount_ = 0;
+    bool diagSessionActive_ = false;
+
     Impl() {
         portMUX_INITIALIZE(&stateMux);
         opMutex = xSemaphoreCreateMutex();
@@ -209,10 +226,77 @@ struct RunnerDynamics::Impl {
         }
     }
 
+    void resetResumeQualificationInternal() {
+        inResumeQualification_ = false;
+        resumeAnchorTimestampUs_ = 0;
+        resumeAnchorApplicationMs_ = 0;
+        resumeApplicationTimeValid_ = false;
+        resumeLastImpactTimestampUs_ = 0;
+        provisionalResumeSteps_ = 0;
+        provisionalIntervals_[0] = 0;
+        provisionalIntervals_[1] = 0;
+        provisionalIntervalCount_ = 0;
+    }
+
+    void resetPauseDiagnosticsInternal() {
+        diagSeq_.fetch_add(1U, std::memory_order_release);
+        sideRailResumeTimeoutCount_ = 0;
+        irregularResumeRejectCount_ = 0;
+        pauseTrackingInitialized_ = false;
+        lastPauseUpdateMs_ = 0;
+        activePauseReason_ = RunnerDistancePauseReason::UnknownState;
+        activePauseDurationMs_ = 0;
+        for (size_t i = 0; i < kRunnerDistancePauseReasonCount; ++i) {
+            pauseStats_[i] = RunnerDistancePauseStats{};
+        }
+        diagSeq_.fetch_add(1U, std::memory_order_release);
+    }
+
+    void resetTransitionLogInternal() {
+        diagSeq_.fetch_add(1U, std::memory_order_release);
+        transitionWriteIdx_ = 0;
+        transitionCount_ = 0;
+        transitionDroppedCount_ = 0;
+        diagSeq_.fetch_add(1U, std::memory_order_release);
+    }
+
+    void recordPresenceTransition(RunnerPresence prev, RunnerPresence next) {
+        RunnerPresenceTransitionEntry e{};
+        e.timestampMs = lastUpdateMs_;
+        e.previousPresence = prev;
+        e.newPresence = next;
+        e.distancePauseReason = distancePauseReason;
+        e.lastStepAgeMs = lastStepAgeMs_;
+        e.beltSpeedKmh = beltSpeedKmh_;
+        e.noiseFloorG = noiseFloorG_;
+        e.effectiveThresholdG = effectiveThresholdG_;
+        e.lastPeakMagnitudeG = lastPeakMagnitudeG_;
+        e.imuDataAgeMs = hasValidImuData_ ? (lastUpdateMs_ - lastValidImuDataMs_) : UINT32_MAX;
+        e.streamDiscontinuityCount = streamDiscontinuityCount_;
+
+        diagSeq_.fetch_add(1U, std::memory_order_release);
+        transitionLog_[transitionWriteIdx_] = e;
+        transitionWriteIdx_ = (transitionWriteIdx_ + 1U) % static_cast<uint32_t>(kRunnerPresenceTransitionLogCapacity);
+        if (transitionCount_ < kRunnerPresenceTransitionLogCapacity) {
+            transitionCount_++;
+        } else {
+            transitionDroppedCount_++;
+        }
+        diagSeq_.fetch_add(1U, std::memory_order_release);
+    }
+
     void setPresence(RunnerPresence next) {
         if (presence_ != next) {
+            const RunnerPresence prev = presence_;
+            const bool enteringSideRails =
+                (next == RunnerPresence::SideRailsCandidate || next == RunnerPresence::SideRails) &&
+                (prev != RunnerPresence::SideRailsCandidate && prev != RunnerPresence::SideRails);
             presence_ = next;
             presenceTransitionCount_++;
+            if (enteringSideRails) {
+                resetResumeQualificationInternal();
+            }
+            recordPresenceTransition(prev, next);
         }
     }
 
@@ -463,12 +547,7 @@ struct RunnerDynamics::Impl {
         lastValidActivityEvidenceMs_ = 0;
         hasValidActivityEvidence_ = false;
 
-        inResumeQualification_ = false;
-        resumeAnchorTimestampUs_ = 0;
-        resumeAnchorApplicationMs_ = 0;
-        resumeApplicationTimeValid_ = false;
-        provisionalResumeSteps_ = 0;
-        provisionalIntervalCount_ = 0;
+        resetResumeQualificationInternal();
 
         speedCreditEnabled_ = false;
         runnerSpeedValid_ = false;
@@ -529,6 +608,9 @@ struct RunnerDynamics::Impl {
         activity_ = RunnerActivity::Unknown;
         presenceTransitionCount_ = 0;
         activityTransitionCount_ = 0;
+        opMutexSkipCount_.store(0U, std::memory_order_relaxed);
+        resetTransitionLogInternal();
+        resetPauseDiagnosticsInternal();
 
         resetSessionInternal();
         distanceValid_ = true;
@@ -562,10 +644,7 @@ struct RunnerDynamics::Impl {
         hasValidStepApplicationTimestamp_ = false;
         hasImpactAnchor_ = false;
         candidateStartTimeValid_ = false;
-        inResumeQualification_ = false;
-        resumeApplicationTimeValid_ = false;
-        provisionalResumeSteps_ = 0;
-        provisionalIntervalCount_ = 0;
+        resetResumeQualificationInternal();
 
         pendingActivity_ = RunnerActivity::Unknown;
         pendingActivitySteps_ = 0;
@@ -624,13 +703,8 @@ struct RunnerDynamics::Impl {
         lastEmittedPeakTimestampUs_ = 0;
         lastPeakMagnitudeG_ = 0.0f;
 
-        inResumeQualification_ = false;
-        resumeAnchorTimestampUs_ = 0;
-        resumeAnchorApplicationMs_ = 0;
-        resumeApplicationTimeValid_ = false;
-        resumeLastImpactTimestampUs_ = 0;
-        provisionalResumeSteps_ = 0;
-        provisionalIntervalCount_ = 0;
+        resetResumeQualificationInternal();
+        resetPauseDiagnosticsInternal();
 
         intervalIndex_ = 0;
         validIntervalCount_ = 0;
@@ -835,22 +909,18 @@ struct RunnerDynamics::Impl {
                 if (!timestampValid) {
                     return; // Do not start resume with invalid application timestamp
                 }
+                resetResumeQualificationInternal();
                 inResumeQualification_ = true;
                 resumeAnchorTimestampUs_ = impactTimestampUs;
                 resumeAnchorApplicationMs_ = appTimestampMs;
                 resumeApplicationTimeValid_ = true;
                 resumeLastImpactTimestampUs_ = impactTimestampUs;
-                provisionalResumeSteps_ = 0;
-                provisionalIntervalCount_ = 0;
                 return;
             }
 
             if (!timestampValid) {
                 // Abort provisional progression on invalid timestamp
-                inResumeQualification_ = false;
-                resumeApplicationTimeValid_ = false;
-                provisionalResumeSteps_ = 0;
-                provisionalIntervalCount_ = 0;
+                resetResumeQualificationInternal();
                 return;
             }
 
@@ -865,6 +935,9 @@ struct RunnerDynamics::Impl {
             if (resumeIntervalValid) {
                 if (provisionalIntervalCount_ < 2) {
                     provisionalIntervals_[provisionalIntervalCount_++] = resumeIntervalMs;
+                } else {
+                    provisionalIntervals_[0] = provisionalIntervals_[1];
+                    provisionalIntervals_[1] = resumeIntervalMs;
                 }
                 if (provisionalResumeSteps_ == 0) {
                     provisionalResumeSteps_ = 2; // Qualify pair
@@ -886,8 +959,12 @@ struct RunnerDynamics::Impl {
 
                     bool beltMoving = (speedInputValid_ && beltSpeedKmh >= config_.beltMovingThresholdKmh);
 
-                    if (resumeRegular && !thresholdSaturated_ && imuInputValid_ && speedInputValid_ &&
-                        beltMoving && timestampValid) {
+                    if (!resumeRegular) {
+                        diagSeq_.fetch_add(1U, std::memory_order_release);
+                        irregularResumeRejectCount_++;
+                        diagSeq_.fetch_add(1U, std::memory_order_release);
+                    } else if (!thresholdSaturated_ && imuInputValid_ && speedInputValid_ &&
+                               beltMoving && timestampValid) {
                         sessionStepCount_ += provisionalResumeSteps_;
                         lifetimeQualifiedStepCount_ += provisionalResumeSteps_;
                         qualifiedActiveSteps_ = provisionalResumeSteps_;
@@ -917,11 +994,8 @@ struct RunnerDynamics::Impl {
                         distanceIntegrationInitialized_ = false;
                         lastDistanceIntegrationMs_ = nowMs;
 
-                        inResumeQualification_ = false;
-                        resumeApplicationTimeValid_ = false;
                         uint8_t stepsToAdvance = provisionalResumeSteps_;
-                        provisionalResumeSteps_ = 0;
-                        provisionalIntervalCount_ = 0;
+                        resetResumeQualificationInternal();
 
                         RunnerActivity cand = evaluateCurrentCandidate(beltSpeedKmh);
                         advanceActivityEvidence(cand, stepsToAdvance, appTimestampMs, nowMs);
@@ -929,13 +1003,12 @@ struct RunnerDynamics::Impl {
                 }
             } else {
                 rejectedIntervalCount_++;
+                resetResumeQualificationInternal();
                 inResumeQualification_ = true;
                 resumeAnchorTimestampUs_ = impactTimestampUs;
                 resumeAnchorApplicationMs_ = appTimestampMs;
                 resumeApplicationTimeValid_ = true;
                 resumeLastImpactTimestampUs_ = impactTimestampUs;
-                provisionalResumeSteps_ = 0;
-                provisionalIntervalCount_ = 0;
             }
             return;
         }
@@ -1063,10 +1136,10 @@ struct RunnerDynamics::Impl {
 
         if (inResumeQualification_ && resumeApplicationTimeValid_) {
             if (nowMs - resumeAnchorApplicationMs_ > config_.sideRailResumeTimeoutMs) {
-                inResumeQualification_ = false;
-                resumeApplicationTimeValid_ = false;
-                provisionalResumeSteps_ = 0;
-                provisionalIntervalCount_ = 0;
+                resetResumeQualificationInternal();
+                diagSeq_.fetch_add(1U, std::memory_order_release);
+                sideRailResumeTimeoutCount_++;
+                diagSeq_.fetch_add(1U, std::memory_order_release);
             }
         }
 
@@ -1197,6 +1270,48 @@ struct RunnerDynamics::Impl {
             distancePauseReason = RunnerDistancePauseReason::None;
         }
 
+        // Accumulate per-reason distance-pause diagnostics during active workout/CSAFE accounting interval.
+        // Wraparound-safe dtMs; NOT gated on beltSpeedKmh >= 0.5f so SpeedInvalid periods are never hidden.
+        const size_t newReasonIdx = static_cast<size_t>(distancePauseReason);
+        if (newReasonIdx < kRunnerDistancePauseReasonCount) {
+            if (!diagSessionActive_) {
+                pauseTrackingInitialized_ = false;
+            } else if (!pauseTrackingInitialized_) {
+                pauseTrackingInitialized_ = true;
+                lastPauseUpdateMs_ = nowMs;
+                activePauseReason_ = distancePauseReason;
+                activePauseDurationMs_ = 0;
+                diagSeq_.fetch_add(1U, std::memory_order_release);
+                pauseStats_[newReasonIdx].transitionCount++;
+                diagSeq_.fetch_add(1U, std::memory_order_release);
+            } else {
+                const uint32_t pauseDtMs = nowMs - lastPauseUpdateMs_; // Wraparound-safe
+                lastPauseUpdateMs_ = nowMs;
+                const size_t prevReasonIdx = static_cast<size_t>(activePauseReason_);
+                diagSeq_.fetch_add(1U, std::memory_order_release);
+                if (prevReasonIdx < kRunnerDistancePauseReasonCount) {
+                    if (pauseDtMs > 0) {
+                        pauseStats_[prevReasonIdx].totalDurationMs += pauseDtMs;
+                        activePauseDurationMs_ += pauseDtMs;
+                        if (activePauseDurationMs_ > pauseStats_[prevReasonIdx].longestIntervalMs) {
+                            pauseStats_[prevReasonIdx].longestIntervalMs = activePauseDurationMs_;
+                        }
+                        if (activePauseReason_ != RunnerDistancePauseReason::None &&
+                            speedInputValid_ && beltSpeedKmh > 0.0f) {
+                            pauseStats_[prevReasonIdx].excludedBeltDistanceKm +=
+                                (static_cast<double>(beltSpeedKmh) * static_cast<double>(pauseDtMs)) / 3600000.0;
+                        }
+                    }
+                }
+                if (distancePauseReason != activePauseReason_) {
+                    activePauseReason_ = distancePauseReason;
+                    activePauseDurationMs_ = 0;
+                    pauseStats_[newReasonIdx].transitionCount++;
+                }
+                diagSeq_.fetch_add(1U, std::memory_order_release);
+            }
+        }
+
         if (presence_ == RunnerPresence::Active && speedCreditEnabled_ && speedInputValid_ &&
             (beltSpeedKmh >= config_.beltMovingThresholdKmh)) {
             runnerSpeedKmh_ = beltSpeedKmh;
@@ -1283,6 +1398,7 @@ struct RunnerDynamics::Impl {
                 const CsafeState& csafeState,
                 uint32_t nowMs) {
         if (opMutex == nullptr || xSemaphoreTake(opMutex, 0) != pdTRUE) {
+            opMutexSkipCount_.fetch_add(1U, std::memory_order_relaxed);
             return;
         }
 
@@ -1297,6 +1413,9 @@ struct RunnerDynamics::Impl {
         beltSpeedKmh_ = speedState.speedKmh;
         speedInputValid_ = isSpeedStateValid(speedState);
         csafeInputValid_ = (csafeState.initialized && csafeState.online && csafeState.machineStateFresh);
+        diagSessionActive_ = (csafeInputValid_ &&
+                              (csafeState.reportedState == CsafeMachineState::InUse ||
+                               csafeState.reportedState == CsafeMachineState::Starting));
 
         // IMU Block Handling
         if (samples == nullptr && sampleCount > 0) {
@@ -1560,6 +1679,68 @@ struct RunnerDynamics::Impl {
         return cfg;
     }
 
+    RunnerDynamicsDiagnostics getDiagnostics() const {
+        RunnerDynamicsDiagnostics out{};
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            const uint32_t s1 = diagSeq_.load(std::memory_order_acquire);
+            if ((s1 & 1U) != 0U) {
+                continue;
+            }
+            out.opMutexSkipCount = opMutexSkipCount_.load(std::memory_order_relaxed);
+            out.sideRailResumeTimeoutCount = sideRailResumeTimeoutCount_;
+            out.irregularResumeRejectCount = irregularResumeRejectCount_;
+            out.activePauseReason = activePauseReason_;
+            out.activePauseDurationMs = activePauseDurationMs_;
+            for (size_t i = 0; i < kRunnerDistancePauseReasonCount; ++i) {
+                out.pauseStats[i] = pauseStats_[i];
+            }
+            out.transitionLogCount = transitionCount_;
+            out.transitionLogDroppedCount = transitionDroppedCount_;
+            const uint32_t s2 = diagSeq_.load(std::memory_order_acquire);
+            if (s1 == s2) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    size_t copyPresenceTransitions(RunnerPresenceTransitionEntry* dest,
+                                   size_t maxCount,
+                                   uint32_t* outDroppedCount) const {
+        if (dest == nullptr || maxCount == 0) {
+            if (outDroppedCount != nullptr) {
+                *outDroppedCount = transitionDroppedCount_;
+            }
+            return 0;
+        }
+        size_t copied = 0;
+        uint32_t dropped = 0;
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            const uint32_t s1 = diagSeq_.load(std::memory_order_acquire);
+            if ((s1 & 1U) != 0U) {
+                continue;
+            }
+            const uint32_t total = transitionCount_;
+            const size_t n = (total < maxCount) ? static_cast<size_t>(total) : maxCount;
+            const uint32_t cap = static_cast<uint32_t>(kRunnerPresenceTransitionLogCapacity);
+            // Copy oldest-to-newest of the most recent `n` entries
+            const uint32_t startIdx = (transitionWriteIdx_ + cap - static_cast<uint32_t>(n)) % cap;
+            for (size_t i = 0; i < n; ++i) {
+                dest[i] = transitionLog_[(startIdx + static_cast<uint32_t>(i)) % cap];
+            }
+            copied = n;
+            dropped = transitionDroppedCount_;
+            const uint32_t s2 = diagSeq_.load(std::memory_order_acquire);
+            if (s1 == s2) {
+                break;
+            }
+        }
+        if (outDroppedCount != nullptr) {
+            *outDroppedCount = dropped;
+        }
+        return copied;
+    }
+
     bool isReady() const {
         bool r = false;
         portENTER_CRITICAL(&stateMux);
@@ -1614,6 +1795,23 @@ RunnerDynamicsState RunnerDynamics::getState() const {
 RunnerDynamicsConfig RunnerDynamics::configSnapshot() const {
     if (impl_ == nullptr) return RunnerDynamicsConfig{};
     return impl_->configSnapshot();
+}
+
+RunnerDynamicsDiagnostics RunnerDynamics::getDiagnostics() const {
+    if (impl_ == nullptr) return RunnerDynamicsDiagnostics{};
+    return impl_->getDiagnostics();
+}
+
+size_t RunnerDynamics::copyPresenceTransitions(RunnerPresenceTransitionEntry* dest,
+                                               size_t maxCount,
+                                               uint32_t* outDroppedCount) const {
+    if (impl_ == nullptr) {
+        if (outDroppedCount != nullptr) {
+            *outDroppedCount = 0;
+        }
+        return 0;
+    }
+    return impl_->copyPresenceTransitions(dest, maxCount, outDroppedCount);
 }
 
 void RunnerDynamics::resetStepCounter() {

@@ -44,6 +44,17 @@ struct SpeedSensor::Impl {
       awaitingReference = true;
     }
 
+    void rearmLocked() {
+      hasValidInterval = false;
+      awaitingReference = true;
+      lastPulseIntervalUs = 0;
+      intervalHistory[0] = 0;
+      intervalHistory[1] = 0;
+      intervalHistory[2] = 0;
+      intervalHistoryCount = 0;
+      intervalHistoryIdx = 0;
+    }
+
     uint32_t filteredIntervalUs() const {
       if (intervalHistoryCount == 0) return lastPulseIntervalUs;
       if (intervalHistoryCount == 1) return intervalHistory[0];
@@ -85,21 +96,26 @@ struct SpeedSensor::Impl {
         isrData.rejectedGlitchCount++;
       } else if (elapsed < config.pulseLockoutUs) {
         isrData.rejectedLockoutCount++;
-      } else if (isrData.hasValidInterval && elapsed < (isrData.lastPulseIntervalUs / 4U)) {
-        // Suppress asymmetric double-pulse / slow PC817 edge bounce within the same revolution
-        // without ever dropping a real revolution pulse.
-        isrData.rejectedLockoutCount++;
       } else {
-        isrData.lastPulseIntervalUs = elapsed;
-        isrData.intervalHistory[isrData.intervalHistoryIdx] = elapsed;
-        isrData.intervalHistoryIdx = static_cast<uint8_t>((isrData.intervalHistoryIdx + 1U) % 3U);
-        if (isrData.intervalHistoryCount < 3U) {
-          isrData.intervalHistoryCount++;
+        const uint32_t refIntervalUs = (isrData.intervalHistoryCount >= 3U)
+                                           ? isrData.filteredIntervalUs()
+                                           : isrData.lastPulseIntervalUs;
+        if (isrData.hasValidInterval && refIntervalUs > 0U && elapsed < (refIntervalUs / 4U)) {
+          // Suppress asymmetric double-pulse / slow PC817 edge bounce within the same revolution
+          // without ever dropping a real revolution pulse.
+          isrData.rejectedLockoutCount++;
+        } else {
+          isrData.lastPulseIntervalUs = elapsed;
+          isrData.intervalHistory[isrData.intervalHistoryIdx] = elapsed;
+          isrData.intervalHistoryIdx = static_cast<uint8_t>((isrData.intervalHistoryIdx + 1U) % 3U);
+          if (isrData.intervalHistoryCount < 3U) {
+            isrData.intervalHistoryCount++;
+          }
+          isrData.lastAcceptedTimestampUs = timestampUs;
+          isrData.hasValidInterval = true;
+          isrData.acceptedPulseCount++;
+          isrData.isrSequence++;
         }
-        isrData.lastAcceptedTimestampUs = timestampUs;
-        isrData.hasValidInterval = true;
-        isrData.acceptedPulseCount++;
-        isrData.isrSequence++;
       }
     }
   }
@@ -138,20 +154,30 @@ struct SpeedSensor::Impl {
         result.state.speedKmh = 0.0f;
         result.state.status = SpeedSensorStatus::TimedOut;
         result.requestReferenceRearm = true;
-      } else if (snap.awaitingReference || !snap.hasValidInterval) {
+      } else if (snap.awaitingReference || !snap.hasValidInterval || snap.intervalHistoryCount < 3U) {
         result.state.signalPresent = true;
         result.state.measurementValid = false;
+        result.state.pulseIntervalUs = 0;
         result.state.frequencyHz = 0.0f;
         result.state.speedKmh = 0.0f;
         result.state.status = SpeedSensorStatus::AwaitingInterval;
       } else {
         const uint32_t effectiveIntervalUs = snap.filteredIntervalUs();
-        result.state.signalPresent = true;
-        result.state.measurementValid = true;
-        result.state.pulseIntervalUs = effectiveIntervalUs;
-        result.state.frequencyHz = 1000000.0f / static_cast<float>(effectiveIntervalUs);
-        result.state.speedKmh = result.state.frequencyHz * config.kmhPerHz * config.calibrationFactor;
-        result.state.status = SpeedSensorStatus::Measuring;
+        if (effectiveIntervalUs == 0U) {
+          result.state.signalPresent = true;
+          result.state.measurementValid = false;
+          result.state.pulseIntervalUs = 0;
+          result.state.frequencyHz = 0.0f;
+          result.state.speedKmh = 0.0f;
+          result.state.status = SpeedSensorStatus::AwaitingInterval;
+        } else {
+          result.state.signalPresent = true;
+          result.state.measurementValid = true;
+          result.state.pulseIntervalUs = effectiveIntervalUs;
+          result.state.frequencyHz = 1000000.0f / static_cast<float>(effectiveIntervalUs);
+          result.state.speedKmh = result.state.frequencyHz * config.kmhPerHz * config.calibrationFactor;
+          result.state.status = SpeedSensorStatus::Measuring;
+        }
       }
     }
 
@@ -249,10 +275,7 @@ void SpeedSensor::update() {
     portENTER_CRITICAL(&impl_->isrMux);
     if (impl_->isrData.isrSequence == result.observedSequence &&
         impl_->isrData.lastAcceptedTimestampUs == result.observedTimestampUs) {
-      impl_->isrData.hasValidInterval = false;
-      impl_->isrData.awaitingReference = true;
-      impl_->isrData.intervalHistoryCount = 0;
-      impl_->isrData.intervalHistoryIdx = 0;
+      impl_->isrData.rearmLocked();
     }
     portEXIT_CRITICAL(&impl_->isrMux);
   }
@@ -294,10 +317,7 @@ bool SpeedSensor::evaluate(uint32_t nowUs32) {
     portENTER_CRITICAL(&impl_->isrMux);
     if (impl_->isrData.isrSequence == result.observedSequence &&
         impl_->isrData.lastAcceptedTimestampUs == result.observedTimestampUs) {
-      impl_->isrData.hasValidInterval = false;
-      impl_->isrData.awaitingReference = true;
-      impl_->isrData.intervalHistoryCount = 0;
-      impl_->isrData.intervalHistoryIdx = 0;
+      impl_->isrData.rearmLocked();
     }
     portEXIT_CRITICAL(&impl_->isrMux);
   }

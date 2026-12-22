@@ -451,6 +451,130 @@ void test_workout_interval_workflow() {
     TEST_ASSERT_FLOAT_WITHIN(0.0001f, distAtGraceEnd, static_cast<float>(s2.totalValidatedDistanceKm));
 }
 
+void test_provisional_resume_sliding_window_and_diagnostics() {
+    RunnerDynamics dyn;
+    RunnerDynamicsConfig cfg{};
+    cfg.minimumImpactThresholdG = 0.03f;
+    cfg.noiseMultiplier = 2.0f;
+    cfg.minimumStepIntervalMs = 240;
+    cfg.maximumStepIntervalMs = 1500;
+    cfg.sideRailCreditGraceMs = 750;
+    cfg.sideRailTimeoutMs = 2500;
+    cfg.sideRailResumeQualifiedSteps = 3;
+    cfg.sideRailResumeTimeoutMs = 6000;
+    cfg.maximumActiveStepVariationPct = 20.0f;
+    cfg.beltMovingThresholdKmh = 0.5f;
+    TEST_ASSERT_TRUE(dyn.begin(cfg));
+
+    SpeedSensorState spd{};
+    spd.initialized = true;
+    spd.measurementValid = true;
+    spd.signalPresent = true;
+    spd.status = SpeedSensorStatus::Measuring;
+    spd.speedKmh = 10.0f;
+    spd.lastPulseAgeMs = 10;
+
+    CsafeState csafe{};
+    csafe.initialized = true;
+    csafe.online = true;
+    csafe.machineStateFresh = true;
+    csafe.reportedState = CsafeMachineState::InUse;
+
+    uint32_t seq = 1;
+    uint32_t nowMs = 1000;
+    auto sendPeakAt = [&](uint32_t tsMs) {
+        // Feed 15 samples at 10ms (100 Hz) containing a clean positive vertical peak
+        ImuSample batch[15]{};
+        for (int i = 0; i < 15; ++i) {
+            batch[i].timestampUs = (tsMs + static_cast<uint32_t>(i * 10)) * 1000U;
+            batch[i].sequence = seq++;
+            batch[i].accelValid = true;
+            batch[i].accelLongitudinalG = 0.0f;
+            batch[i].accelLateralG = 0.0f;
+            batch[i].accelVerticalG = (i == 4) ? 1.5f : (i == 5 ? 1.2f : 1.0f);
+        }
+        dyn.update(batch, 15, spd, csafe, tsMs + 140);
+        // Feed refractory + quiet samples
+        ImuSample quiet[10]{};
+        for (int i = 0; i < 10; ++i) {
+            quiet[i].timestampUs = (tsMs + 150 + static_cast<uint32_t>(i * 10)) * 1000U;
+            quiet[i].sequence = seq++;
+            quiet[i].accelValid = true;
+            quiet[i].accelVerticalG = 1.0f;
+        }
+        dyn.update(quiet, 10, spd, csafe, tsMs + 240);
+    };
+    auto feedQuietUntil = [&](uint32_t targetMs) {
+        while (nowMs + 250 <= targetMs) {
+            ImuSample quiet[25]{};
+            for (int i = 0; i < 25; ++i) {
+                quiet[i].timestampUs = (nowMs + static_cast<uint32_t>(i * 10)) * 1000U;
+                quiet[i].sequence = seq++;
+                quiet[i].accelValid = true;
+                quiet[i].accelVerticalG = 1.0f;
+            }
+            nowMs += 250;
+            dyn.update(quiet, 25, spd, csafe, nowMs);
+        }
+    };
+
+    // Establish initial baseline
+    feedQuietUntil(1250);
+    // Drive 4 regular 500ms steps -> Active
+    for (int s = 0; s < 4; ++s) {
+        sendPeakAt(nowMs);
+        nowMs += 250;
+        feedQuietUntil(nowMs + 250);
+    }
+    TEST_ASSERT_EQUAL(RunnerPresence::Active, dyn.getState().presence);
+
+    // Pause without steps for > 2500ms -> SideRails
+    feedQuietUntil(nowMs + 3000);
+    TEST_ASSERT_EQUAL(RunnerPresence::SideRails, dyn.getState().presence);
+
+    // First verify resume timeout counter
+    sendPeakAt(nowMs);
+    nowMs += 250;
+    feedQuietUntil(nowMs + 6500);
+    RunnerDynamicsDiagnostics diag = dyn.getDiagnostics();
+    TEST_ASSERT_EQUAL_UINT32(1, diag.sideRailResumeTimeoutCount);
+
+    // Now inject an irregular pair (300ms then 900ms -> MAPD = 50% > 20%) followed by regular 500ms intervals.
+    // With the old frozen provisionalIntervals_[2], resume was permanently stuck.
+    // With the 2-element sliding window, regular consecutive intervals succeed and resume to Active.
+    sendPeakAt(nowMs); // anchor
+    nowMs += 250;
+    feedQuietUntil(nowMs + 50); // continuous stream, total gap 300ms
+    sendPeakAt(nowMs); // interval 1 = 300ms
+    nowMs += 250;
+    feedQuietUntil(nowMs + 650); // continuous stream, total gap 900ms
+    sendPeakAt(nowMs); // interval 2 = 900ms (irregular -> irregularResumeRejectCount increments)
+    diag = dyn.getDiagnostics();
+    TEST_ASSERT_TRUE(diag.irregularResumeRejectCount >= 1);
+    nowMs += 250;
+    feedQuietUntil(nowMs + 250);
+    sendPeakAt(nowMs); // window becomes {900, 500}
+    nowMs += 250;
+    feedQuietUntil(nowMs + 250);
+    sendPeakAt(nowMs); // window becomes {500, 500} -> regular -> ACTIVE!
+    TEST_ASSERT_EQUAL(RunnerPresence::Active, dyn.getState().presence);
+
+    // Pause diagnostics must have accumulated non-zero SideRails duration and excluded belt distance
+    diag = dyn.getDiagnostics();
+    const auto& srStats = diag.pauseStats[static_cast<size_t>(RunnerDistancePauseReason::SideRails)];
+    TEST_ASSERT_TRUE(srStats.transitionCount >= 1);
+    TEST_ASSERT_TRUE(srStats.totalDurationMs >= 2000);
+    TEST_ASSERT_TRUE(srStats.excludedBeltDistanceKm > 0.0);
+
+    // Transition log must have captured transitions in chronological order without overflow crash
+    RunnerPresenceTransitionEntry entries[kRunnerPresenceTransitionLogCapacity]{};
+    uint32_t dropped = 0;
+    size_t count = dyn.copyPresenceTransitions(entries, kRunnerPresenceTransitionLogCapacity, &dropped);
+    TEST_ASSERT_TRUE(count >= 4);
+    TEST_ASSERT_EQUAL_UINT32(0, dropped);
+    TEST_ASSERT_EQUAL(RunnerPresence::Active, entries[count - 1].newPresence);
+}
+
 void run_all_tests() {
     UNITY_BEGIN();
     RUN_TEST(test_standstill_not_present);
@@ -463,6 +587,7 @@ void run_all_tests() {
     RUN_TEST(test_deterministic_replay);
     RUN_TEST(test_orchestrator_snapshot_integration);
     RUN_TEST(test_workout_interval_workflow);
+    RUN_TEST(test_provisional_resume_sliding_window_and_diagnostics);
     UNITY_END();
 }
 

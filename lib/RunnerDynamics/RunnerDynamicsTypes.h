@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 namespace stridecontrol {
@@ -146,5 +147,40 @@ const char* runnerActivityName(RunnerActivity activity);
 const char* runnerConfidenceName(RunnerDynamicsConfidence conf);
 const char* runnerDistancePauseReasonName(RunnerDistancePauseReason reason);
 const char* runnerPeakDetectorStateName(RunnerPeakDetectorState state);
+
+static constexpr size_t kRunnerDistancePauseReasonCount = 9;
+static constexpr size_t kRunnerPresenceTransitionLogCapacity = 64;
+
+struct RunnerDistancePauseStats {
+    uint64_t totalDurationMs = 0;
+    uint32_t transitionCount = 0;
+    uint32_t longestIntervalMs = 0;
+    double excludedBeltDistanceKm = 0.0;
+};
+
+struct RunnerPresenceTransitionEntry {
+    uint32_t timestampMs = 0;
+    RunnerPresence previousPresence = RunnerPresence::Unknown;
+    RunnerPresence newPresence = RunnerPresence::Unknown;
+    RunnerDistancePauseReason distancePauseReason = RunnerDistancePauseReason::UnknownState;
+    uint32_t lastStepAgeMs = 0;
+    float beltSpeedKmh = 0.0f;
+    float noiseFloorG = 0.0f;
+    float effectiveThresholdG = 0.0f;
+    float lastPeakMagnitudeG = 0.0f;
+    uint32_t imuDataAgeMs = UINT32_MAX;
+    uint32_t streamDiscontinuityCount = 0;
+};
+
+struct RunnerDynamicsDiagnostics {
+    uint32_t opMutexSkipCount = 0;
+    uint32_t sideRailResumeTimeoutCount = 0;
+    uint32_t irregularResumeRejectCount = 0;
+    RunnerDistancePauseReason activePauseReason = RunnerDistancePauseReason::UnknownState;
+    uint32_t activePauseDurationMs = 0;
+    RunnerDistancePauseStats pauseStats[kRunnerDistancePauseReasonCount]{};
+    uint32_t transitionLogCount = 0;
+    uint32_t transitionLogDroppedCount = 0;
+};
 
 } // namespace stridecontrol

@@ -125,14 +125,29 @@ void test_valid_interval_and_speed() {
     const uint32_t t0 = 1000000;
     TEST_ASSERT_TRUE(sensor.observeEdge(t0));
 
-    // Interval of 50,000us (50ms -> 20 Hz)
+    // Three intervals of 50,000us (50ms -> 20 Hz) required for qualification
     const uint32_t dt = 50000;
     const uint32_t t1 = t0 + dt;
+    const uint32_t t2 = t1 + dt;
+    const uint32_t t3 = t2 + dt;
+
     TEST_ASSERT_TRUE(sensor.observeEdge(t1));
     TEST_ASSERT_TRUE(sensor.evaluate(t1));
+    TEST_ASSERT_FALSE(sensor.getState().measurementValid);
+    TEST_ASSERT_EQUAL(SpeedSensorStatus::AwaitingInterval, sensor.getState().status);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, sensor.getState().speedKmh);
+
+    TEST_ASSERT_TRUE(sensor.observeEdge(t2));
+    TEST_ASSERT_TRUE(sensor.evaluate(t2));
+    TEST_ASSERT_FALSE(sensor.getState().measurementValid);
+    TEST_ASSERT_EQUAL(SpeedSensorStatus::AwaitingInterval, sensor.getState().status);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, sensor.getState().speedKmh);
+
+    TEST_ASSERT_TRUE(sensor.observeEdge(t3));
+    TEST_ASSERT_TRUE(sensor.evaluate(t3));
 
     SpeedSensorState state = sensor.getState();
-    TEST_ASSERT_EQUAL_UINT32(2, static_cast<uint32_t>(state.acceptedPulseCount));
+    TEST_ASSERT_EQUAL_UINT32(4, static_cast<uint32_t>(state.acceptedPulseCount));
     TEST_ASSERT_TRUE(state.signalPresent);
     TEST_ASSERT_TRUE(state.measurementValid);
     TEST_ASSERT_EQUAL(SpeedSensorStatus::Measuring, state.status);
@@ -153,16 +168,20 @@ void test_timeout_and_rearm_cycle() {
 
     const uint32_t t0 = 1000000;
     TEST_ASSERT_TRUE(sensor.observeEdge(t0));
-    const uint32_t t1 = t0 + 100000; // 100ms interval
+    const uint32_t t1 = t0 + 100000; // 100ms
+    const uint32_t t1b = t1 + 100000;
+    const uint32_t t1c = t1b + 100000;
     TEST_ASSERT_TRUE(sensor.observeEdge(t1));
-    TEST_ASSERT_TRUE(sensor.evaluate(t1));
+    TEST_ASSERT_TRUE(sensor.observeEdge(t1b));
+    TEST_ASSERT_TRUE(sensor.observeEdge(t1c));
+    TEST_ASSERT_TRUE(sensor.evaluate(t1c));
 
     SpeedSensorState state = sensor.getState();
     TEST_ASSERT_EQUAL(SpeedSensorStatus::Measuring, state.status);
     TEST_ASSERT_TRUE(state.measurementValid);
 
     // Advance clock past 2.0s timeout (age = 2,000,001us)
-    const uint32_t tTimeout = t1 + 2000001;
+    const uint32_t tTimeout = t1c + 2000001;
     TEST_ASSERT_TRUE(sensor.evaluate(tTimeout));
 
     state = sensor.getState();
@@ -180,17 +199,86 @@ void test_timeout_and_rearm_cycle() {
     TEST_ASSERT_EQUAL(SpeedSensorStatus::AwaitingInterval, state.status);
     TEST_ASSERT_FALSE(state.measurementValid);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, state.speedKmh);
+    TEST_ASSERT_EQUAL_UINT32(0, state.pulseIntervalUs);
 
-    // Subsequent edge forms new valid interval
-    const uint32_t t3 = t2 + 80000; // 80ms interval -> 12.5 Hz
+    // Subsequent 3 intervals form a new clean qualification (no stale pre-timeout history)
+    const uint32_t t3 = t2 + 80000; // 80ms -> 12.5 Hz
+    const uint32_t t4 = t3 + 80000;
+    const uint32_t t5 = t4 + 80000;
     TEST_ASSERT_TRUE(sensor.observeEdge(t3));
     TEST_ASSERT_TRUE(sensor.evaluate(t3));
+    TEST_ASSERT_FALSE(sensor.getState().measurementValid);
+
+    TEST_ASSERT_TRUE(sensor.observeEdge(t4));
+    TEST_ASSERT_TRUE(sensor.evaluate(t4));
+    TEST_ASSERT_FALSE(sensor.getState().measurementValid);
+
+    TEST_ASSERT_TRUE(sensor.observeEdge(t5));
+    TEST_ASSERT_TRUE(sensor.evaluate(t5));
 
     state = sensor.getState();
     TEST_ASSERT_EQUAL(SpeedSensorStatus::Measuring, state.status);
     TEST_ASSERT_TRUE(state.measurementValid);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.5f, state.frequencyHz);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.5f, state.speedKmh);
+}
+
+void test_startup_spike_suppressed_until_three_intervals() {
+    SpeedSensor sensor;
+    SpeedSensorConfig cfg{};
+    cfg.glitchRejectUs = 300;
+    cfg.pulseLockoutUs = 2000;
+    cfg.pulseTimeoutMs = 2000;
+    cfg.kmhPerHz = 1.1148f;
+
+    TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
+
+    // Simulate startup with a single fast 39ms (~28.5 km/h) glitch interval followed by 100ms (11.15 km/h)
+    const uint32_t t0 = 1000000;
+    TEST_ASSERT_TRUE(sensor.observeEdge(t0));
+    TEST_ASSERT_TRUE(sensor.observeEdge(t0 + 39000));
+    TEST_ASSERT_TRUE(sensor.evaluate(t0 + 39000));
+    TEST_ASSERT_FALSE(sensor.getState().measurementValid);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, sensor.getState().speedKmh);
+
+    TEST_ASSERT_TRUE(sensor.observeEdge(t0 + 139000));
+    TEST_ASSERT_TRUE(sensor.evaluate(t0 + 139000));
+    TEST_ASSERT_FALSE(sensor.getState().measurementValid);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, sensor.getState().speedKmh);
+
+    TEST_ASSERT_TRUE(sensor.observeEdge(t0 + 239000));
+    TEST_ASSERT_TRUE(sensor.evaluate(t0 + 239000));
+    SpeedSensorState st = sensor.getState();
+    TEST_ASSERT_TRUE(st.measurementValid);
+    TEST_ASSERT_EQUAL_UINT32(100000, st.pulseIntervalUs); // Median of {39ms, 100ms, 100ms}
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 11.148f, st.speedKmh);
+}
+
+void test_bounce_filter_uses_filtered_interval() {
+    SpeedSensor sensor;
+    SpeedSensorConfig cfg{};
+    cfg.glitchRejectUs = 300;
+    cfg.pulseLockoutUs = 2000;
+    cfg.pulseTimeoutMs = 2000;
+    cfg.kmhPerHz = 1.0f;
+
+    TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
+
+    // Qualify with three 100ms intervals
+    uint32_t t = 1000000;
+    TEST_ASSERT_TRUE(sensor.observeEdge(t));
+    for (int i = 0; i < 3; ++i) {
+        t += 100000;
+        TEST_ASSERT_TRUE(sensor.observeEdge(t));
+    }
+    TEST_ASSERT_TRUE(sensor.evaluate(t));
+    TEST_ASSERT_TRUE(sensor.getState().measurementValid);
+
+    // Bounce at +20ms (< 100ms / 4 = 25ms) must be rejected as lockout
+    TEST_ASSERT_TRUE(sensor.observeEdge(t + 20000));
+    TEST_ASSERT_TRUE(sensor.evaluate(t + 20000));
+    TEST_ASSERT_EQUAL_UINT32(1, static_cast<uint32_t>(sensor.getState().rejectedLockoutCount));
+    TEST_ASSERT_EQUAL_UINT32(4, static_cast<uint32_t>(sensor.getState().acceptedPulseCount));
 }
 
 void test_mode_isolation_and_teardown() {
@@ -220,6 +308,8 @@ void run_all_tests() {
     RUN_TEST(test_pulse_lockout_rejection);
     RUN_TEST(test_valid_interval_and_speed);
     RUN_TEST(test_timeout_and_rearm_cycle);
+    RUN_TEST(test_startup_spike_suppressed_until_three_intervals);
+    RUN_TEST(test_bounce_filter_uses_filtered_interval);
     RUN_TEST(test_mode_isolation_and_teardown);
     UNITY_END();
 }

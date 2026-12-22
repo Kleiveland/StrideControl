@@ -37,6 +37,10 @@ public:
 
     RunnerDynamicsState getState() const;
     RunnerDynamicsConfig configSnapshot() const;
+    RunnerDynamicsDiagnostics getDiagnostics() const;
+    size_t copyPresenceTransitions(RunnerPresenceTransitionEntry* dest,
+                                   size_t maxCount,
+                                   uint32_t* outDroppedCount = nullptr) const;
     void resetStepCounter();
     void resetValidatedDistance();
     void resetSession();

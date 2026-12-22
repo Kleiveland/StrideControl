@@ -34,18 +34,26 @@ void test_adapter_edge_forwarding() {
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
     VirtualSpeedSensorAdapter adapter(sensor);
 
-    TachoOutput tacho{};
-    tacho.edgeCount = 2;
-    tacho.edgeTimestampUs[0] = 1000000;
-    tacho.edgeTimestampUs[1] = 1050000; // 50ms interval -> 20 Hz
-    tacho.pulsesThisTick = 2;
-    tacho.signalValid = true;
+    // TachoOutput supports up to 3 edges per tick; send 2 batches of 2 edges (3 valid intervals)
+    TachoOutput tacho1{};
+    tacho1.edgeCount = 2;
+    tacho1.edgeTimestampUs[0] = 1000000;
+    tacho1.edgeTimestampUs[1] = 1050000; // 50ms interval -> 20 Hz
+    tacho1.pulsesThisTick = 2;
+    tacho1.signalValid = true;
 
-    const uint8_t forwarded = adapter.processTacho(tacho);
-    TEST_ASSERT_EQUAL_UINT8(2, forwarded);
-    TEST_ASSERT_EQUAL_UINT32(1050000, adapter.getLastObservedEdgeUs());
+    TachoOutput tacho2{};
+    tacho2.edgeCount = 2;
+    tacho2.edgeTimestampUs[0] = 1100000;
+    tacho2.edgeTimestampUs[1] = 1150000;
+    tacho2.pulsesThisTick = 2;
+    tacho2.signalValid = true;
 
-    TEST_ASSERT_TRUE(sensor.evaluate(1050000));
+    TEST_ASSERT_EQUAL_UINT8(2, adapter.processTacho(tacho1));
+    TEST_ASSERT_EQUAL_UINT8(2, adapter.processTacho(tacho2));
+    TEST_ASSERT_EQUAL_UINT32(1150000, adapter.getLastObservedEdgeUs());
+
+    TEST_ASSERT_TRUE(sensor.evaluate(1150000));
     SpeedSensorState state = sensor.getState();
     TEST_ASSERT_TRUE(state.measurementValid);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 20.0f, state.speedKmh);

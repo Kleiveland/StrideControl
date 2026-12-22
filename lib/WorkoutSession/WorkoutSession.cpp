@@ -817,15 +817,24 @@ void WorkoutSession::update(
 
     // 4. Running state
     if (snapshot_.state == WorkoutSessionState::Running) {
-        // Physical belt stop -> automatic suspension with 1000ms debounce
+        // Physical belt stop -> automatic suspension with 1000ms debounce.
+        // While SpeedSensor has live signalPresent and is awaiting its 3-interval qualification
+        // (e.g. rearming at 0.8-2.0 km/h where 3 intervals take 1.7-4.2s), defer suspension
+        // up to a bounded 5000ms ceiling so stale signalPresent can never mask a genuine stop.
+        const bool awaitingQualifiedSpeed = applicationSnapshot.speed.initialized &&
+                                            applicationSnapshot.speed.signalPresent &&
+                                            applicationSnapshot.speed.status == SpeedSensorStatus::AwaitingInterval;
         if (!beltMoving) {
             if (!lowSpeedDebounceActive_) {
                 lowSpeedDebounceActive_ = true;
                 lowSpeedStartMs_ = nowMs;
-            } else if ((nowMs - lowSpeedStartMs_) >= 1000) {
-                lowSpeedDebounceActive_ = false;
-                suspend(nowMs);
-                return;
+            } else {
+                const uint32_t suspendDebounceMs = awaitingQualifiedSpeed ? 5000U : 1000U;
+                if ((nowMs - lowSpeedStartMs_) >= suspendDebounceMs) {
+                    lowSpeedDebounceActive_ = false;
+                    suspend(nowMs);
+                    return;
+                }
             }
         } else {
             lowSpeedDebounceActive_ = false;

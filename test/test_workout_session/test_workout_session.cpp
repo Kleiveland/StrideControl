@@ -1421,6 +1421,49 @@ void test_repeated_inuse_snapshots_no_repeated_transition() {
     TEST_ASSERT_EQUAL_UINT32(1000, session.getSnapshot().totalElapsedTimeMs);
 }
 
+void test_low_speed_awaiting_interval_defers_suspend() {
+    WorkoutSession session;
+    session.begin();
+    ExpandedWorkout ew = createTestExpandedWorkout();
+    TEST_ASSERT_TRUE(session.armWorkout(&ew, 0));
+
+    // Start running at 2.0 km/h
+    ApplicationSnapshot runSnap = makeAppSnapshot(2.0f, 0.0, true, CsafeMachineState::InUse, true, true, true);
+    session.update(runSnap, 100);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
+
+    // SpeedSensor rearms at low speed: AwaitingInterval with signalPresent=true, measurementValid=false
+    ApplicationSnapshot awaitSnap = makeAppSnapshot(0.0f, 0.0, false, CsafeMachineState::InUse, true, true, false);
+    awaitSnap.speed.signalPresent = true;
+    awaitSnap.speed.status = SpeedSensorStatus::AwaitingInterval;
+
+    // Must NOT falsely suspend during 4.2s low-speed 3-interval qualification window (0.8 km/h worst case)
+    session.update(awaitSnap, 1000);
+    session.update(awaitSnap, 2500);
+    session.update(awaitSnap, 5200);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
+
+    // Must STILL suspend once bounded 5000ms hold expires (stale signalPresent cannot mask genuine stop)
+    session.update(awaitSnap, 6100);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Suspended, session.getSnapshot().state);
+
+    // Also verify genuine stop (TimedOut, signalPresent=false) still suspends after 1000ms
+    WorkoutSession session2;
+    session2.begin();
+    TEST_ASSERT_TRUE(session2.armWorkout(&ew, 0));
+    session2.update(runSnap, 100);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session2.getSnapshot().state);
+
+    ApplicationSnapshot stopSnap = makeAppSnapshot(0.0f, 0.0, false, CsafeMachineState::InUse, true, true, false);
+    stopSnap.speed.signalPresent = false;
+    stopSnap.speed.status = SpeedSensorStatus::TimedOut;
+    session2.update(stopSnap, 1000);
+    session2.update(stopSnap, 1900);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session2.getSnapshot().state);
+    session2.update(stopSnap, 2001);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Suspended, session2.getSnapshot().state);
+}
+
 void run_all_workout_session_tests() {
     UNITY_BEGIN();
     RUN_TEST(test_session_reject_null_or_empty);
@@ -1467,6 +1510,7 @@ void run_all_workout_session_tests() {
     RUN_TEST(test_belt_movement_without_csafe_inuse_prevents_start);
     RUN_TEST(test_repeated_inuse_snapshots_no_repeated_transition);
     RUN_TEST(test_manual_history_survives_interval_rearm_and_negative_cases);
+    RUN_TEST(test_low_speed_awaiting_interval_defers_suspend);
     UNITY_END();
 }
 
