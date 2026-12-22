@@ -49,4 +49,4 @@ Compatibility with these rebranded versions has **not** been tested. Console rev
 ## Documentation
 
 - [DESIGN_GUIDE.md](./DESIGN_GUIDE.md): System architecture, protocol details, calibration, and API contracts.
-- [HARDWARE.md](./HARDWARE.md): Wiring, connectors, current prototype notes, and planned two-board PCB design.
+- [HARDWARE.md](./Hardware.md): Wiring, connectors, current prototype notes, and planned two-board PCB design.
