@@ -5,7 +5,7 @@ This document describes the physical hardware for the **Sportsmaster T610 / Runf
 - **Sections 1–6:** The **current working prototype** (verified wiring, measurements, and known limitations).
 - **Section 7:** **Planned next step** — notes for a future hand-solderable **2-board custom PCB design** (not yet built).
 
-> **Fail-Safe Status (Current Prototype):** The current prototype is **not** guaranteed fail-passive if USB 5 V is lost or during boot. On the 10-pin IDC side-panel interface, `SN74HC4066N` uses 10 kΩ pull-downs that hold the normally-closed (NC) loops open during boot/power-off until firmware drives them `HIGH`. On the 16-pin keypad interface, the `CD4066B` switches also depend on power/control signals to pass signals through. True power-off pass-through is planned for the next hardware revision (Section 7).
+> **Fail-Safe Status (Current Prototype):** The current prototype is **not** guaranteed fail-passive if power is lost or during boot. On the 10-pin IDC side-panel interface, `SN74HC4066N` uses 10 kΩ pull-downs that hold the normally-closed (NC) loops open during boot/power-off until firmware drives them `HIGH`. On the 16-pin keypad interface, the two `SN74HC4066N` switches also depend on power/control signals to pass signals through. True power-off pass-through is planned for the next hardware revision (Section 7).
 >
 > **Isolation Disclaimer:** The prototype interface board is **not globally galvanically isolated**. Treadmill sensor ground (`Pin 2`) and 10-pin IDC ground are bonded to System 0V. Only the buzzer input return (`U3`) is kept floating relative to System 0V. Galvanic isolation of the CSAFE RS232 interface (`U4`) depends on the specific transceiver module installed and must be verified physically.
 >
@@ -56,7 +56,7 @@ This document describes the physical hardware for the **Sportsmaster T610 / Runf
 | --- | ---: | --- |
 | Keypad scanner (internal `O1[0..4]`) | `4, 7, 6, 41, 15` | Read-only scanner phase inputs (`GPIO 8` passive `INPUT` reserve on `TXS 1:A6`) |
 | Keypad return (internal `O2[0..7]`) | `5, 42, 10, 9, 12, 11, 3, 13` | Bidirectional return bus (atomic register bank writes; GPIO 3 reserved for `O2_6`) |
-| `MUTE` (`X5`) | `45` | Controls `CD4066B` switches to isolate physical keypad return lines during injection |
+| `MUTE` (`X5`) | `45` | Controls `2× SN74HC4066N` switches to isolate physical keypad return lines during injection |
 | `TXS OE` (`X6`) | `2` | `TXS0108E` Output Enable (10 kΩ pull-down to GND) |
 | `Buzzer ACK` | `16` | Active-low optocoupler input (`U3`, 10 kΩ pull-up to 3.3 V) |
 | `Speed Sensor` | `46` | Active-low optocoupler input (`U1`, 10 kΩ pull-up to 3.3 V). *Strapping pin—see Section 6.* |
@@ -77,7 +77,7 @@ This document describes the physical hardware for the **Sportsmaster T610 / Runf
 - **U3 (PC817):** Optocoupler DIP-4, buzzer detection with floating input return
 - **U4 (RS232-to-TTL module):** Listed in this guide as a 5 V `SP3232` module *(confirm exact installed IC on the prototype, as an earlier README draft listed `MAX3232`—see Section 6)*. Galvanic isolation is not assumed without module-specific evidence.
 - **U5 (LTC4311):** I²C active terminator / rise-time accelerator breakout
-- **Keypad & Side-Panel Switching:** 2× `TXS0108E`, 2× `CD4066B`, 1× `SN74HC4066N`
+- **Keypad & Side-Panel Switching:** 2× `TXS0108E` (level shifters), 3× `SN74HC4066N` (2× on 16-pin keypad interface, 1× on 10-pin side-panel interface)
 - **C1:** 100 µF / 16 V electrolytic capacitor, bulk decoupling on 5 V rail
 - **Resistors (0.25 W):**
   - **R1 (10 kΩ):** U1 LED current limiting for 11.4 V idle signal *(Interface PCB R1, separate from keypad interface OE pull-down)*
@@ -150,7 +150,7 @@ This document describes the physical hardware for the **Sportsmaster T610 / Runf
 
 ### 5.5 ESP32-S3 Carrier Connectors (`X2–X6`) & Keypad Interface
 - **Carrier `X2` (E-Stop):** `X2:1` = **GPIO 18**, `X2:2` = `GND`.
-- **Carrier `X3` (16-Pin IDC, `2× TXS0108E` + `2× CD4066B`):** `X3:1` = `3V3`, `X3:2` = `GND`, `X3:3–7` = **GPIO 4, 7, 6, 41, 15** (`O1_0–O1_4`), `X3:8` = **GPIO 8** (reserve), `X3:9–16` = **GPIO 5, 42, 10, 9, 12, 11, 3, 13** (`O2_0–O2_7`).
+- **Carrier `X3` (16-Pin IDC, `2× TXS0108E` + `2× SN74HC4066N`):** `X3:1` = `3V3`, `X3:2` = `GND`, `X3:3–7` = **GPIO 4, 7, 6, 41, 15** (`O1_0–O1_4`), `X3:8` = **GPIO 8** (reserve), `X3:9–16` = **GPIO 5, 42, 10, 9, 12, 11, 3, 13** (`O2_0–O2_7`).
 - **Loose Control Leads:** **`X5`** (`MUTE`, 10 kΩ pull-up to 5 V) = **GPIO 45**; **`X6`** (`TXS OE`, 10 kΩ pull-down to GND to prevent latch-up) = **GPIO 2**.
 - **Carrier `X4` (4-Pin `SN74HC4066N` Control):** `X4:1` = **GPIO 38** (Speed−), `X4:2` = **GPIO 39** (Speed+), `X4:3` = **GPIO 1** (Incline+), `X4:4` = **GPIO 21** (Incline−). `VDD = 5 V`; `HIGH` = closed/idle, `LOW` = open/press. External 10 kΩ pull-downs hold switches `LOW` (open) during boot and power-off until `ConsoleInterface::begin()` drives them `HIGH`.
 
@@ -158,10 +158,11 @@ This document describes the physical hardware for the **Sportsmaster T610 / Runf
 
 ## 6. Electrical Compatibility & Verification Notes
 
-1. **`SN74HC4066N` Logic-High Margin at 5 V:** Guaranteed CMOS $V_{IH} \approx 0.7 \times V_{CC} = 3.5\text{ V}$ at 5 V supply, while ESP32-S3 outputs ~3.3 V. Typically works at room temperature, but falls outside worst-case datasheet limits. Use a pin-compatible **`SN74HCT4066N`** (TTL threshold 2.0 V) if switching becomes unstable (planned to be replaced by Form B PhotoMOS relays in Section 7).
+1. **`SN74HC4066N` Logic-High Margin at 5 V (all 3 chips, if keypad switches are also 5 V-supplied):** Guaranteed CMOS $V_{IH} \approx 0.7 \times V_{CC} = 3.5\text{ V}$ at 5 V supply, while ESP32-S3 outputs ~3.3 V. Typically works at room temperature, but falls outside worst-case datasheet limits. Pin-compatible **`SN74HCT4066N`** (TTL threshold ~2.0 V) is a drop-in fallback if switching becomes unstable (planned to be replaced in Section 7: `SN74CBT3245C` for keypad `MUTE` and Form B PhotoMOS relays for the 10-pin side panel).
 2. **`GPIO 46` Strapping Pin:** Pulled up to 3.3 V by `R5` (10 kΩ). If manual flashing with `BOOT` (`GPIO 0` LOW) fails, temporarily disconnect **Interface PCB `X2:6` / carrier `X1:6`**.
-3. **`U4` Transceiver Module Check:** Verify the exact IC marking on the installed module (`SP3232` vs. `MAX3232`), its supply voltage (`5 V` vs. `3.3 V`), and continuity between **`X1:2`** and **`X2:10`** to confirm whether CSAFE is isolated or common-ground.
-4. **Physical Verification Checklist (Before Finalizing Next PCB):**
+3. **`MUTE` (`X5`, `GPIO 45`) 5 V Pull-Up:** Section 5.5 documents a `10 kΩ` pull-up to 5 V on `X5`. Verify physically that this pull-up does not expose `GPIO 45` (a 3.3 V-rated strapping pin) directly to 5 V without level shifting.
+4. **`U4` Transceiver Module Check:** Verify the exact IC marking on the installed module (`SP3232` vs. `MAX3232`), its supply voltage (`5 V` vs. `3.3 V`), and continuity between **`X1:2`** and **`X2:10`** to confirm whether CSAFE is isolated or common-ground.
+5. **Physical Verification Checklist (Before Finalizing Next PCB):**
    - Measure buzzer peak voltage and polarity during activation to verify `R3`/`R4` (440 Ω) sizing, and confirm whether buzzer tap cables originate near the left or right console side.
    - Verify `E-Stop` divider voltage on **GPIO 18** with the safety lanyard both attached and pulled (an enabled internal pull-up interacts with the 10 kΩ / 20 kΩ resistor divider if the line floats when pulled).
    - Confirm reliable `SN74HC4066N` switching across operating temperatures and confirm `GPIO 46` does not block flashing.
@@ -171,7 +172,7 @@ This document describes the physical hardware for the **Sportsmaster T610 / Runf
 
 ## 7. Next Step: Planned Custom 2-Board PCB Design (Not Yet Built)
 
-This section documents the **planned next hardware revision**, intended to replace the current prototype's `TXS0108E` / `4066` wiring with two hand-solderable pass-through PCBs connected via shielded Cat6. Goals are cleaner wiring, better noise immunity, and **true fail-passive operation** when USB 5 V is lost.
+This section documents the **planned next hardware revision**, intended to replace the current prototype's `TXS0108E` / `SN74HC4066N` wiring with two hand-solderable pass-through PCBs connected via shielded Cat6. Goals are cleaner wiring, better noise immunity, and **true fail-passive operation** when USB 5 V is lost.
 
 ### 7.1 Planned Board 1 — Left Main Interface Board (Next to 16P & 10P IDC)
 - **ESP32-S3 DevKit** on THT female pin headers.
