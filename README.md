@@ -30,7 +30,7 @@ The next revision moves to two small pass-through PCBs (a main controller board 
 - `SP3232` RS-232 interface for the CSAFE port.
 - Open PCB schematics and a full Mouser/LCSC parts list once the layout is locked down.
 
-Wiring details, connector pinouts, and component notes are tracked in [HARDWARE.md](./HARDWARE.md).
+Wiring details, connector pinouts, and component notes are tracked in [HARDWARE.md](./Hardware.md).
 
 ## Compatibility
 
