@@ -681,18 +681,17 @@ void HeartRateClient::update(uint32_t nowMs) {
                             }
                             portEXIT_CRITICAL(&mux_);
 
-                            // Best-effort connection parameter negotiation for radio coexistence:
-                            // HR strap notifies once per second - request longer interval (50-100ms)
-                            // and slave latency to minimize BLE radio airtime competing with WiFi.
-                            // Units: interval in 1.25ms steps (40=50ms, 80=100ms), timeout in 10ms steps (400=4000ms).
-                            localClient->updateConnParams(40, 80, 4, 400);
+                            // Keep peripheral/default connection parameters.
+                            // On Polar Sense 00BCF538, the default is already 50ms (itvl=40, latency=0, timeout=2560ms).
+                            // Client-initiated updateConnParams(40, 80, ...) (both latency=4 and latency=0)
+                            // stalled 0x2A37 notifications after the first 2 samples while keeping the BLE link up.
                             portENTER_CRITICAL(&mux_);
                             connParamsRequestedMs_ = nowMs;
                             connParamsCheckPending_ = true;
                             portEXIT_CRITICAL(&mux_);
                             stridecontrol::DiagnosticsLog::instance().addEntry(
-                                "[HRClient] Requested conn params: itvl=50-100ms, latency=4, timeout=4000ms");
-                            Serial.println("[HRClient] Requested conn params: itvl=50-100ms, latency=4, timeout=4000ms");
+                                "[HRClient] Conn params: keeping peripheral/default");
+                            Serial.println("[HRClient] Conn params: keeping peripheral/default");
 
                             return;
                         }

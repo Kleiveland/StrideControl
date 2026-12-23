@@ -2886,9 +2886,17 @@ void WebServerManager::registerRoutes() {
         bool batteryValid = false;
         String sensorName = "";
         String liveAddress = "";
+        uint8_t hrBpm = 0;
+        bool hrValid = false;
+        uint32_t dataAgeMs = 0;
+        HeartRateClientMetrics hrMetrics{};
         if (hrClient_ != nullptr) {
             HeartRateState hrState = hrClient_->getState();
+            hrMetrics = hrClient_->getMetrics();
             connected = (hrState.connectionState == HeartRateConnectionState::Connected);
+            hrBpm = hrState.heartRateBpm;
+            hrValid = hrState.heartRateValid;
+            dataAgeMs = hrState.dataAgeMs;
             batteryPercent = hrState.batteryPercent;
             batteryValid = hrState.batteryPercentValid;
             if (hrState.sensorName[0] != '\0') {
@@ -2909,6 +2917,13 @@ void WebServerManager::registerRoutes() {
         JsonDocument doc;
         doc["savedAddress"] = finalAddress;
         doc["connected"] = connected;
+        doc["bpm"] = hrBpm;
+        doc["valid"] = hrValid;
+        doc["dataAgeMs"] = dataAgeMs;
+        doc["totalSamplesReceived"] = hrMetrics.totalSamplesReceived;
+        doc["droppedOrInvalidPackets"] = hrMetrics.droppedOrInvalidPackets;
+        doc["disconnectEvents"] = hrMetrics.disconnectEvents;
+        doc["lastRssiDbm"] = hrMetrics.lastRssiDbm;
         doc["batteryPercent"] = batteryPercent;
         doc["batteryValid"] = batteryValid;
         if (sensorName.length() > 0) {
