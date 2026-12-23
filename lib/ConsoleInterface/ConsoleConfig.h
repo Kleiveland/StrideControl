@@ -68,8 +68,8 @@ struct ConsoleTiming {
   uint32_t minBuzzerSegmentUs = 1000;
   uint32_t normalEnvelopeMaxUs = 110000;
   uint32_t ackGuardMs = 80;
-  uint32_t passiveStableMs = 30;
-  uint32_t passivePollMs = 5;
+  uint32_t passiveStableMs = 25;
+  uint32_t passivePollMs = 2;
 };
 
 struct ConsoleConfig {

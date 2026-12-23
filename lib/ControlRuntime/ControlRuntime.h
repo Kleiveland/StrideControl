@@ -228,6 +228,8 @@ private:
     bool csafeStateInitialized_ = false;
     bool previousEstopActive_ = false;
     uint32_t lastSpeedLearningTrustRevision_ = 0;
+    uint8_t csafeGoInUseRetriesRemaining_ = 0;
+    uint32_t csafeNextGoInUseTxMs_ = 0;
 
     RampTestTracker rampTestTracker_;
     InclineCommissioningTracker inclineTracker_;

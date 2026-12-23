@@ -238,6 +238,16 @@ struct RunnerDynamics::Impl {
         provisionalIntervalCount_ = 0;
     }
 
+    void resetCandidateTrackingInternal() {
+        qualifiedActiveSteps_ = 0;
+        candidateStartTimeValid_ = false;
+        lastImpactTimestampUs_ = 0;
+        hasImpactAnchor_ = false;
+        validIntervalCount_ = 0;
+        stepRegularityValid_ = false;
+        cadenceValid_ = false;
+    }
+
     void resetPauseDiagnosticsInternal() {
         diagSeq_.fetch_add(1U, std::memory_order_release);
         sideRailResumeTimeoutCount_ = 0;
@@ -1147,11 +1157,7 @@ struct RunnerDynamics::Impl {
         if (presence_ == RunnerPresence::Candidate) {
             if (candidateStartTimeValid_) {
                 if (nowMs - candidateStartTimestampMs_ > config_.candidateTimeoutMs) {
-                    qualifiedActiveSteps_ = 0;
-                    candidateStartTimeValid_ = false;
-                    lastImpactTimestampUs_ = 0;
-                    hasImpactAnchor_ = false;
-                    validIntervalCount_ = 0;
+                    resetCandidateTrackingInternal();
                     if (speedInputValid_ && !beltMoving) {
                         setPresence(RunnerPresence::Inactive);
                         setActivity(RunnerActivity::Inactive, nowMs);
@@ -1164,12 +1170,7 @@ struct RunnerDynamics::Impl {
                 // Candidate without valid start time: defensive recovery
                 setPresence(RunnerPresence::Unknown);
                 setActivity(RunnerActivity::Unknown, nowMs);
-                qualifiedActiveSteps_ = 0;
-                candidateStartTimeValid_ = false;
-                lastImpactTimestampUs_ = 0;
-                hasImpactAnchor_ = false;
-                validIntervalCount_ = 0;
-                cadenceValid_ = false;
+                resetCandidateTrackingInternal();
             }
         }
 
@@ -1178,6 +1179,7 @@ struct RunnerDynamics::Impl {
                 // If mandatory input becomes invalid, do not declare SideRails; transition to Unknown
                 setPresence(RunnerPresence::Unknown);
                 setActivity(RunnerActivity::Unknown, nowMs);
+                resetCandidateTrackingInternal();
                 runnerSpeedKmh_ = 0.0f;
                 runnerSpeedValid_ = false;
                 speedCreditEnabled_ = false;
@@ -1196,6 +1198,7 @@ struct RunnerDynamics::Impl {
             } else if (hasValidStepApplicationTimestamp_ && lastStepAgeMs_ > config_.activeRunnerTimeoutMs && !beltMoving) {
                 setPresence(RunnerPresence::Inactive);
                 setActivity(RunnerActivity::Inactive, nowMs);
+                resetCandidateTrackingInternal();
                 runnerSpeedKmh_ = 0.0f;
                 runnerSpeedValid_ = false;
                 speedCreditEnabled_ = false;
@@ -1208,6 +1211,7 @@ struct RunnerDynamics::Impl {
             if (!imuInputValid_ || !speedInputValid_) {
                 setPresence(RunnerPresence::Unknown);
                 setActivity(RunnerActivity::Unknown, nowMs);
+                resetCandidateTrackingInternal();
                 runnerSpeedKmh_ = 0.0f;
                 runnerSpeedValid_ = false;
                 speedCreditEnabled_ = false;
@@ -1222,12 +1226,14 @@ struct RunnerDynamics::Impl {
             } else if (!beltMoving) {
                 setPresence(RunnerPresence::Inactive);
                 setActivity(RunnerActivity::Inactive, nowMs);
+                resetCandidateTrackingInternal();
                 distancePauseReason = RunnerDistancePauseReason::BeltStopped;
             }
         } else if (presence_ == RunnerPresence::SideRails) {
             if (!imuInputValid_ || !speedInputValid_) {
                 setPresence(RunnerPresence::Unknown);
                 setActivity(RunnerActivity::Unknown, nowMs);
+                resetCandidateTrackingInternal();
                 runnerSpeedKmh_ = 0.0f;
                 runnerSpeedValid_ = false;
                 speedCreditEnabled_ = false;
@@ -1238,6 +1244,7 @@ struct RunnerDynamics::Impl {
             } else if (!beltMoving) {
                 setPresence(RunnerPresence::Inactive);
                 setActivity(RunnerActivity::Inactive, nowMs);
+                resetCandidateTrackingInternal();
                 distancePauseReason = RunnerDistancePauseReason::BeltStopped;
             }
         }

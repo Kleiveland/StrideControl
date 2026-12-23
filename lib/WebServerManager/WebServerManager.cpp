@@ -660,8 +660,8 @@ void WebServerManager::registerRoutes() {
         request->redirect("/service.html");
     });
 
-    // Static asset handler from LittleFS root
-    server_.serveStatic("/", LittleFS, "/").setCacheControl("public, max-age=3600");
+    // Static asset handler from LittleFS root (no cache so updated HTML is always fetched)
+    server_.serveStatic("/", LittleFS, "/").setCacheControl("no-cache, no-store, must-revalidate");
 
     // -------------------------------------------------------------------------
     // Control Command API Routes (Producer interface into ControlTask queue)
@@ -2151,6 +2151,109 @@ void WebServerManager::registerRoutes() {
             lb["timestampMs"] = btnTs;
             lb["durationMs"] = btnDur;
             lb["count"] = btnCount;
+            if (auto* orch = systemManager_->getOrchestrator()) {
+                const ApplicationSnapshot appSnap = orch->getSnapshot();
+                const RunnerDynamicsState& r = appSnap.runner;
+                JsonObject jr = doc["runner"].to<JsonObject>();
+                jr["presence"] = runnerPresenceName(r.presence);
+                jr["activity"] = runnerActivityName(r.activity);
+                jr["confidence"] = runnerConfidenceName(r.confidence);
+                jr["distancePauseReason"] = runnerDistancePauseReasonName(r.distancePauseReason);
+                jr["imuInputValid"] = r.imuInputValid;
+                jr["speedInputValid"] = r.speedInputValid;
+                jr["csafeInputValid"] = r.csafeInputValid;
+                jr["inputDataValid"] = r.inputDataValid;
+                jr["imuDataAgeMs"] = r.imuDataAgeMs;
+                jr["lastStepAgeMs"] = r.lastStepAgeMs;
+                jr["detectedImpactCount"] = r.detectedImpactCount;
+                jr["sessionStepCount"] = r.sessionStepCount;
+                jr["rejectedIntervalCount"] = r.rejectedIntervalCount;
+                jr["noiseFloorG"] = r.noiseFloorG;
+                jr["effectiveThresholdG"] = r.effectiveThresholdG;
+                jr["thresholdSaturated"] = r.thresholdSaturated;
+                jr["lastPeakMagnitudeG"] = r.lastPeakMagnitudeG;
+                jr["rawSignalG"] = r.rawSignalG;
+                jr["baselineG"] = r.baselineG;
+                jr["dynamicSignalG"] = r.dynamicSignalG;
+                jr["streamDiscontinuityCount"] = r.streamDiscontinuityCount;
+                jr["presenceTransitionCount"] = r.presenceTransitionCount;
+                jr["validatedDistanceKm"] = r.validatedDistanceKm;
+                jr["distanceAccumulationEnabled"] = r.distanceAccumulationEnabled;
+                jr["speedCreditEnabled"] = r.speedCreditEnabled;
+            }
+        }
+        serializeJson(doc, *stream);
+        request->send(stream);
+    });
+
+    server_.on("/api/v1/diagnostics/runner", HTTP_GET, [this](AsyncWebServerRequest* request) {
+        AsyncResponseStream* stream = request->beginResponseStream("application/json");
+        JsonDocument doc;
+        doc["timestampMs"] = millis();
+        if (systemManager_) {
+            if (auto* orch = systemManager_->getOrchestrator()) {
+                if (auto* rd = orch->getRunnerDynamics()) {
+                    const RunnerDynamicsState st = rd->getState();
+                    const RunnerDynamicsDiagnostics dg = rd->getDiagnostics();
+                    JsonObject js = doc["state"].to<JsonObject>();
+                    js["presence"] = runnerPresenceName(st.presence);
+                    js["activity"] = runnerActivityName(st.activity);
+                    js["distancePauseReason"] = runnerDistancePauseReasonName(st.distancePauseReason);
+                    js["validatedDistanceKm"] = st.validatedDistanceKm;
+                    js["sessionStepCount"] = st.sessionStepCount;
+                    js["detectedImpactCount"] = st.detectedImpactCount;
+                    js["rejectedIntervalCount"] = st.rejectedIntervalCount;
+                    js["presenceTransitionCount"] = st.presenceTransitionCount;
+                    js["lastStepAgeMs"] = st.lastStepAgeMs;
+                    js["noiseFloorG"] = st.noiseFloorG;
+                    js["effectiveThresholdG"] = st.effectiveThresholdG;
+                    js["thresholdSaturated"] = st.thresholdSaturated;
+                    js["lastPeakMagnitudeG"] = st.lastPeakMagnitudeG;
+                    js["streamDiscontinuityCount"] = st.streamDiscontinuityCount;
+                    js["opMutexSkipCount"] = dg.opMutexSkipCount;
+                    js["sideRailResumeTimeoutCount"] = dg.sideRailResumeTimeoutCount;
+                    js["irregularResumeRejectCount"] = dg.irregularResumeRejectCount;
+                    js["activePauseReason"] = runnerDistancePauseReasonName(dg.activePauseReason);
+                    js["activePauseDurationMs"] = dg.activePauseDurationMs;
+                    js["transitionLogCount"] = dg.transitionLogCount;
+                    js["transitionLogDroppedCount"] = dg.transitionLogDroppedCount;
+
+                    JsonArray ps = doc["pauseStats"].to<JsonArray>();
+                    for (size_t i = 0; i < kRunnerDistancePauseReasonCount; ++i) {
+                        const auto& s = dg.pauseStats[i];
+                        if (s.transitionCount == 0 && s.totalDurationMs == 0 && s.excludedBeltDistanceKm <= 0.0) {
+                            continue;
+                        }
+                        JsonObject o = ps.add<JsonObject>();
+                        o["reason"] = runnerDistancePauseReasonName(static_cast<RunnerDistancePauseReason>(i));
+                        o["count"] = s.transitionCount;
+                        o["totalMs"] = s.totalDurationMs;
+                        o["longestMs"] = s.longestIntervalMs;
+                        o["excludedKm"] = s.excludedBeltDistanceKm;
+                    }
+
+                    RunnerPresenceTransitionEntry entries[kRunnerPresenceTransitionLogCapacity]{};
+                    uint32_t dropped = 0;
+                    const size_t n = rd->copyPresenceTransitions(entries, kRunnerPresenceTransitionLogCapacity, &dropped);
+                    doc["dropped"] = dropped;
+                    JsonArray tr = doc["transitions"].to<JsonArray>();
+                    for (size_t i = 0; i < n; ++i) {
+                        const auto& e = entries[i];
+                        JsonObject o = tr.add<JsonObject>();
+                        o["t"] = e.timestampMs;
+                        o["from"] = runnerPresenceName(e.previousPresence);
+                        o["to"] = runnerPresenceName(e.newPresence);
+                        o["pause"] = runnerDistancePauseReasonName(e.distancePauseReason);
+                        o["stepAge"] = e.lastStepAgeMs;
+                        o["spd"] = e.beltSpeedKmh;
+                        o["nf"] = e.noiseFloorG;
+                        o["thr"] = e.effectiveThresholdG;
+                        o["pk"] = e.lastPeakMagnitudeG;
+                        o["imuAge"] = e.imuDataAgeMs;
+                        o["disc"] = e.streamDiscontinuityCount;
+                    }
+                }
+            }
         }
         serializeJson(doc, *stream);
         request->send(stream);

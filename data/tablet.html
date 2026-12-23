@@ -57,7 +57,7 @@ input{font:inherit;color:inherit}
 .gst{position:absolute;left:0;top:0;z-index:7;pointer-events:none;outline:3px solid var(--ink);background:#fff;opacity:.95}
 .n.chg{animation:blk 1s step-end infinite}
 .pdot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none;vertical-align:middle;margin-left:8px;background:#9A9AA6}
-.pdot.act{background:#16A34A}.pdot.pau{background:#DC2626}.pdot.unk{background:#9A9AA6}
+.pdot.p-active{background:#16A34A}.pdot.p-paused{background:#DC2626}.pdot.p-unknown{background:#9A9AA6}
 #m-fart,#r-fart{font-variant-numeric:tabular-nums;display:inline-block;text-align:right;min-width:3.2ch}
 #err{position:absolute;top:22px;right:20px;width:14px;height:14px;background:var(--dst);z-index:70}
 .hold{position:relative;overflow:hidden;width:100%;height:90px;padding:0 36px;display:flex;align-items:center;justify-content:space-between;font-size:40px;touch-action:none;background:var(--surf);font-weight:700;letter-spacing:.06em;text-transform:uppercase}
@@ -156,7 +156,7 @@ input{font:inherit;color:inherit}
       <div class="rowk" style="flex-direction:column;align-items:stretch;justify-content:space-between;padding:14px 0 6px"><span class="lab">DISTANSE</span><span class="hero"><b id="m-dist" style="font-size:134px">0,00</b><i style="font-size:40px">km</i></span></div>
     </div>
     <div style="display:flex;flex-direction:column;min-height:0">
-      <div class="rowk" style="flex:1.7"><span class="l"><span class="lab">FART<i class="pdot unk" id="m-pdot" style="display:none"></i></span><span class="s" id="m-fsub"></span></span><span class="v"><b class="n" id="m-fart" style="font-size:96px">–:––</b><span class="u" id="m-fu">/km</span></span></div>
+      <div class="rowk" style="flex:1.7"><span class="l"><span class="lab">FART<i class="pdot p-unknown" id="m-pdot" style="display:none"></i></span><span class="s" id="m-fsub"></span></span><span class="v"><b class="n" id="m-fart" style="font-size:96px">–:––</b><span class="u" id="m-fu">/km</span></span></div>
       <div class="rowk" id="m-pr"><span class="l"><span class="lab">PULS</span></span><span class="v"><b class="n" id="m-puls" style="font-size:60px">--</b><span class="u">bpm</span></span></div>
       <div class="rowk"><span class="l"><span class="lab">STIGNING</span><span class="s" id="m-isub"></span></span><span class="v"><b class="n" id="m-inc" style="font-size:60px">0</b><span class="u">%</span></span></div>
       <div class="rowk" id="m-kr"><span class="l"><span class="lab">KLATRET</span></span><span class="v"><b class="n" id="m-klat" style="font-size:60px">0</b><span class="u">m</span></span></div>
@@ -200,7 +200,7 @@ input{font:inherit;color:inherit}
     <div style="display:flex;flex-direction:column;min-height:0">
       <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">ØKT IGJEN</span></span><span class="v"><b class="n" id="r-left" style="font-size:68px">--</b></span></div>
       <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">DISTANSE</span></span><span class="v"><b class="n" id="r-dist" style="font-size:68px">0,00</b><span class="u">km</span></span></div>
-      <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">FART<i class="pdot unk" id="r-pdot" style="display:none"></i></span><span class="s" id="r-fsub"></span></span><span class="v"><b class="n" id="r-fart" style="font-size:68px">–:––</b><span class="u" id="r-fu">/km</span></span></div>
+      <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">FART<i class="pdot p-unknown" id="r-pdot" style="display:none"></i></span><span class="s" id="r-fsub"></span></span><span class="v"><b class="n" id="r-fart" style="font-size:68px">–:––</b><span class="u" id="r-fu">/km</span></span></div>
       <div class="rowk" id="r-pr"><span class="l"><span class="lab">PULS</span></span><span class="v"><b class="n" id="r-puls" style="font-size:60px">--</b><span class="u">bpm</span></span></div>
       <div class="rowk"><span class="l"><span class="lab">STIGNING</span><span class="s" id="r-isub"></span></span><span class="v"><b class="n" id="r-inc" style="font-size:60px">0</b><span class="u">%</span></span></div>
       <div class="rowk" id="r-kr"><span class="l"><span class="lab">KLATRET</span></span><span class="v"><b class="n" id="r-klat" style="font-size:60px">0</b><span class="u">m</span></span></div>
@@ -1993,7 +1993,7 @@ function onTelemetry(d) {
   state.fw = isFiniteNumber(d.timestampMs) ? d.timestampMs : null;
   syncOff(state.fw, state.t1);
   setLive(true);
-  countdownCheck(d.csafe && d.csafe.machineState);
+  countdownCheck(d.csafe && d.csafe.machineState, d.lastPhysicalButton, d.speed && d.speed.kmh);
   lubeCheck(d.maintenance);
   record(d);
   const st0 = d.session && d.session.state;
@@ -2053,11 +2053,15 @@ function route(d) {
     if (state.screen !== 'velg') go('velg');
     return;
   }
-  if (st === 'Armed' || st === 'Idle' || !st) {
+  if (st === 'Armed') {
     if (starting || inUse) {
       state.intStarted = true;
       if (state.screen !== 'run') go('run');
     } else if (state.screen !== 'velg') go('velg');
+    return;
+  }
+  if (st === 'Idle' || !st) {
+    if (state.screen !== 'velg') go('velg');
     return;
   }
   if (st === 'Running' || st === 'Suspended' || st === 'Aborted') {
@@ -2078,7 +2082,7 @@ function updatePresenceDot(id, d, spd) {
     return;
   }
   const pr = d && d.runner && typeof d.runner.presence === 'string' ? d.runner.presence.toUpperCase() : 'UNKNOWN';
-  el.className = 'pdot ' + (pr === 'ACTIVE' ? 'act' : pr && pr !== 'UNKNOWN' ? 'pau' : 'unk');
+  el.className = 'pdot ' + (pr === 'ACTIVE' ? 'p-active' : pr && pr !== 'UNKNOWN' ? 'p-paused' : 'p-unknown');
   el.style.display = 'inline-block';
 }
 // ===== Opptak til Ferdig-skjermen (fart/puls/avstand/løperfart hvert 2. sekund + pauseeventer) =====
@@ -2143,11 +2147,27 @@ function record(d) {
   if (state.rec.s.length > 4000) state.rec.s.splice(0, 1000);
 }
 
-// ===== Nedtelling 3-2-1 og smøreindikator =====
+// ===== Nedtelling 3-2-1-KJØR og smøreindikator =====
 let cdActive = false,
-  cdLast = null;
-function countdownCheck(ms) {
-  const entering = ms === 'STARTING' && cdLast !== 'STARTING';
+  cdLast = null,
+  cdLastBtnTs = undefined;
+function countdownCheck(ms, lastBtn, spd) {
+  const btnIsQs =
+    lastBtn && lastBtn.button === 'quick_start' && isFiniteNumber(lastBtn.timestampMs) && lastBtn.timestampMs > 0;
+  let btnTriggered = false;
+  if (cdLastBtnTs === undefined) {
+    // Baseline on first telemetry poll so page reload never triggers a stale countdown.
+    cdLastBtnTs = btnIsQs ? lastBtn.timestampMs : 0;
+  } else if (btnIsQs && lastBtn.timestampMs !== cdLastBtnTs) {
+    cdLastBtnTs = lastBtn.timestampMs;
+    btnTriggered = true;
+  }
+  const beltStopped = !isFiniteNumber(spd) || spd < 0.5;
+  const wasStopped = beltStopped && (cdLast === 'READY' || cdLast === 'PAUSED' || cdLast === 'IDLE');
+  const csafeEntering =
+    (ms === 'STARTING' && cdLast !== 'STARTING') ||
+    (ms === 'IN_USE' && wasStopped && cdLast !== 'STARTING');
+  const entering = (btnTriggered && wasStopped) || csafeEntering;
   cdLast = ms;
   if (!entering || cdActive) return;
   apiRequest('/api/v1/capabilities/speed', null, 'GET').then((r) => {
@@ -2162,11 +2182,9 @@ function countdownCheck(ms) {
   });
   cdActive = true;
   const ov = byId('ovCount'),
-    tot = state.capabilities.deadTimeMs,
-    step = tot / 3;
+    step = 1125;
   ov.style.display = 'flex';
   ov.textContent = '3';
-  // 3 is already shown; switch to 2 and 1, then hide the overlay when the dead time is over
   setTimeout(() => {
     ov.textContent = '2';
   }, step);
@@ -2174,9 +2192,12 @@ function countdownCheck(ms) {
     ov.textContent = '1';
   }, step * 2);
   setTimeout(() => {
+    ov.textContent = 'KJØR!';
+  }, step * 3);
+  setTimeout(() => {
     ov.style.display = 'none';
     cdActive = false;
-  }, tot);
+  }, step * 4);
 }
 function lubeCheck(m) {
   let due = false;
@@ -2280,11 +2301,22 @@ function renderManKeys(force) {
 function beltRunning() {
   const T = state.T;
   if (!state.live || !T) return false;
-  const ms = T.csafe && T.csafe.machineState,
-    st = T.session && T.session.state;
-  return (ms === 'IN_USE' || ms === 'STARTING') && !['Stopped', 'Completed', 'Aborted', 'Suspended'].includes(st);
+  const ms = T.csafe && T.csafe.machineState;
+  return ms === 'IN_USE' || ms === 'STARTING';
 }
 
+function liveSpeedDisplay(spd, isPaused) {
+  if (isPaused || !isFiniteNumber(spd)) {
+    return { text: state.showPace ? '–:––' : '--', unit: speedUnitLabel(), autoKmh: false };
+  }
+  if (state.showPace && spd >= 0.5 && spd < 3.0) {
+    return { text: formatOneDecimal(spd), unit: 'km/t', autoKmh: true };
+  }
+  if (state.showPace && spd < 0.5) {
+    return { text: '–:––', unit: '/km', autoKmh: false };
+  }
+  return { text: formatSpeed(spd), unit: speedUnitLabel(), autoKmh: false };
+}
 // ===== Manuell =====
 function updMan() {
   const T = state.T || {},
@@ -2293,8 +2325,9 @@ function updMan() {
   const spd = live ? T.speed && T.speed.kmh : null,
     inc = live ? T.incline && T.incline.pct : null;
   const st = sess.state,
+    ms = T.csafe && T.csafe.machineState,
     belt = beltRunning(),
-    paused = live && st === 'Suspended',
+    paused = live && (st === 'Suspended' || (ms === 'PAUSED' && st === 'Running')),
     ready = !belt;
   const scr = byId('s-man');
   scr.style.paddingTop = ready ? '72px' : '28px';
@@ -2334,26 +2367,16 @@ function updMan() {
     isFiniteNumber(T.targetSpeedKmh) &&
     isFiniteNumber(spd) &&
     Math.abs(T.targetSpeedKmh - spd) > 0.2;
-  setText(
-    'm-fart',
-    isFiniteNumber(spd)
-      ? belt || spd > 0.5
-        ? formatSpeed(spd)
-        : state.showPace
-          ? '–:––'
-          : formatSpeed(0)
-      : state.showPace
-        ? '–:––'
-        : '--'
-  );
-  setText('m-fu', speedUnitLabel());
+  const mSpdDisp = liveSpeedDisplay(spd, !belt && (!isFiniteNumber(spd) || spd < 0.5));
+  setText('m-fart', mSpdDisp.text);
+  setText('m-fu', mSpdDisp.unit);
   byId('m-fart').classList.toggle('chg', !!adjS);
   updatePresenceDot('m-pdot', T, spd);
   setText(
     'm-fsub',
     adjS
       ? 'Justerer til ' + formatSpeed(T.targetSpeedKmh) + ' ' + speedUnitLabel()
-      : isFiniteNumber(spd) && spd > 0.3 && !ready
+      : !mSpdDisp.autoKmh && isFiniteNumber(spd) && spd >= 0.5 && !ready
         ? formatSpeedAlternate(spd)
         : ''
   );
@@ -2370,7 +2393,7 @@ function updMan() {
   setVisible('m-pr', live && sess.heartRateEverValid === true, 'flex');
   setText('m-puls', hr);
   const climb = sess.totalElevationMeters;
-  setVisible('m-kr', live && isFiniteNumber(climb) && climb > 0, 'flex');
+  setVisible('m-kr', live && isFiniteNumber(climb) && Math.round(climb) > 0, 'flex');
   setText('m-klat', isFiniteNumber(climb) ? Math.round(climb) : 0);
 }
 
@@ -2877,24 +2900,16 @@ function updRun(force) {
     isFiniteNumber(spd) &&
     Math.abs(T.targetSpeedKmh - spd) > 0.2 &&
     !paused;
-  setText(
-    'r-fart',
-    paused && state.showPace
-      ? '–:––'
-      : isFiniteNumber(spd)
-        ? formatSpeed(spd)
-        : state.showPace
-          ? '–:––'
-          : '--'
-  );
-  setText('r-fu', speedUnitLabel());
+  const rSpdDisp = liveSpeedDisplay(spd, paused);
+  setText('r-fart', rSpdDisp.text);
+  setText('r-fu', rSpdDisp.unit);
   byId('r-fart').classList.toggle('chg', !!adjS);
   updatePresenceDot('r-pdot', T, paused ? 0 : spd);
   setText(
     'r-fsub',
     adjS
       ? 'Justerer til ' + formatSpeed(T.targetSpeedKmh) + ' ' + speedUnitLabel()
-      : isFiniteNumber(spd) && spd > 0.3 && !paused
+      : !rSpdDisp.autoKmh && isFiniteNumber(spd) && spd >= 0.5 && !paused
         ? formatSpeedAlternate(spd)
         : ''
   );
@@ -2911,7 +2926,7 @@ function updRun(force) {
   setVisible('r-pr', live && sess.heartRateEverValid === true, 'flex');
   setText('r-puls', live && T.heartRate && T.heartRate.valid && T.heartRate.bpm > 0 ? String(T.heartRate.bpm) : '--');
   const climb = sess.totalElevationMeters;
-  setVisible('r-kr', live && isFiniteNumber(climb) && climb > 0, 'flex');
+  setVisible('r-kr', live && isFiniteNumber(climb) && Math.round(climb) > 0, 'flex');
   setText('r-klat', isFiniteNumber(climb) ? Math.round(climb) : 0);
   // hurtigtaster til manuell fart
   if (unset) {

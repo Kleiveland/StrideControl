@@ -765,12 +765,17 @@ struct ConsoleInterface::Impl {
           rep = cand; pressed = now;
           PhysicalButtonEvent e{rep, PhysicalButtonAction::Pressed, now, 0, co1, co2};
           xQueueSend(physicalEventQueue, &e, 0);
+          DiagnosticsLog::instance().addEntryf(
+              "[Panel] %s Pressed o1=0x%02X o2=0x%02X", buttonName(rep), co1, co2);
         }
       }
       if (cand != ButtonId::Unknown && now - seen >= config.timing.passiveStableMs) {
         if (rep != ButtonId::Unknown) {
-          PhysicalButtonEvent e{rep, PhysicalButtonAction::Released, now, now - pressed, co1, co2};
+          const uint32_t durMs = now - pressed;
+          PhysicalButtonEvent e{rep, PhysicalButtonAction::Released, now, durMs, co1, co2};
           xQueueSend(physicalEventQueue, &e, 0);
+          DiagnosticsLog::instance().addEntryf(
+              "[Panel] %s Released dur=%lums", buttonName(rep), static_cast<unsigned long>(durMs));
         }
         cand = rep = ButtonId::Unknown;
       }

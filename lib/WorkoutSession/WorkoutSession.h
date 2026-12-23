@@ -186,6 +186,8 @@ private:
     // Manual "free run" support
     ExpandedWorkout freeRunWorkout_{};
     bool beltHasStoppedSinceSuspend_ = false;
+    bool csafeLeftInUseSinceSuspend_ = false;
+    bool beltSeenMovingSinceStart_ = false;
     uint8_t desiredGuiUserId_ = 0;
     bool desiredGuiIsManual_ = false;
     static constexpr uint32_t kFreeRunDurationSeconds = 36000; // 10 hours - effectively indefinite

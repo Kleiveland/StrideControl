@@ -123,6 +123,7 @@ public:
     void requestInclineCommissioningAction(bool confirmHomed, bool zeroImu);
 
     HeartRateClient* getHeartRateClient() const { return deps_.hrClient; }
+    RunnerDynamics* getRunnerDynamics() const { return deps_.runnerDynamics; }
     const BleConfig& getBleConfig() const { return deps_.bleConfig; }
     void updateBleConfig(const BleConfig& cfg);
 

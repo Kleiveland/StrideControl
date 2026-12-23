@@ -38,6 +38,7 @@ public:
 
     const ControlRuntime& getControlRuntime() const { return controlRuntime_; }
     ControlRuntime& getControlRuntime() { return controlRuntime_; }
+    ApplicationOrchestrator* getOrchestrator() const { return orchestrator_; }
 
     InclineVerificationCommandInput getInclineVerificationCommandInput() const;
     CommandExecutionStatus getCommandExecutionStatus() const;

@@ -84,6 +84,8 @@ bool WorkoutSession::begin(const WorkoutSessionConfig& config) {
     distanceOvershootCarryKm_ = 0.0;
 
     beltHasStoppedSinceSuspend_ = false;
+    csafeLeftInUseSinceSuspend_ = false;
+    beltSeenMovingSinceStart_ = false;
     desiredGuiUserId_ = 0;
     desiredGuiIsManual_ = false;
     sessionGeneration_ = 0;
@@ -119,6 +121,8 @@ void WorkoutSession::end() {
     snapshot_.state = WorkoutSessionState::Uninitialized;
     pendingIntent_ = WorkoutCommandIntent{};
     beltHasStoppedSinceSuspend_ = false;
+    csafeLeftInUseSinceSuspend_ = false;
+    beltSeenMovingSinceStart_ = false;
     desiredGuiUserId_ = 0;
     desiredGuiIsManual_ = false;
 }
@@ -199,6 +203,8 @@ bool WorkoutSession::armWorkout(const ExpandedWorkout* workout, uint32_t nowMs, 
     snapshot_.wasEmergencyStopped = false;
     eStopRestartPending_ = false;
     beltHasStoppedSinceSuspend_ = false;
+    csafeLeftInUseSinceSuspend_ = false;
+    beltSeenMovingSinceStart_ = false;
 
     pendingShiftPrompt_ = false;
     netWorkSpeedDeltaKmh_ = 0.0f;
@@ -333,6 +339,8 @@ bool WorkoutSession::startFreeRun(uint32_t nowMs, uint8_t userId) {
     }
 
     beltHasStoppedSinceSuspend_ = false;
+    csafeLeftInUseSinceSuspend_ = false;
+    beltSeenMovingSinceStart_ = false;
 
     snapshot_.armedUserId = userId;
     snapshot_.sessionGeneration = sessionGeneration_;
@@ -800,8 +808,13 @@ void WorkoutSession::update(
                             applicationSnapshot.speed.status != SpeedSensorStatus::HardwareError &&
                             applicationSnapshot.speed.status != SpeedSensorStatus::Uninitialized;
     const bool beltMoving = speedValid && (applicationSnapshot.speed.speedKmh >= config_.beltMovingThresholdKmh);
-
-    const bool confirmedRunning = csafeInUse && beltMoving;
+    const bool signalDetected = applicationSnapshot.speed.initialized &&
+                                applicationSnapshot.speed.signalPresent &&
+                                applicationSnapshot.speed.status != SpeedSensorStatus::HardwareError &&
+                                applicationSnapshot.speed.status != SpeedSensorStatus::Uninitialized;
+    // Start/resume trigger: CSAFE IN_USE + first real tachometer pulse (past T610's 3-2-1 countdown,
+    // without waiting 10-11 s for 3 full intervals of measurementValid).
+    const bool startTrigger = csafeInUse && (beltMoving || signalDetected);
 
     const double currentRunnerDist = applicationSnapshot.runner.validatedDistanceKm;
     double distDelta = 0.0;
@@ -812,11 +825,11 @@ void WorkoutSession::update(
     }
     lastRunnerDistanceKm_ = currentRunnerDist;
 
-    // 0. Idle / Completed / Aborted state -> Auto-start free run if belt begins moving in manual mode
+    // 0. Idle / Completed / Aborted state -> Auto-start free run on CSAFE IN_USE + first belt pulse
     if (snapshot_.state == WorkoutSessionState::Idle ||
         snapshot_.state == WorkoutSessionState::Completed ||
         snapshot_.state == WorkoutSessionState::Aborted) {
-        if (confirmedRunning && desiredGuiIsManual_) {
+        if (startTrigger && desiredGuiIsManual_) {
             startFreeRun(nowMs, desiredGuiUserId_);
         }
         return;
@@ -826,22 +839,27 @@ void WorkoutSession::update(
         return;
     }
 
-    // 1. Armed -> Transition to Running once confirmed running (CSAFE InUse AND valid belt movement)
+    // 1. Armed -> Transition to Running on CSAFE IN_USE + first belt pulse
     if (snapshot_.state == WorkoutSessionState::Armed) {
-        if (confirmedRunning) {
+        if (startTrigger) {
             snapshot_.state = WorkoutSessionState::Running;
             snapshot_.suspended = false;
             snapshot_.freshSessionStarted = true;
+            beltSeenMovingSinceStart_ = beltMoving;
             startStep(0, nowMs, currentRunnerDist);
         }
         return;
     }
 
-    // 2. Suspended state -> Check for automatic continuation after confirmed physical restart
+    // 2. Suspended state -> Resume on CSAFE IN_USE + first belt pulse (after leaving IN_USE)
     if (snapshot_.state == WorkoutSessionState::Suspended) {
         if (!beltMoving) {
             beltHasStoppedSinceSuspend_ = true;
-        } else if (confirmedRunning && beltHasStoppedSinceSuspend_ && !isEmergencyStopped_) {
+        }
+        if (!csafeInUse) {
+            csafeLeftInUseSinceSuspend_ = true;
+        }
+        if (startTrigger && csafeLeftInUseSinceSuspend_ && !isEmergencyStopped_) {
             const bool switchFreeRunUser =
                 desiredGuiIsManual_ &&
                 snapshot_.workoutId == kFreeRunWorkoutId &&
@@ -894,7 +912,11 @@ void WorkoutSession::update(
                                             applicationSnapshot.speed.signalPresent &&
                                             applicationSnapshot.speed.status == SpeedSensorStatus::AwaitingInterval;
         if (!beltMoving) {
-            if (!lowSpeedDebounceActive_) {
+            if (!beltSeenMovingSinceStart_ && csafeInUse) {
+                // Initial ramp-up after CSAFE IN_USE: wait for first qualified belt speed
+                // before arming the low-speed auto-suspend debounce.
+                lowSpeedDebounceActive_ = false;
+            } else if (!lowSpeedDebounceActive_) {
                 lowSpeedDebounceActive_ = true;
                 lowSpeedStartMs_ = nowMs;
             } else {
@@ -906,6 +928,7 @@ void WorkoutSession::update(
                 }
             }
         } else {
+            beltSeenMovingSinceStart_ = true;
             lowSpeedDebounceActive_ = false;
         }
 
@@ -917,7 +940,7 @@ void WorkoutSession::update(
         if (distDelta > 0.0) {
             totalValidatedDistanceKm_ += distDelta;
             const float physicalInclinePct = applicationSnapshot.incline.estimatedInclinePct;
-            if (physicalInclinePct > 0.0f) {
+            if (physicalInclinePct >= 0.1f) {
                 totalElevationMeters_ += distDelta * 10.0 * static_cast<double>(physicalInclinePct);
             }
         }
@@ -1073,6 +1096,8 @@ bool WorkoutSession::suspend(uint32_t nowMs) {
     snapshot_.suspended = true;
     snapshot_.rampCancelable = false;
     beltHasStoppedSinceSuspend_ = false;
+    csafeLeftInUseSinceSuspend_ = false;
+    beltSeenMovingSinceStart_ = false;
     lastUpdateTimestampMs_ = nowMs;
     lowSpeedDebounceActive_ = false;
     clearPendingCommandIntent();
@@ -1088,6 +1113,7 @@ bool WorkoutSession::resume(uint32_t nowMs) {
     snapshot_.rampCancelable = userSkipActive_ && (stepElapsedMs_ < savedTargetDurationMs_);
     lastUpdateTimestampMs_ = nowMs; // Freezes out paused time
     lowSpeedDebounceActive_ = false;
+    beltSeenMovingSinceStart_ = false;
 
     if (snapshot_.currentStep.role == StepRole::WORK) {
         // Extend this drag's target duration by the estimated time needed to ramp back up to
@@ -1097,7 +1123,7 @@ bool WorkoutSession::resume(uint32_t nowMs) {
         runtimeStepTargetDurationMs_ += rampMs;
     }
 
-    // Confirmed T610 Test A/B/C:
+    // Confirmed T610 Test A/B/C (applies to both FreeRun and structured workouts):
     // - 1x Stop (Test B): T610 preserves speed and incline during pause (forceReissue = false).
     // - 2x Stop (Test A) & E-Stop (Test C): Reissue effective speed/incline immediately with
     //   forceReissue = true (using active per-step overrides if present) without waiting for 0% homing.

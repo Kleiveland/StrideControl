@@ -277,6 +277,7 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
     if (currentEstop != previousEstopActive_) {
         previousEstopActive_ = currentEstop;
         if (currentEstop) {
+            csafeGoInUseRetriesRemaining_ = 0;
             inclineTracker_.abort(nowMs);
             dispatcher_.clearAllTargets();
             session_.registerEmergencyStop(nowMs);
@@ -340,12 +341,23 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         // 3rd Physical Stop Detection and Keypad Routing
         PhysicalButtonEvent btnEvent{};
         while (console_.receivePhysicalButtonEvent(btnEvent)) {
+            if (btnEvent.action == PhysicalButtonAction::Released &&
+                btnEvent.button == ButtonId::QuickStart &&
+                csafeValid &&
+                snapshot.csafe.qualifiedState == CsafeMachineState::Paused) {
+                // On T610, QuickStart from PAUSED (0x06) does not emit 0x08 (STARTING).
+                // Arm GoInUse (0x85) on release (after key is settled) with bounded retry.
+                csafeGoInUseRetriesRemaining_ = 3;
+                csafeNextGoInUseTxMs_ = nowMs;
+                continue;
+            }
             if (btnEvent.action != PhysicalButtonAction::Pressed) {
                 continue;
             }
             const uint32_t eventTs = (btnEvent.timestampMs != 0) ? btnEvent.timestampMs : nowMs;
 
             if (btnEvent.button == ButtonId::Stop) {
+                csafeGoInUseRetriesRemaining_ = 0;
                 const bool estopEngaged = currentEstop || session_.getSnapshot().isEmergencyStopped;
                 if (!estopEngaged &&
                     session_.getSnapshot().continuationWindowActive &&
@@ -421,6 +433,20 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
             lastPhysicalButtonDurationMs_  = btnEvent.durationMs;
             physicalButtonCount_++;
             portEXIT_CRITICAL(&physicalButtonMux_);
+        }
+
+        // Bounded GoInUse (0x85) retry while T610 stays in PAUSED (0x06) after QuickStart release.
+        if (csafeGoInUseRetriesRemaining_ > 0) {
+            if (!csafeValid || currentEstop || snapshot.csafe.qualifiedState != CsafeMachineState::Paused) {
+                csafeGoInUseRetriesRemaining_ = 0;
+            } else if (static_cast<int32_t>(nowMs - csafeNextGoInUseTxMs_) >= 0) {
+                const bool sent = CsafeInterface::sendShortCommandActive(0x85);
+                DiagnosticsLog::instance().addEntryf(
+                    "[CSAFE] QuickStart release -> TX GoInUse (0x85) rem=%u sent=%d",
+                    static_cast<unsigned>(csafeGoInUseRetriesRemaining_), sent ? 1 : 0);
+                csafeGoInUseRetriesRemaining_--;
+                csafeNextGoInUseTxMs_ = nowMs + 1000U;
+            }
         }
 
         // 2. Execute sequenced coordinator tick (session.update followed by dispatcher.update)
