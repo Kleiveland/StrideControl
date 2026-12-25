@@ -505,6 +505,21 @@ struct ConsoleInterface::Impl {
     digitalWrite(config.pins.muteAll, HIGH);
   }
 
+  // Safely release O2 bus ownership during inter-retry / post-CLR cooldowns so IDLE1 runs
+  // and resets the Task Watchdog (prevents TASK_WDT reboots under worst-case retries),
+  // then cleanly re-synchronize before the next press.
+  bool cooldownYield(PhaseTracker& tracker, uint8_t& last, uint16_t ms) {
+    waitFreshPhase(tracker, IDLE, config.timing.endSyncTimeoutMs, last);
+    releaseOwnership();
+    if (ms > 0) {
+      vTaskDelay(pdMS_TO_TICKS(ms));
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    if (abortRequested.load()) return false;
+    return establishOwnership(tracker, last);
+  }
+
   void maintainBaseline(PhaseTracker& tracker, uint8_t& last, uint16_t ms) {
     uint32_t st = millis();
     while (millis() - st < ms && !abortRequested.load()) {
@@ -550,7 +565,10 @@ struct ConsoleInterface::Impl {
           AckMetrics a{}; uint8_t attempt = 0; ConsoleOutcome o;
           do {
             attempt++;
-            if (attempt > 1) maintainBaseline(t, last, config.timing.retryCooldownMs);
+            if (attempt > 1 && !cooldownYield(t, last, config.timing.retryCooldownMs)) {
+              o = abortRequested.load() ? ConsoleOutcome::Aborted : ConsoleOutcome::SyncFailure;
+              break;
+            }
             emitEvent(c, attempt == 1 ? CommandStatus::StepStarted : CommandStatus::Retrying, ConsoleOutcome::NoResponse, p[i].button, i + 1, n, attempt, 0, AckMetrics{}, attempt == 1 ? "Sending button" : "Retry NO_RESPONSE", norm);
             a = {}; o = pressOwned(t, last, p[i].button, p[i].holdMs, a);
           } while (o == ConsoleOutcome::NoResponse && attempt <= config.timing.maxLocalRetries && !abortRequested.load());
@@ -558,7 +576,9 @@ struct ConsoleInterface::Impl {
           if (o != ConsoleOutcome::NormalSingle) {
             emitEvent(c, CommandStatus::Failed, o, p[i].button, i + 1, n, attempt, 0, a, "Button press failed", norm);
             if (bus) releaseOwnership();
-            active.store(false); return;
+            active.store(false);
+            vTaskDelay(pdMS_TO_TICKS(10));
+            return;
           }
           emitEvent(c, CommandStatus::StepConfirmed, o, p[i].button, i + 1, n, attempt, 0, a, "Button confirmed", norm);
           maintainBaseline(t, last, p[i].pauseMs);
@@ -570,6 +590,7 @@ struct ConsoleInterface::Impl {
       }
       emitEvent(c, abortRequested.load() ? CommandStatus::Aborted : CommandStatus::Completed, abortRequested.load() ? ConsoleOutcome::Aborted : ConsoleOutcome::NormalSingle, ButtonId::Unknown, n, n, 0, 0, AckMetrics{}, abortRequested.load() ? "Aborted" : "Completed", norm);
       active.store(false);
+      vTaskDelay(pdMS_TO_TICKS(10));
       return;
     }
 
@@ -589,7 +610,10 @@ struct ConsoleInterface::Impl {
     AckMetrics modeAck{}; uint8_t modeAttempt = 0; ConsoleOutcome modeOutcome;
     do {
       modeAttempt++;
-      if (modeAttempt > 1) maintainBaseline(t, last, config.timing.retryCooldownMs);
+      if (modeAttempt > 1 && !cooldownYield(t, last, config.timing.retryCooldownMs)) {
+        modeOutcome = abortRequested.load() ? ConsoleOutcome::Aborted : ConsoleOutcome::SyncFailure;
+        break;
+      }
       emitEvent(c, modeAttempt == 1 ? CommandStatus::StepStarted : CommandStatus::Retrying, ConsoleOutcome::NoResponse, p[0].button, 1, n, modeAttempt, 0, AckMetrics{}, modeAttempt == 1 ? "Sending mode" : "Retry NO_RESPONSE", norm);
       modeAck = {}; modeOutcome = pressOwned(t, last, p[0].button, p[0].holdMs, modeAck);
     } while (modeOutcome == ConsoleOutcome::NoResponse && modeAttempt <= config.timing.maxLocalRetries && !abortRequested.load());
@@ -597,7 +621,9 @@ struct ConsoleInterface::Impl {
     if (modeOutcome != ConsoleOutcome::NormalSingle || abortRequested.load()) {
       emitEvent(c, abortRequested.load() ? CommandStatus::Aborted : CommandStatus::Failed, abortRequested.load() ? ConsoleOutcome::Aborted : modeOutcome, p[0].button, 1, n, modeAttempt, 0, modeAck, "Mode selection failed", norm);
       releaseOwnership();
-      active.store(false); return;
+      active.store(false);
+      vTaskDelay(pdMS_TO_TICKS(10));
+      return;
     }
     emitEvent(c, CommandStatus::StepConfirmed, modeOutcome, p[0].button, 1, n, modeAttempt, 0, modeAck, "Mode confirmed", norm);
     maintainBaseline(t, last, p[0].pauseMs);
@@ -617,7 +643,10 @@ struct ConsoleInterface::Impl {
         AckMetrics digitAck{}; uint8_t attempt = 0; ConsoleOutcome o;
         do {
           attempt++;
-          if (attempt > 1) maintainBaseline(t, last, config.timing.retryCooldownMs);
+          if (attempt > 1 && !cooldownYield(t, last, config.timing.retryCooldownMs)) {
+            o = abortRequested.load() ? ConsoleOutcome::Aborted : ConsoleOutcome::SyncFailure;
+            break;
+          }
           emitEvent(c, attempt == 1 ? CommandStatus::StepStarted : CommandStatus::Retrying, ConsoleOutcome::NoResponse, p[i].button, i + 1, n, attempt, sequenceRestarts, AckMetrics{}, attempt == 1 ? "Sending digit" : "Retry NO_RESPONSE", norm);
           digitAck = {}; o = pressOwned(t, last, p[i].button, p[i].holdMs, digitAck);
         } while (o == ConsoleOutcome::NoResponse && attempt <= config.timing.maxLocalRetries && !abortRequested.load());
@@ -671,14 +700,22 @@ struct ConsoleInterface::Impl {
         active.store(false); return;
       }
 
-      maintainBaseline(t, last, config.timing.postClearPauseMs);
+      if (!cooldownYield(t, last, config.timing.postClearPauseMs)) {
+        emitEvent(c, abortRequested.load() ? CommandStatus::Aborted : CommandStatus::Failed, abortRequested.load() ? ConsoleOutcome::Aborted : ConsoleOutcome::SyncFailure, ButtonId::Clear, failStep, n, 0, sequenceRestarts, clrAck, "Bus re-sync failed after CLR", norm);
+        releaseOwnership();
+        active.store(false);
+        vTaskDelay(pdMS_TO_TICKS(10));
+        return;
+      }
       emitEvent(c, CommandStatus::Retrying, ConsoleOutcome::NormalSingle, ButtonId::Clear, 0, n, 0, sequenceRestarts, clrAck, "CLR confirmed. Restarting digit sequence", norm);
     }
 
     if (abortRequested.load() || !digitsCompleted) {
       emitEvent(c, CommandStatus::Aborted, ConsoleOutcome::Aborted, ButtonId::Unknown, 0, n, 0, sequenceRestarts, AckMetrics{}, "Command Aborted", norm);
       releaseOwnership();
-      active.store(false); return;
+      active.store(false);
+      vTaskDelay(pdMS_TO_TICKS(10));
+      return;
     }
 
     // 3. Enter Step (NoResponse retry matching digits, no CLR on failure)
@@ -687,7 +724,10 @@ struct ConsoleInterface::Impl {
     ConsoleOutcome enterOutcome = ConsoleOutcome::NoResponse;
     do {
       enterAttempt++;
-      if (enterAttempt > 1) maintainBaseline(t, last, config.timing.retryCooldownMs);
+      if (enterAttempt > 1 && !cooldownYield(t, last, config.timing.retryCooldownMs)) {
+        enterOutcome = abortRequested.load() ? ConsoleOutcome::Aborted : ConsoleOutcome::SyncFailure;
+        break;
+      }
       emitEvent(c, enterAttempt == 1 ? CommandStatus::StepStarted : CommandStatus::Retrying,
                 ConsoleOutcome::NoResponse, ButtonId::Enter, enterIdx + 1, n, enterAttempt,
                 sequenceRestarts, AckMetrics{}, enterAttempt == 1 ? "Sending Enter" : "Retry Enter NO_RESPONSE", norm);
@@ -698,7 +738,9 @@ struct ConsoleInterface::Impl {
     if (enterOutcome != ConsoleOutcome::NormalSingle || abortRequested.load()) {
       emitEvent(c, abortRequested.load() ? CommandStatus::Aborted : CommandStatus::Failed, abortRequested.load() ? ConsoleOutcome::Aborted : enterOutcome, ButtonId::Enter, enterIdx + 1, n, enterAttempt, sequenceRestarts, enterAck, "Enter failed", norm);
       releaseOwnership();
-      active.store(false); return;
+      active.store(false);
+      vTaskDelay(pdMS_TO_TICKS(10));
+      return;
     }
     emitEvent(c, CommandStatus::StepConfirmed, enterOutcome, ButtonId::Enter, enterIdx + 1, n, enterAttempt, sequenceRestarts, enterAck, "Enter confirmed", norm);
     maintainBaseline(t, last, p[enterIdx].pauseMs);
@@ -723,6 +765,7 @@ struct ConsoleInterface::Impl {
 
     emitEvent(c, abortRequested.load() ? CommandStatus::Aborted : CommandStatus::Completed, abortRequested.load() ? ConsoleOutcome::Aborted : ConsoleOutcome::NormalSingle, ButtonId::Unknown, n, n, 0, sequenceRestarts, AckMetrics{}, abortRequested.load() ? "Aborted" : "Completed", norm);
     active.store(false);
+    vTaskDelay(pdMS_TO_TICKS(10));
   }
 
   static void commandTaskRouter(void* arg) { static_cast<Impl*>(arg)->commandTask(); }

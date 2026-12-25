@@ -60,17 +60,25 @@ void ControlCoordinator::tick(
             }
         } else {
             // Interval mode, fresh start only, Warmup step specifically:
-            // If the Warmup step's own configured target speed is 0/unset (SpeedMode::FREE): send speed=1.0
-            if (!sessionSnap.hasSpeedTarget || sessionSnap.currentStep.targetSpeedKmh < 0.5f) {
-                dispatcher.stageSpeedTarget(1.0f, ctx);
+            // From READY/STARTING, T610 natively starts at 1.0 km/h and 0.0% - do NOT inject
+            // redundant default commands that collide with the 3-2-1 startup buzzer.
+            // From PAUSED, T610 retains old targets, so stage safe defaults for unset axes.
+            if (startedFromPaused_) {
+                const StagedTargets staged = dispatcher.getStagedTargets();
+                if (!sessionSnap.currentStep.setIncline && !staged.pendingIncline) {
+                    dispatcher.stageInclineTarget(0.0f, ctx);
+                    DiagnosticsLog::instance().addEntryf(
+                        "[FreshStart] Interval mode (from PAUSED): Warmup incline unset -> staged default incline=0.0%%");
+                }
+                if ((!sessionSnap.hasSpeedTarget || sessionSnap.currentStep.targetSpeedKmh < 0.5f) && !staged.pendingSpeed) {
+                    dispatcher.stageSpeedTarget(1.0f, ctx);
+                    DiagnosticsLog::instance().addEntryf(
+                        "[FreshStart] Interval mode (from PAUSED): Warmup speed unset -> staged default speed=1.0 km/h");
+                }
+                startedFromPaused_ = false;
+            } else {
                 DiagnosticsLog::instance().addEntryf(
-                    "[FreshStart] Interval mode: Warmup speed unset -> staged default speed=1.0 km/h");
-            }
-            // If the Warmup step's own incline is unset (!setIncline): send incline=0.0
-            if (!sessionSnap.currentStep.setIncline) {
-                dispatcher.stageInclineTarget(0.0f, ctx);
-                DiagnosticsLog::instance().addEntryf(
-                    "[FreshStart] Interval mode: Warmup incline unset -> staged default incline=0.0%%");
+                    "[FreshStart] Interval mode (from READY/STARTING): skipping unset Warmup defaults");
             }
         }
     }

@@ -245,3 +245,10 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
 * **Sorting:** Monotonic `lastUsedTimestamp = max + 1` on save/select; sorted descending (top 2 shown as quick buttons on tablet).
 * **Per-Step Progression:** `WorkoutStep` supports `speedProgressionPerRepKmh` on `WORK` steps ($-2.0$ to $+2.0\text{ km/h}$).
 * **Text Editor (`index.html`):** Supports Norwegian/English step names (`Oppvarming`, `Drag`, `Hvile`, `Nedjogg`), durations (`20s`, `2min30s`, `1h`, `800m`, `1km`), speed (`4:20/km` or `13,8km/t`), incline (`2%`), and progression (`+0,1km/t`). A `4x` line starts a repeating group; a blank line closes it.
+
+---
+
+## 7. TODO / Pending Physical Validation
+
+* **IMU vs. Physical Incline Validation (`InclineVerifier`):** Measure `imu.relativeAngleDeg` and `incline.estimatedInclinePct` against actual T610 display incline at `0%`, `5%`, and `10%` (plus optional `2% -> 7%` check to separate bottom mechanical backlash at `0%` from `InclineSensor` ISR pulse loss with high `rejectedPulseCount`). Validate/update the `ALGORITHMIC DEFAULT` thresholds in `lib/InclineVerifier/InclineVerifierConfig.h`.
+* **Incline `POSITION_LIMIT_REACHED` on return to `0%`:** Live diagnostics showed `incline.status = POSITION_LIMIT_REACHED` and `positionTrusted = false` after returning to `0%` and pausing (`acceptedPulseCount = 13988`, `rejectedPulseCount = 566860`). Verify root cause during next incline calibration pass.

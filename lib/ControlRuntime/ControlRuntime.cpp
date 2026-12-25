@@ -595,19 +595,19 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         // 2. Execute sequenced coordinator tick (session.update followed by dispatcher.update)
         coordinator_.tick(session_, dispatcher_, adapter_, snapshot, nowMs);
 
-        // On a fresh manual start from READY/STARTING, ControlCoordinator intentionally sends no
-        // outbound command because T610 natively starts at 1.0 km/h and 0.0%. Passively record
-        // those known setpoints so the UI displays targets (not raw sensor drift) and physical
-        // +/- presses step from 1.0 km/h and 0.0%.
+        // On a fresh start from READY/STARTING (manual or interval with unset/FREE warmup),
+        // ControlCoordinator intentionally sends no outbound default commands because T610
+        // natively starts at 1.0 km/h and 0.0%. Passively record those known setpoints for
+        // any axis without a configured/pending target so the UI displays targets (not raw
+        // sensor drift) and physical +/- presses step from 1.0 km/h and 0.0%.
         const auto postSessSnap = session_.getSnapshot();
         if (postSessSnap.freshSessionStarted &&
-            postSessSnap.workoutId == WorkoutSession::kFreeRunWorkoutId &&
             !coordinator_.lastFreshStartWasFromPaused()) {
             const auto st = dispatcher_.getStagedTargets();
-            if (!st.pendingSpeed) {
+            if (!st.pendingSpeed && !postSessSnap.hasSpeedTarget) {
                 controller_.observePhysicalSpeedAdjustment(1.0f, nowMs);
             }
-            if (!st.pendingIncline) {
+            if (!st.pendingIncline && !postSessSnap.hasInclineTarget) {
                 controller_.observePhysicalInclineAdjustment(0.0f, 0, InclineDirectionHintSource::PhysicalQuickStart, nowMs);
             }
         }

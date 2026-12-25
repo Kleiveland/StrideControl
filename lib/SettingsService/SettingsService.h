@@ -85,6 +85,10 @@ private:
 
     SemaphoreHandle_t mutex_ = nullptr;
     bool initialized_ = false;
+    bool rampConfigCached_ = false;
+    RampCalibrationConfig cachedRampConfig_{};
+    bool maintenanceConfigCached_ = false;
+    MaintenanceConfig cachedMaintenanceConfig_{};
     std::atomic<uint32_t> settingsRevision_{0};
     SystemSettingsPtr activeSettings_;
     SystemSettingsPtr candidateSettings_;

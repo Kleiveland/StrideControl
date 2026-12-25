@@ -214,18 +214,26 @@ SpeedConfig SettingsService::getSpeedConfig() {
 MaintenanceConfig SettingsService::getMaintenanceConfig() {
     MaintenanceConfig cfg{};
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {
-        Preferences prefs;
-        if (prefs.begin(kNvsNamespace, true)) {
-            cfg.totalDistanceMeters = prefs.getULong64("maint_dist", 0);
-            cfg.totalTimeSeconds = prefs.getULong64("maint_time", 0);
-            String dateStr = prefs.getString("maint_lub_d", "");
-            strncpy(cfg.lastLubricationDate, dateStr.c_str(), sizeof(cfg.lastLubricationDate) - 1);
-            cfg.lastLubricationDate[sizeof(cfg.lastLubricationDate) - 1] = '\0';
-            cfg.lastLubricationTimeSeconds = prefs.getULong64("maint_lub_s", 0);
-            cfg.lubricationIntervalHours = prefs.getUInt("maint_lub_ih", 50);
-            cfg.lubricationIntervalDays = prefs.getUInt("maint_lub_id", 60);
-            prefs.end();
+        if (!maintenanceConfigCached_) {
+            Preferences prefs;
+            if (prefs.begin(kNvsNamespace, true)) {
+                cachedMaintenanceConfig_.totalDistanceMeters = prefs.getULong64("maint_dist", 0);
+                cachedMaintenanceConfig_.totalTimeSeconds = prefs.getULong64("maint_time", 0);
+                if (prefs.isKey("maint_lub_d")) {
+                    String dateStr = prefs.getString("maint_lub_d", "");
+                    strncpy(cachedMaintenanceConfig_.lastLubricationDate, dateStr.c_str(), sizeof(cachedMaintenanceConfig_.lastLubricationDate) - 1);
+                    cachedMaintenanceConfig_.lastLubricationDate[sizeof(cachedMaintenanceConfig_.lastLubricationDate) - 1] = '\0';
+                } else {
+                    cachedMaintenanceConfig_.lastLubricationDate[0] = '\0';
+                }
+                cachedMaintenanceConfig_.lastLubricationTimeSeconds = prefs.getULong64("maint_lub_s", 0);
+                cachedMaintenanceConfig_.lubricationIntervalHours = prefs.getUInt("maint_lub_ih", 50);
+                cachedMaintenanceConfig_.lubricationIntervalDays = prefs.getUInt("maint_lub_id", 60);
+                prefs.end();
+            }
+            maintenanceConfigCached_ = true;
         }
+        cfg = cachedMaintenanceConfig_;
         xSemaphoreGive(mutex_);
     }
     return cfg;
@@ -318,6 +326,8 @@ bool SettingsService::saveMaintenanceConfig(const MaintenanceConfig& config) {
             prefs.putUInt("maint_lub_ih", config.lubricationIntervalHours);
             prefs.putUInt("maint_lub_id", config.lubricationIntervalDays);
             prefs.end();
+            cachedMaintenanceConfig_ = config;
+            maintenanceConfigCached_ = true;
             ok = true;
         }
         xSemaphoreGive(mutex_);
@@ -333,6 +343,8 @@ bool SettingsService::saveMaintenanceTotals(uint64_t totalDistanceMeters, uint64
             prefs.putULong64("maint_dist", totalDistanceMeters);
             prefs.putULong64("maint_time", totalTimeSeconds);
             prefs.end();
+            cachedMaintenanceConfig_.totalDistanceMeters = totalDistanceMeters;
+            cachedMaintenanceConfig_.totalTimeSeconds = totalTimeSeconds;
             ok = true;
         }
         xSemaphoreGive(mutex_);
@@ -343,21 +355,25 @@ bool SettingsService::saveMaintenanceTotals(uint64_t totalDistanceMeters, uint64
 RampCalibrationConfig SettingsService::getRampCalibrationConfig() {
     RampCalibrationConfig cfg{};
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {
-        Preferences prefs;
-        if (prefs.begin(kNvsNamespace, true)) {
-            cfg.deadTimeMs = prefs.getUInt("ramp_dead", cfg.deadTimeMs);
-            cfg.accelMsPerKmh[0] = prefs.getFloat("ramp_a0", cfg.accelMsPerKmh[0]);
-            cfg.accelMsPerKmh[1] = prefs.getFloat("ramp_a1", cfg.accelMsPerKmh[1]);
-            cfg.accelMsPerKmh[2] = prefs.getFloat("ramp_a2", cfg.accelMsPerKmh[2]);
-            cfg.decelMsPerKmh[0] = prefs.getFloat("ramp_d0", cfg.decelMsPerKmh[0]);
-            cfg.decelMsPerKmh[1] = prefs.getFloat("ramp_d1", cfg.decelMsPerKmh[1]);
-            cfg.decelMsPerKmh[2] = prefs.getFloat("ramp_d2", cfg.decelMsPerKmh[2]);
-            cfg.loadMultiplier = prefs.getFloat("ramp_load", cfg.loadMultiplier);
-            cfg.calibrated = prefs.getBool("ramp_cal", false);
-            cfg.source = static_cast<CalibrationSource>(prefs.getUChar("ramp_src", static_cast<uint8_t>(CalibrationSource::Unknown)));
-            cfg.calibratedAtMs = prefs.getUInt("ramp_at", 0);
-            prefs.end();
+        if (!rampConfigCached_) {
+            Preferences prefs;
+            if (prefs.begin(kNvsNamespace, true)) {
+                cachedRampConfig_.deadTimeMs = prefs.getUInt("ramp_dead", cachedRampConfig_.deadTimeMs);
+                if (prefs.isKey("ramp_a0")) cachedRampConfig_.accelMsPerKmh[0] = prefs.getFloat("ramp_a0", cachedRampConfig_.accelMsPerKmh[0]);
+                if (prefs.isKey("ramp_a1")) cachedRampConfig_.accelMsPerKmh[1] = prefs.getFloat("ramp_a1", cachedRampConfig_.accelMsPerKmh[1]);
+                if (prefs.isKey("ramp_a2")) cachedRampConfig_.accelMsPerKmh[2] = prefs.getFloat("ramp_a2", cachedRampConfig_.accelMsPerKmh[2]);
+                if (prefs.isKey("ramp_d0")) cachedRampConfig_.decelMsPerKmh[0] = prefs.getFloat("ramp_d0", cachedRampConfig_.decelMsPerKmh[0]);
+                if (prefs.isKey("ramp_d1")) cachedRampConfig_.decelMsPerKmh[1] = prefs.getFloat("ramp_d1", cachedRampConfig_.decelMsPerKmh[1]);
+                if (prefs.isKey("ramp_d2")) cachedRampConfig_.decelMsPerKmh[2] = prefs.getFloat("ramp_d2", cachedRampConfig_.decelMsPerKmh[2]);
+                if (prefs.isKey("ramp_load")) cachedRampConfig_.loadMultiplier = prefs.getFloat("ramp_load", cachedRampConfig_.loadMultiplier);
+                cachedRampConfig_.calibrated = prefs.getBool("ramp_cal", false);
+                cachedRampConfig_.source = static_cast<CalibrationSource>(prefs.getUChar("ramp_src", static_cast<uint8_t>(CalibrationSource::Unknown)));
+                cachedRampConfig_.calibratedAtMs = prefs.getUInt("ramp_at", 0);
+                prefs.end();
+            }
+            rampConfigCached_ = true;
         }
+        cfg = cachedRampConfig_;
         xSemaphoreGive(mutex_);
     }
     return cfg;
@@ -380,6 +396,8 @@ bool SettingsService::saveRampCalibrationConfig(const RampCalibrationConfig& con
             prefs.putUChar("ramp_src", static_cast<uint8_t>(config.source));
             prefs.putUInt("ramp_at", config.calibratedAtMs);
             prefs.end();
+            cachedRampConfig_ = config;
+            rampConfigCached_ = true;
             ok = true;
         }
         xSemaphoreGive(mutex_);
@@ -421,6 +439,10 @@ void SettingsService::factoryReset() {
             prefs.clear();
             prefs.end();
         }
+        rampConfigCached_ = false;
+        cachedRampConfig_ = RampCalibrationConfig{};
+        maintenanceConfigCached_ = false;
+        cachedMaintenanceConfig_ = MaintenanceConfig{};
         if (!activeSettings_) {
             activeSettings_ = makeSystemSettings();
         }

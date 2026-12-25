@@ -67,22 +67,13 @@ public:
         {
             float reqSpd = 0.0f, reqInc = 0.0f; bool reqSpdActive = false, reqIncActive = false;
             runtime_.getRequestedTargets(reqSpd, reqSpdActive, reqInc, reqIncActive);
-            const auto ctrlSnap = runtime_.getControllerSnapshot();
             if (!report.hasSpeedTarget) {
                 if (staged.pendingSpeed)  { report.targetSpeedKmh = staged.speedKmh; report.hasSpeedTarget = true; }
                 else if (reqSpdActive)    { report.targetSpeedKmh = reqSpd;          report.hasSpeedTarget = true; }
-                else if (ctrlSnap.physicalSpeedTargetValid && ctrlSnap.acceptedPhysicalSpeedTargetKmh >= 0.5f) {
-                    report.targetSpeedKmh = ctrlSnap.acceptedPhysicalSpeedTargetKmh;
-                    report.hasSpeedTarget = true;
-                }
             }
             if (!report.hasInclineTarget) {
                 if (staged.pendingIncline) { report.targetInclinePct = staged.inclinePct; report.hasInclineTarget = true; }
                 else if (reqIncActive)     { report.targetInclinePct = reqInc;            report.hasInclineTarget = true; }
-                else if (ctrlSnap.inclineTargetValid) {
-                    report.targetInclinePct = ctrlSnap.acceptedInclineTargetPct;
-                    report.hasInclineTarget = true;
-                }
             }
         }
         report.runnerSpeedKmh = telem.snapshot.runner.runnerSpeedKmh;
@@ -322,6 +313,8 @@ void setup() {
     Serial.println("   Profile: ESP32-S3-DEVKITC-1-N16R8 (Production) ");
 #endif
     Serial.printf("   Reset reason: %s (%d)\n", stridecontrol::getBootResetReasonName(), stridecontrol::getBootResetCode());
+    stridecontrol::DiagnosticsLog::instance().addEntryf("[Boot] Reset reason: %s (%d)",
+        stridecontrol::getBootResetReasonName(), stridecontrol::getBootResetCode());
     Serial.println("==================================================");
 
     // 1. Mount LittleFS Filesystem for UI Hosting & Configuration

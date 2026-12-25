@@ -234,6 +234,9 @@ bool WorkoutSession::armWorkout(const ExpandedWorkout* workout, uint32_t nowMs, 
     snapshot_.activeRunningTimeMs = 0;
     snapshot_.totalValidatedDistanceKm = 0.0;
     snapshot_.stepElapsedMs = 0;
+    snapshot_.stepRemainingMs = (workout->steps[0].durationType == DurationType::TIME_SECONDS)
+        ? (workout->steps[0].durationValue * 1000U)
+        : 0U;
     snapshot_.stepElapsedValidatedDistanceKm = 0.0;
     snapshot_.stepProgressFraction = 0.0f;
     snapshot_.stepRemainingFraction = 1.0f;
@@ -661,6 +664,9 @@ void WorkoutSession::advanceStep(uint32_t nowMs, double currentRunnerDistanceKm)
 }
 
 void WorkoutSession::registerPhysicalStop(uint32_t nowMs) {
+    if (!initialized_ || !snapshot_.active) {
+        return;
+    }
     physicalStopCount_++;
     snapshot_.physicalStopCount = physicalStopCount_;
 

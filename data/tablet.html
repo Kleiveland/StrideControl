@@ -2662,7 +2662,12 @@ function layoutOf(plan, sess, idx) {
   plan.seq.forEach((x, i) => {
     let L = x.sec;
     if (i < idx && D.length) L = isFiniteNumber(D[i]) ? D[i] / 1000 : 0;
-    else if (i === idx && isFiniteNumber(sess.stepElapsedMs) && isFiniteNumber(sess.stepRemainingMs))
+    else if (
+      i === idx &&
+      isFiniteNumber(sess.stepElapsedMs) &&
+      isFiniteNumber(sess.stepRemainingMs) &&
+      sess.stepElapsedMs + sess.stepRemainingMs > 0
+    )
       L = (sess.stepElapsedMs + sess.stepRemainingMs) / 1000;
     starts.push(T);
     lens.push(L);
