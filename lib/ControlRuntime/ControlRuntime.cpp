@@ -456,8 +456,11 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                                         "[ManualAdjust] Incline%s chatter(%u) -> Settling",
                                         isPlus ? "+" : "-", static_cast<unsigned>(inclineHold_.burstCount));
                                 } else {
+                                    const bool suppress = inclineHold_.suppressShortStep;
                                     inclineHold_.reset();
-                                    applyShortPhysicalInclineStep(isPlus, snapshot, eventTs);
+                                    if (!suppress) {
+                                        applyShortPhysicalInclineStep(isPlus, snapshot, eventTs);
+                                    }
                                 }
                             } else {
                                 enterInclineHold(isPlus, eventTs);
@@ -478,6 +481,11 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                             DiagnosticsLog::instance().addEntryf(
                                 "[ManualAdjust] Incline%s Holding release -> Settling",
                                 isPlus ? "+" : "-");
+                        } else if (inclineHold_.phase == ManualAdjustPhase::Settling) {
+                            inclineHold_.hasLastReleased = true;
+                            inclineHold_.lastReleasedIsPlus = isPlus;
+                            inclineHold_.lastReleasedMs = eventTs;
+                            inclineHold_.settlingStartedMs = eventTs;
                         }
                     }
                     continue;
@@ -527,8 +535,12 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                     ? static_cast<uint32_t>(eventTs - inclineHold_.lastReleasedMs)
                     : UINT32_MAX;
                 const bool isBounce = (gapMs < kSameButtonRefractoryMs);
-                if (!isBounce &&
-                    (inclineHold_.phase == ManualAdjustPhase::Idle || inclineHold_.phase == ManualAdjustPhase::Settling)) {
+                if (inclineHold_.phase == ManualAdjustPhase::Settling &&
+                    inclineHold_.isPlus == isPlus &&
+                    gapMs < kInclineChatterGapMs) {
+                    // Continuation chatter pulse of an active hold: stay in Settling and refresh timer.
+                    inclineHold_.settlingStartedMs = eventTs;
+                } else if (inclineHold_.phase == ManualAdjustPhase::Idle || inclineHold_.phase == ManualAdjustPhase::Settling) {
                     // Publish direction hint immediately on Pressed (before motor pulses start)
                     // so InclineSensor always attributes movement direction and keeps positionTrusted.
                     const uint8_t dirHint = static_cast<uint8_t>(isPlus ? InclineDirection::Up : InclineDirection::Down);
@@ -542,6 +554,9 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                     inclineHold_.isPlus = isPlus;
                     inclineHold_.pressedMs = eventTs;
                     inclineHold_.lastGapMs = gapMs;
+                    // Still track bounce presses so a >=500ms hold or chatter burst is never dropped,
+                    // while preventing a single short bounce from double-stepping +/-0.1%.
+                    inclineHold_.suppressShortStep = isBounce;
                 }
             }
 

@@ -228,6 +228,7 @@ private:
         uint8_t burstCount = 0;
         bool burstDirectionIsPlus = false;
         uint32_t lastGapMs = UINT32_MAX;
+        bool suppressShortStep = false;
 
         void reset() {
             phase = ManualAdjustPhase::Idle;
@@ -238,6 +239,7 @@ private:
             stabilityWindowStartMs = 0;
             stabilityMinVal = 0.0f;
             stabilityMaxVal = 0.0f;
+            suppressShortStep = false;
         }
     };
 
