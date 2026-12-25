@@ -148,7 +148,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 
 * **Signal:** Pin 11 ($4.68\text{ V}$ idle, $\approx 394\text{ Hz}$ moving).
 * **Filtering:** `CHANGE` ISR requiring both HIGH and LOW half-periods $\ge 200\ \mu\text{s}$ (with latched `lastLowValid`). Qualification: `movementStartWindowMs = 80 ms`, `movementStopTimeoutMs = 150 ms`.
-* **Calibration:** `pulsesPerPercentUp = 579.0f`, `pulsesPerPercentDown = 575.0f`.
+* **Calibration:** `pulsesPerPercentUp = 574.1f`, `pulsesPerPercentDown = 575.0f`.
 * **Direction & Homing:** Physical `Up`/`Down` direction is derived independently from IMU deck angle delta ($\pm 0.18^\circ$ stationary, $\pm 0.35^\circ$ under vibration). Quick Start homes to 0.0%; incline is persisted on stop, and a manual `Re-home Incline` action is provided.
 
 ### 3.3 IMU & Runner Presence (`ImuInterface`, `RunnerDynamics`)

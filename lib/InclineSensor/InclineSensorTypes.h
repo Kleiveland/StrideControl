@@ -4,7 +4,7 @@
 namespace stridecontrol {
 
 struct InclineCalibration {
-  float pulsesPerPercentUp = 579.0f;
+  float pulsesPerPercentUp = 574.1f;
   float pulsesPerPercentDown = 575.0f;
 };
 
