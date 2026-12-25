@@ -31,10 +31,13 @@ public:
         uint32_t nowMs
     );
 
+    bool lastFreshStartWasFromPaused() const { return lastFreshStartWasFromPaused_; }
+
     static const char* version();
 
 private:
     bool startedFromPaused_ = false;
+    bool lastFreshStartWasFromPaused_ = false;
 };
 
 } // namespace stridecontrol

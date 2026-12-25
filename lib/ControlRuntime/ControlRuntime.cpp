@@ -369,6 +369,9 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                             const uint32_t heldMs = (btnEvent.durationMs != 0)
                                 ? btnEvent.durationMs
                                 : static_cast<uint32_t>(eventTs - speedHold_.pressedMs);
+                            speedHold_.hasLastReleased = true;
+                            speedHold_.lastReleasedIsPlus = isPlus;
+                            speedHold_.lastReleasedMs = eventTs;
                             if (heldMs < kHoldThresholdMs) {
                                 speedHold_.reset();
                                 applyShortPhysicalSpeedStep(isPlus, snapshot, eventTs);
@@ -379,6 +382,9 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                                 speedHold_.stabilityWindowActive = false;
                             }
                         } else if (speedHold_.phase == ManualAdjustPhase::Holding) {
+                            speedHold_.hasLastReleased = true;
+                            speedHold_.lastReleasedIsPlus = isPlus;
+                            speedHold_.lastReleasedMs = eventTs;
                             speedHold_.phase = ManualAdjustPhase::Settling;
                             speedHold_.settlingStartedMs = eventTs;
                             speedHold_.stabilityWindowActive = false;
@@ -393,6 +399,9 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                             const uint32_t heldMs = (btnEvent.durationMs != 0)
                                 ? btnEvent.durationMs
                                 : static_cast<uint32_t>(eventTs - inclineHold_.pressedMs);
+                            inclineHold_.hasLastReleased = true;
+                            inclineHold_.lastReleasedIsPlus = isPlus;
+                            inclineHold_.lastReleasedMs = eventTs;
                             if (heldMs < kHoldThresholdMs) {
                                 inclineHold_.reset();
                                 applyShortPhysicalInclineStep(isPlus, snapshot, eventTs);
@@ -403,6 +412,9 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                                 inclineHold_.stabilityWindowActive = false;
                             }
                         } else if (inclineHold_.phase == ManualAdjustPhase::Holding) {
+                            inclineHold_.hasLastReleased = true;
+                            inclineHold_.lastReleasedIsPlus = isPlus;
+                            inclineHold_.lastReleasedMs = eventTs;
                             inclineHold_.phase = ManualAdjustPhase::Settling;
                             inclineHold_.settlingStartedMs = eventTs;
                             inclineHold_.stabilityWindowActive = false;
@@ -438,7 +450,11 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
             } else if (btnEvent.button == ButtonId::SpeedPlus || btnEvent.button == ButtonId::SpeedMinus) {
                 if (rampTestTracker_.active() || estopEngagedNow) continue;
                 const bool isPlus = (btnEvent.button == ButtonId::SpeedPlus);
-                if (speedHold_.phase == ManualAdjustPhase::Idle || speedHold_.phase == ManualAdjustPhase::Settling) {
+                const bool isBounce = speedHold_.hasLastReleased &&
+                                      speedHold_.lastReleasedIsPlus == isPlus &&
+                                      static_cast<uint32_t>(eventTs - speedHold_.lastReleasedMs) < kSameButtonRefractoryMs;
+                if (!isBounce &&
+                    (speedHold_.phase == ManualAdjustPhase::Idle || speedHold_.phase == ManualAdjustPhase::Settling)) {
                     speedHold_.reset();
                     speedHold_.phase = ManualAdjustPhase::Pressed;
                     speedHold_.isPlus = isPlus;
@@ -447,7 +463,11 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
             } else if (btnEvent.button == ButtonId::InclinePlus || btnEvent.button == ButtonId::InclineMinus) {
                 if (estopEngagedNow) continue;
                 const bool isPlus = (btnEvent.button == ButtonId::InclinePlus);
-                if (inclineHold_.phase == ManualAdjustPhase::Idle || inclineHold_.phase == ManualAdjustPhase::Settling) {
+                const bool isBounce = inclineHold_.hasLastReleased &&
+                                      inclineHold_.lastReleasedIsPlus == isPlus &&
+                                      static_cast<uint32_t>(eventTs - inclineHold_.lastReleasedMs) < kSameButtonRefractoryMs;
+                if (!isBounce &&
+                    (inclineHold_.phase == ManualAdjustPhase::Idle || inclineHold_.phase == ManualAdjustPhase::Settling)) {
                     inclineHold_.reset();
                     inclineHold_.phase = ManualAdjustPhase::Pressed;
                     inclineHold_.isPlus = isPlus;
@@ -489,6 +509,23 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
 
         // 2. Execute sequenced coordinator tick (session.update followed by dispatcher.update)
         coordinator_.tick(session_, dispatcher_, adapter_, snapshot, nowMs);
+
+        // On a fresh manual start from READY/STARTING, ControlCoordinator intentionally sends no
+        // outbound command because T610 natively starts at 1.0 km/h and 0.0%. Passively record
+        // those known setpoints so the UI displays targets (not raw sensor drift) and physical
+        // +/- presses step from 1.0 km/h and 0.0%.
+        const auto postSessSnap = session_.getSnapshot();
+        if (postSessSnap.freshSessionStarted &&
+            postSessSnap.workoutId == WorkoutSession::kFreeRunWorkoutId &&
+            !coordinator_.lastFreshStartWasFromPaused()) {
+            const auto st = dispatcher_.getStagedTargets();
+            if (!st.pendingSpeed) {
+                controller_.observePhysicalSpeedAdjustment(1.0f, nowMs);
+            }
+            if (!st.pendingIncline) {
+                controller_.observePhysicalInclineAdjustment(0.0f, 0, InclineDirectionHintSource::PhysicalQuickStart, nowMs);
+            }
+        }
     } else {
         lostAuthorityCount_++;
         if (authorityLostSinceMs_ == 0) {

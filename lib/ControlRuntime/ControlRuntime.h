@@ -178,7 +178,8 @@ public:
         Settling
     };
 
-    static constexpr uint32_t kHoldThresholdMs = 400;           // Configurable: 400-600 ms
+    static constexpr uint32_t kHoldThresholdMs = 650;           // Configurable: matches T610 repeat delay (~650 ms)
+    static constexpr uint32_t kSameButtonRefractoryMs = 80;     // Debounce gap for split O1/O2 presses (30-58 ms observed)
     static constexpr uint32_t kMaxHoldDurationMs = 15000;       // Watchdog if Released is lost
     static constexpr uint32_t kSpeedSettlingWindowMs = 1200;    // Stability window after hold release
     static constexpr float    kSpeedSettlingSpreadKmh = 0.15f;  // Max allowed p-p spread in window
@@ -213,6 +214,9 @@ private:
         uint32_t stabilityWindowStartMs = 0;
         float stabilityMinVal = 0.0f;
         float stabilityMaxVal = 0.0f;
+        bool hasLastReleased = false;
+        bool lastReleasedIsPlus = false;
+        uint32_t lastReleasedMs = 0;
 
         void reset() {
             phase = ManualAdjustPhase::Idle;

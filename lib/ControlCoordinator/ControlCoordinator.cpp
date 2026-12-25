@@ -32,6 +32,7 @@ void ControlCoordinator::tick(
     // 2. Safe defaults on fresh session start (only when unset)
     const WorkoutSessionSnapshot sessionSnap = session.getSnapshot();
     if (sessionSnap.freshSessionStarted) {
+        lastFreshStartWasFromPaused_ = startedFromPaused_;
         TargetContext ctx;
         ctx.origin = TargetOrigin::WorkoutGenerated;
         ctx.sessionGeneration = sessionSnap.sessionGeneration;
