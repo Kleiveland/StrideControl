@@ -181,10 +181,14 @@ public:
     static constexpr uint32_t kHoldThresholdMs = 650;           // Configurable: matches T610 repeat delay (~650 ms)
     static constexpr uint32_t kSameButtonRefractoryMs = 80;     // Debounce gap for split O1/O2 presses (30-58 ms observed)
     static constexpr uint32_t kMaxHoldDurationMs = 15000;       // Watchdog if Released is lost
-    static constexpr uint32_t kSpeedSettlingWindowMs = 1200;    // Stability window after hold release
-    static constexpr float    kSpeedSettlingSpreadKmh = 0.15f;  // Max allowed p-p spread in window
-    static constexpr uint32_t kSpeedSettlingTimeoutMs = 10000;  // Watchdog if belt never stabilizes
+    static constexpr uint32_t kSpeedSettlingDelayMs = 2500;     // Wait for T610 motor dead-time before stability window
+    static constexpr uint32_t kSpeedSettlingWindowMs = 2000;    // Must stay flat for 2.0 s (rejects slow ~0.15 km/h/s ramp)
+    static constexpr float    kSpeedSettlingSpreadKmh = 0.15f;  // Max allowed p-p spread in flat window
+    static constexpr uint32_t kSpeedSettlingTimeoutMs = 15000;  // Watchdog if belt never stabilizes
+    static constexpr uint32_t kInclineSettlingDelayMs = 1000;   // Wait for incline motor start before checking !moving
     static constexpr uint32_t kInclineSettlingTimeoutMs = 15000;// Watchdog if incline never settles
+    static constexpr uint32_t kInclineBurstWindowMs = 1000;     // Detect chattering T610 incline hold
+    static constexpr uint8_t  kInclineBurstThreshold = 4;       // >= 4 presses in 1.0 s -> Settling sync
     static constexpr uint32_t kReadyHomingSettleMs = 2000;       // Safe auto-home at READY when stationary
 
     ManualAdjustPhase getSpeedManualAdjustPhase() const { return speedHold_.phase; }
@@ -218,6 +222,9 @@ private:
         bool hasLastReleased = false;
         bool lastReleasedIsPlus = false;
         uint32_t lastReleasedMs = 0;
+        uint32_t burstWindowStartMs = 0;
+        uint8_t burstCount = 0;
+        bool burstDirectionIsPlus = false;
 
         void reset() {
             phase = ManualAdjustPhase::Idle;

@@ -437,13 +437,35 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                             inclineHold_.lastReleasedIsPlus = isPlus;
                             inclineHold_.lastReleasedMs = eventTs;
                             if (heldMs < kHoldThresholdMs) {
-                                inclineHold_.reset();
-                                applyShortPhysicalInclineStep(isPlus, snapshot, eventTs);
+                                if (inclineHold_.burstCount == 0 ||
+                                    inclineHold_.burstDirectionIsPlus != isPlus ||
+                                    static_cast<uint32_t>(eventTs - inclineHold_.burstWindowStartMs) > kInclineBurstWindowMs) {
+                                    inclineHold_.burstWindowStartMs = eventTs;
+                                    inclineHold_.burstCount = 1;
+                                    inclineHold_.burstDirectionIsPlus = isPlus;
+                                } else {
+                                    inclineHold_.burstCount++;
+                                }
+                                if (inclineHold_.burstCount >= kInclineBurstThreshold) {
+                                    enterInclineHold(isPlus, eventTs);
+                                    inclineHold_.phase = ManualAdjustPhase::Settling;
+                                    inclineHold_.settlingStartedMs = eventTs;
+                                    inclineHold_.stabilityWindowActive = false;
+                                    DiagnosticsLog::instance().addEntryf(
+                                        "[ManualAdjust] Incline%s burst(%u) -> Settling",
+                                        isPlus ? "+" : "-", static_cast<unsigned>(inclineHold_.burstCount));
+                                } else {
+                                    inclineHold_.reset();
+                                    applyShortPhysicalInclineStep(isPlus, snapshot, eventTs);
+                                }
                             } else {
                                 enterInclineHold(isPlus, eventTs);
                                 inclineHold_.phase = ManualAdjustPhase::Settling;
                                 inclineHold_.settlingStartedMs = eventTs;
                                 inclineHold_.stabilityWindowActive = false;
+                                DiagnosticsLog::instance().addEntryf(
+                                    "[ManualAdjust] Incline%s release (%lums) -> Settling",
+                                    isPlus ? "+" : "-", static_cast<unsigned long>(heldMs));
                             }
                         } else if (inclineHold_.phase == ManualAdjustPhase::Holding) {
                             inclineHold_.hasLastReleased = true;
@@ -452,6 +474,9 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                             inclineHold_.phase = ManualAdjustPhase::Settling;
                             inclineHold_.settlingStartedMs = eventTs;
                             inclineHold_.stabilityWindowActive = false;
+                            DiagnosticsLog::instance().addEntryf(
+                                "[ManualAdjust] Incline%s Holding release -> Settling",
+                                isPlus ? "+" : "-");
                         }
                     }
                     continue;
@@ -1361,6 +1386,7 @@ void ControlRuntime::enterSpeedHold(bool isPlus, uint32_t nowMs) {
     speedHold_.stabilityWindowActive = false;
     // Immediately prevent NVS speed learning from using stale commanded target during physical hold.
     controller_.invalidateSpeedLearningTrust(nowMs);
+    DiagnosticsLog::instance().addEntryf("[ManualAdjust] Speed%s -> Holding", isPlus ? "+" : "-");
 }
 
 void ControlRuntime::enterInclineHold(bool isPlus, uint32_t nowMs) {
@@ -1372,6 +1398,7 @@ void ControlRuntime::enterInclineHold(bool isPlus, uint32_t nowMs) {
         ? InclineDirectionHintSource::PhysicalInclinePlus
         : InclineDirectionHintSource::PhysicalInclineMinus;
     controller_.publishInclineDirectionHint(dirHint, source, nowMs);
+    DiagnosticsLog::instance().addEntryf("[ManualAdjust] Incline%s -> Holding", isPlus ? "+" : "-");
 }
 
 void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, uint32_t nowMs) {
@@ -1383,12 +1410,19 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
     } else if (speedHold_.phase == ManualAdjustPhase::Holding) {
         if (static_cast<uint32_t>(nowMs - speedHold_.pressedMs) >= kMaxHoldDurationMs) {
             // Watchdog: Released never arrived (e.g. outbound command interrupted hold).
+            DiagnosticsLog::instance().addEntry("[ManualAdjust] Speed Holding watchdog timeout -> Idle");
             speedHold_.reset();
         }
     } else if (speedHold_.phase == ManualAdjustPhase::Settling) {
-        if (static_cast<uint32_t>(nowMs - speedHold_.settlingStartedMs) >= kSpeedSettlingTimeoutMs) {
+        const uint32_t elapsedSinceRelease = static_cast<uint32_t>(nowMs - speedHold_.settlingStartedMs);
+        if (elapsedSinceRelease >= kSpeedSettlingTimeoutMs) {
             // Watchdog: belt speed never stabilized; do not commit uncertain target.
+            DiagnosticsLog::instance().addEntryf(
+                "[ManualAdjust] Speed Settling watchdog timeout (last=%.2f)", snapshot.speed.speedKmh);
             speedHold_.reset();
+        } else if (elapsedSinceRelease < kSpeedSettlingDelayMs) {
+            // Wait for T610 drive motor dead-time / acceleration ramp before evaluating stability.
+            speedHold_.stabilityWindowActive = false;
         } else if (snapshot.speed.measurementValid &&
                    std::isfinite(snapshot.speed.speedKmh) &&
                    snapshot.speed.speedKmh >= session_.getConfig().beltMovingThresholdKmh) {
@@ -1407,11 +1441,15 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
                     speedHold_.stabilityMaxVal = measured;
                 } else if (static_cast<uint32_t>(nowMs - speedHold_.stabilityWindowStartMs) >= kSpeedSettlingWindowMs) {
                     const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
-                    float synced = measured;
+                    const float avg = (speedHold_.stabilityMinVal + speedHold_.stabilityMaxVal) * 0.5f;
+                    float synced = std::round(avg * 10.0f) / 10.0f;
                     if (synced < 0.8f) synced = 0.8f;
                     if (synced > maxSpeed) synced = maxSpeed;
                     controller_.observePhysicalSpeedAdjustment(synced, nowMs);
                     session_.reportWorkSpeedAdjustment(synced);
+                    DiagnosticsLog::instance().addEntryf(
+                        "[ManualAdjust] Speed synced=%.1f (min=%.2f max=%.2f)",
+                        synced, speedHold_.stabilityMinVal, speedHold_.stabilityMaxVal);
                     speedHold_.reset();
                 }
             }
@@ -1428,19 +1466,24 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
     } else if (inclineHold_.phase == ManualAdjustPhase::Holding) {
         if (static_cast<uint32_t>(nowMs - inclineHold_.pressedMs) >= kMaxHoldDurationMs) {
             // Watchdog: Released never arrived.
+            DiagnosticsLog::instance().addEntry("[ManualAdjust] Incline Holding watchdog timeout -> Idle");
             inclineHold_.reset();
         }
     } else if (inclineHold_.phase == ManualAdjustPhase::Settling) {
-        if (static_cast<uint32_t>(nowMs - inclineHold_.settlingStartedMs) >= kInclineSettlingTimeoutMs) {
+        const uint32_t elapsedSinceRelease = static_cast<uint32_t>(nowMs - inclineHold_.settlingStartedMs);
+        if (elapsedSinceRelease >= kInclineSettlingTimeoutMs) {
             // Watchdog: incline never finished settling; do not commit uncertain target.
+            DiagnosticsLog::instance().addEntryf(
+                "[ManualAdjust] Incline Settling watchdog timeout (est=%.2f)", snapshot.incline.estimatedInclinePct);
             inclineHold_.reset();
-        } else {
+            inclineHold_.burstCount = 0;
+        } else if (elapsedSinceRelease >= kInclineSettlingDelayMs) {
             const bool settled = !snapshot.incline.moving &&
                                  !snapshot.incline.signalPresent &&
                                  snapshot.incline.status != InclineStatus::QualifyingMovement;
             if (settled &&
                 snapshot.incline.initialized &&
-                snapshot.incline.positionTrusted &&
+                (snapshot.incline.positionTrusted || snapshot.incline.homed) &&
                 std::isfinite(snapshot.incline.estimatedInclinePct)) {
                 float rounded = std::round(snapshot.incline.estimatedInclinePct * 10.0f) / 10.0f;
                 if (rounded < 0.0f) rounded = 0.0f;
@@ -1450,7 +1493,11 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
                     : InclineDirectionHintSource::PhysicalInclineMinus;
                 controller_.observePhysicalInclineAdjustment(rounded, 0, source, nowMs);
                 session_.reportStepInclineAdjustment(rounded);
+                DiagnosticsLog::instance().addEntryf(
+                    "[ManualAdjust] Incline synced=%.1f%% (est=%.2f)",
+                    rounded, snapshot.incline.estimatedInclinePct);
                 inclineHold_.reset();
+                inclineHold_.burstCount = 0;
             }
         }
     }
