@@ -178,8 +178,10 @@ public:
         Settling
     };
 
-    static constexpr uint32_t kHoldThresholdMs = 650;           // Configurable: matches T610 repeat delay (~650 ms)
+    static constexpr uint32_t kHoldThresholdMs = 650;           // Speed hold threshold (~650 ms)
+    static constexpr uint32_t kInclineHoldThresholdMs = 500;    // Incline hold threshold (~500 ms repeat start)
     static constexpr uint32_t kSameButtonRefractoryMs = 80;     // Debounce gap for split O1/O2 presses (30-58 ms observed)
+    static constexpr uint32_t kInclineChatterGapMs = 100;       // Only tight <100 ms gaps count as hold-chatter (taps are >=120 ms)
     static constexpr uint32_t kMaxHoldDurationMs = 15000;       // Watchdog if Released is lost
     static constexpr uint32_t kSpeedSettlingDelayMs = 2500;     // Wait for T610 motor dead-time before stability window
     static constexpr uint32_t kSpeedSettlingWindowMs = 2000;    // Must stay flat for 2.0 s (rejects slow ~0.15 km/h/s ramp)
@@ -225,6 +227,7 @@ private:
         uint32_t burstWindowStartMs = 0;
         uint8_t burstCount = 0;
         bool burstDirectionIsPlus = false;
+        uint32_t lastGapMs = UINT32_MAX;
 
         void reset() {
             phase = ManualAdjustPhase::Idle;

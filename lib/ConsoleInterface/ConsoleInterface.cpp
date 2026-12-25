@@ -769,7 +769,7 @@ struct ConsoleInterface::Impl {
               "[Panel] %s Pressed o1=0x%02X o2=0x%02X", buttonName(rep), co1, co2);
         }
       }
-      if (cand != ButtonId::Unknown && now - seen >= config.timing.passiveStableMs) {
+      if (cand != ButtonId::Unknown && now - seen >= config.timing.passiveReleaseMs) {
         if (rep != ButtonId::Unknown) {
           const uint32_t durMs = now - pressed;
           PhysicalButtonEvent e{rep, PhysicalButtonAction::Released, now, durMs, co1, co2};

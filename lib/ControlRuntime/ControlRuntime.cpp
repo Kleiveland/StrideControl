@@ -436,10 +436,11 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                             inclineHold_.hasLastReleased = true;
                             inclineHold_.lastReleasedIsPlus = isPlus;
                             inclineHold_.lastReleasedMs = eventTs;
-                            if (heldMs < kHoldThresholdMs) {
-                                if (inclineHold_.burstCount == 0 ||
-                                    inclineHold_.burstDirectionIsPlus != isPlus ||
-                                    static_cast<uint32_t>(eventTs - inclineHold_.burstWindowStartMs) > kInclineBurstWindowMs) {
+                            if (heldMs < kInclineHoldThresholdMs) {
+                                const bool isChatter = (inclineHold_.burstDirectionIsPlus == isPlus) &&
+                                                       (inclineHold_.lastGapMs < kInclineChatterGapMs) &&
+                                                       (static_cast<uint32_t>(eventTs - inclineHold_.burstWindowStartMs) <= kInclineBurstWindowMs);
+                                if (!isChatter) {
                                     inclineHold_.burstWindowStartMs = eventTs;
                                     inclineHold_.burstCount = 1;
                                     inclineHold_.burstDirectionIsPlus = isPlus;
@@ -452,11 +453,17 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                                     inclineHold_.settlingStartedMs = eventTs;
                                     inclineHold_.stabilityWindowActive = false;
                                     DiagnosticsLog::instance().addEntryf(
-                                        "[ManualAdjust] Incline%s burst(%u) -> Settling",
+                                        "[ManualAdjust] Incline%s chatter(%u) -> Settling",
                                         isPlus ? "+" : "-", static_cast<unsigned>(inclineHold_.burstCount));
                                 } else {
                                     inclineHold_.reset();
                                     applyShortPhysicalInclineStep(isPlus, snapshot, eventTs);
+                                    // Always follow up with a passive sensor settle sync once the motor stops,
+                                    // so rapid taps or missed O1/O2 edges stay exact to 0.1% with the T610.
+                                    inclineHold_.phase = ManualAdjustPhase::Settling;
+                                    inclineHold_.isPlus = isPlus;
+                                    inclineHold_.settlingStartedMs = eventTs;
+                                    inclineHold_.stabilityWindowActive = false;
                                 }
                             } else {
                                 enterInclineHold(isPlus, eventTs);
@@ -522,15 +529,17 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
             } else if (btnEvent.button == ButtonId::InclinePlus || btnEvent.button == ButtonId::InclineMinus) {
                 if (estopEngagedNow) continue;
                 const bool isPlus = (btnEvent.button == ButtonId::InclinePlus);
-                const bool isBounce = inclineHold_.hasLastReleased &&
-                                      inclineHold_.lastReleasedIsPlus == isPlus &&
-                                      static_cast<uint32_t>(eventTs - inclineHold_.lastReleasedMs) < kSameButtonRefractoryMs;
+                const uint32_t gapMs = (inclineHold_.hasLastReleased && inclineHold_.lastReleasedIsPlus == isPlus)
+                    ? static_cast<uint32_t>(eventTs - inclineHold_.lastReleasedMs)
+                    : UINT32_MAX;
+                const bool isBounce = (gapMs < kSameButtonRefractoryMs);
                 if (!isBounce &&
                     (inclineHold_.phase == ManualAdjustPhase::Idle || inclineHold_.phase == ManualAdjustPhase::Settling)) {
                     inclineHold_.reset();
                     inclineHold_.phase = ManualAdjustPhase::Pressed;
                     inclineHold_.isPlus = isPlus;
                     inclineHold_.pressedMs = eventTs;
+                    inclineHold_.lastGapMs = gapMs;
                 }
             }
 
@@ -1460,7 +1469,7 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
 
     // --- Independent Incline Axis ---
     if (inclineHold_.phase == ManualAdjustPhase::Pressed) {
-        if (static_cast<uint32_t>(nowMs - inclineHold_.pressedMs) >= kHoldThresholdMs) {
+        if (static_cast<uint32_t>(nowMs - inclineHold_.pressedMs) >= kInclineHoldThresholdMs) {
             enterInclineHold(inclineHold_.isPlus, nowMs);
         }
     } else if (inclineHold_.phase == ManualAdjustPhase::Holding) {
