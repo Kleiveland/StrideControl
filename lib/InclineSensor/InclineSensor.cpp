@@ -45,7 +45,9 @@ static PositionResult calculatePosition(
     const InclineCalibration& calibration,
     const InclineSensorConfig& config) {
 
-  constexpr float EPSILON = 0.0001f;
+  // Allow normal pulse hysteresis (~0.25%) at 0% / 15% without latching POSITION_LIMIT_REACHED
+  // and permanently clearing positionTrusted; 1 pulse on T610 is ~0.00174% (17x old 0.0001%).
+  constexpr float EPSILON = 0.25f;
   PositionResult res{};
   float delta = 0.0f;
 

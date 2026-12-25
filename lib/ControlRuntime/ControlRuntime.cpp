@@ -458,12 +458,6 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                                 } else {
                                     inclineHold_.reset();
                                     applyShortPhysicalInclineStep(isPlus, snapshot, eventTs);
-                                    // Always follow up with a passive sensor settle sync once the motor stops,
-                                    // so rapid taps or missed O1/O2 edges stay exact to 0.1% with the T610.
-                                    inclineHold_.phase = ManualAdjustPhase::Settling;
-                                    inclineHold_.isPlus = isPlus;
-                                    inclineHold_.settlingStartedMs = eventTs;
-                                    inclineHold_.stabilityWindowActive = false;
                                 }
                             } else {
                                 enterInclineHold(isPlus, eventTs);
@@ -535,6 +529,14 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                 const bool isBounce = (gapMs < kSameButtonRefractoryMs);
                 if (!isBounce &&
                     (inclineHold_.phase == ManualAdjustPhase::Idle || inclineHold_.phase == ManualAdjustPhase::Settling)) {
+                    // Publish direction hint immediately on Pressed (before motor pulses start)
+                    // so InclineSensor always attributes movement direction and keeps positionTrusted.
+                    const uint8_t dirHint = static_cast<uint8_t>(isPlus ? InclineDirection::Up : InclineDirection::Down);
+                    const InclineDirectionHintSource source = isPlus
+                        ? InclineDirectionHintSource::PhysicalInclinePlus
+                        : InclineDirectionHintSource::PhysicalInclineMinus;
+                    controller_.publishInclineDirectionHint(dirHint, source, eventTs);
+
                     inclineHold_.reset();
                     inclineHold_.phase = ManualAdjustPhase::Pressed;
                     inclineHold_.isPlus = isPlus;
@@ -1492,7 +1494,7 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
                                  snapshot.incline.status != InclineStatus::QualifyingMovement;
             if (settled &&
                 snapshot.incline.initialized &&
-                (snapshot.incline.positionTrusted || snapshot.incline.homed) &&
+                snapshot.incline.positionTrusted &&
                 std::isfinite(snapshot.incline.estimatedInclinePct)) {
                 float rounded = std::round(snapshot.incline.estimatedInclinePct * 10.0f) / 10.0f;
                 if (rounded < 0.0f) rounded = 0.0f;
