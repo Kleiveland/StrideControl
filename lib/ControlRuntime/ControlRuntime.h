@@ -170,6 +170,32 @@ public:
         return (xQueueSend(commandQueue_, &cmd, 0) == pdTRUE);
     }
 
+    // Per-axis physical hold-button synchronization (Task 5: ManualAdjusting)
+    enum class ManualAdjustPhase : uint8_t {
+        Idle,
+        Pressed,
+        Holding,
+        Settling
+    };
+
+    static constexpr uint32_t kHoldThresholdMs = 400;           // Configurable: 400-600 ms
+    static constexpr uint32_t kMaxHoldDurationMs = 15000;       // Watchdog if Released is lost
+    static constexpr uint32_t kSpeedSettlingWindowMs = 1200;    // Stability window after hold release
+    static constexpr float    kSpeedSettlingSpreadKmh = 0.15f;  // Max allowed p-p spread in window
+    static constexpr uint32_t kSpeedSettlingTimeoutMs = 10000;  // Watchdog if belt never stabilizes
+    static constexpr uint32_t kInclineSettlingTimeoutMs = 15000;// Watchdog if incline never settles
+
+    ManualAdjustPhase getSpeedManualAdjustPhase() const { return speedHold_.phase; }
+    ManualAdjustPhase getInclineManualAdjustPhase() const { return inclineHold_.phase; }
+    bool isSpeedManualAdjusting() const {
+        return speedHold_.phase == ManualAdjustPhase::Holding ||
+               speedHold_.phase == ManualAdjustPhase::Settling;
+    }
+    bool isInclineManualAdjusting() const {
+        return inclineHold_.phase == ManualAdjustPhase::Holding ||
+               inclineHold_.phase == ManualAdjustPhase::Settling;
+    }
+
     // Timing and task constants
     static constexpr uint32_t kPeriodMs = 20;            // 50 Hz control cadence
     static constexpr uint32_t kMaxSnapshotAgeMs = 200;   // 10 frames @ 50 Hz
@@ -178,6 +204,37 @@ public:
     static constexpr BaseType_t kTaskCore = 0;           // Dedicated Core 0 (PRO_CPU)
 
 private:
+    struct AxisManualAdjustState {
+        ManualAdjustPhase phase = ManualAdjustPhase::Idle;
+        bool isPlus = false;
+        uint32_t pressedMs = 0;
+        uint32_t settlingStartedMs = 0;
+        bool stabilityWindowActive = false;
+        uint32_t stabilityWindowStartMs = 0;
+        float stabilityMinVal = 0.0f;
+        float stabilityMaxVal = 0.0f;
+
+        void reset() {
+            phase = ManualAdjustPhase::Idle;
+            isPlus = false;
+            pressedMs = 0;
+            settlingStartedMs = 0;
+            stabilityWindowActive = false;
+            stabilityWindowStartMs = 0;
+            stabilityMinVal = 0.0f;
+            stabilityMaxVal = 0.0f;
+        }
+    };
+
+    AxisManualAdjustState speedHold_{};
+    AxisManualAdjustState inclineHold_{};
+
+    void applyShortPhysicalSpeedStep(bool isPlus, const ApplicationSnapshot& snapshot, uint32_t eventTs);
+    void applyShortPhysicalInclineStep(bool isPlus, const ApplicationSnapshot& snapshot, uint32_t eventTs);
+    void updateManualAdjusting(const ApplicationSnapshot& snapshot, uint32_t nowMs);
+    void enterSpeedHold(bool isPlus, uint32_t nowMs);
+    void enterInclineHold(bool isPlus, uint32_t nowMs);
+
     static void taskEntry(void* param);
     void runTaskLoop();
     void processQueuedCommands(uint32_t nowMs);

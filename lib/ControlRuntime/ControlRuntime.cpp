@@ -278,6 +278,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         previousEstopActive_ = currentEstop;
         if (currentEstop) {
             csafeGoInUseRetriesRemaining_ = 0;
+            speedHold_.reset();
+            inclineHold_.reset();
             inclineTracker_.abort(nowMs);
             dispatcher_.clearAllTargets();
             session_.registerEmergencyStop(nowMs);
@@ -313,6 +315,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                 // Physical Stop 1: InUse -> Paused
                 if (previousCsafeQualifiedState_ == CsafeMachineState::InUse &&
                     snapshot.csafe.qualifiedState == CsafeMachineState::Paused) {
+                    speedHold_.reset();
+                    inclineHold_.reset();
                     if (!estopEngaged) {
                         session_.registerPhysicalStop(nowMs);
                     }
@@ -320,6 +324,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                 // Physical Stop 2: Paused -> Ready
                 else if (previousCsafeQualifiedState_ == CsafeMachineState::Paused &&
                          snapshot.csafe.qualifiedState == CsafeMachineState::Ready) {
+                    speedHold_.reset();
+                    inclineHold_.reset();
                     if (!estopEngaged) {
                         session_.registerPhysicalStop(nowMs);
                     }
@@ -327,6 +333,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                 // Physical Stop 3: InUse -> Ready (Direct reset / intentional stop)
                 else if (previousCsafeQualifiedState_ == CsafeMachineState::InUse &&
                          snapshot.csafe.qualifiedState == CsafeMachineState::Ready) {
+                    speedHold_.reset();
+                    inclineHold_.reset();
                     if (!estopEngaged) {
                         session_.registerPhysicalStop(nowMs);
                     }
@@ -339,25 +347,79 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         }
 
         // 3rd Physical Stop Detection and Keypad Routing
+        const bool estopEngagedNow = currentEstop || session_.getSnapshot().isEmergencyStopped;
         PhysicalButtonEvent btnEvent{};
         while (console_.receivePhysicalButtonEvent(btnEvent)) {
-            if (btnEvent.action == PhysicalButtonAction::Released &&
-                btnEvent.button == ButtonId::QuickStart &&
-                csafeValid &&
-                snapshot.csafe.qualifiedState == CsafeMachineState::Paused) {
-                // On T610, QuickStart from PAUSED (0x06) does not emit 0x08 (STARTING).
-                // Arm GoInUse (0x85) on release (after key is settled) with bounded retry.
-                csafeGoInUseRetriesRemaining_ = 3;
-                csafeNextGoInUseTxMs_ = nowMs;
+            const uint32_t eventTs = (btnEvent.timestampMs != 0) ? btnEvent.timestampMs : nowMs;
+
+            if (btnEvent.action == PhysicalButtonAction::Released) {
+                if (btnEvent.button == ButtonId::QuickStart &&
+                    csafeValid &&
+                    snapshot.csafe.qualifiedState == CsafeMachineState::Paused) {
+                    // On T610, QuickStart from PAUSED (0x06) does not emit 0x08 (STARTING).
+                    // Arm GoInUse (0x85) on release (after key is settled) with bounded retry.
+                    csafeGoInUseRetriesRemaining_ = 3;
+                    csafeNextGoInUseTxMs_ = nowMs;
+                    continue;
+                }
+                if (btnEvent.button == ButtonId::SpeedPlus || btnEvent.button == ButtonId::SpeedMinus) {
+                    const bool isPlus = (btnEvent.button == ButtonId::SpeedPlus);
+                    if (!estopEngagedNow && !rampTestTracker_.active() && speedHold_.isPlus == isPlus) {
+                        if (speedHold_.phase == ManualAdjustPhase::Pressed) {
+                            const uint32_t heldMs = (btnEvent.durationMs != 0)
+                                ? btnEvent.durationMs
+                                : static_cast<uint32_t>(eventTs - speedHold_.pressedMs);
+                            if (heldMs < kHoldThresholdMs) {
+                                speedHold_.reset();
+                                applyShortPhysicalSpeedStep(isPlus, snapshot, eventTs);
+                            } else {
+                                enterSpeedHold(isPlus, eventTs);
+                                speedHold_.phase = ManualAdjustPhase::Settling;
+                                speedHold_.settlingStartedMs = eventTs;
+                                speedHold_.stabilityWindowActive = false;
+                            }
+                        } else if (speedHold_.phase == ManualAdjustPhase::Holding) {
+                            speedHold_.phase = ManualAdjustPhase::Settling;
+                            speedHold_.settlingStartedMs = eventTs;
+                            speedHold_.stabilityWindowActive = false;
+                        }
+                    }
+                    continue;
+                }
+                if (btnEvent.button == ButtonId::InclinePlus || btnEvent.button == ButtonId::InclineMinus) {
+                    const bool isPlus = (btnEvent.button == ButtonId::InclinePlus);
+                    if (!estopEngagedNow && inclineHold_.isPlus == isPlus) {
+                        if (inclineHold_.phase == ManualAdjustPhase::Pressed) {
+                            const uint32_t heldMs = (btnEvent.durationMs != 0)
+                                ? btnEvent.durationMs
+                                : static_cast<uint32_t>(eventTs - inclineHold_.pressedMs);
+                            if (heldMs < kHoldThresholdMs) {
+                                inclineHold_.reset();
+                                applyShortPhysicalInclineStep(isPlus, snapshot, eventTs);
+                            } else {
+                                enterInclineHold(isPlus, eventTs);
+                                inclineHold_.phase = ManualAdjustPhase::Settling;
+                                inclineHold_.settlingStartedMs = eventTs;
+                                inclineHold_.stabilityWindowActive = false;
+                            }
+                        } else if (inclineHold_.phase == ManualAdjustPhase::Holding) {
+                            inclineHold_.phase = ManualAdjustPhase::Settling;
+                            inclineHold_.settlingStartedMs = eventTs;
+                            inclineHold_.stabilityWindowActive = false;
+                        }
+                    }
+                    continue;
+                }
                 continue;
             }
             if (btnEvent.action != PhysicalButtonAction::Pressed) {
                 continue;
             }
-            const uint32_t eventTs = (btnEvent.timestampMs != 0) ? btnEvent.timestampMs : nowMs;
 
             if (btnEvent.button == ButtonId::Stop) {
                 csafeGoInUseRetriesRemaining_ = 0;
+                speedHold_.reset();
+                inclineHold_.reset();
                 const bool estopEngaged = currentEstop || session_.getSnapshot().isEmergencyStopped;
                 if (!estopEngaged &&
                     session_.getSnapshot().continuationWindowActive &&
@@ -374,54 +436,22 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                     eventTs
                 );
             } else if (btnEvent.button == ButtonId::SpeedPlus || btnEvent.button == ButtonId::SpeedMinus) {
-                if (rampTestTracker_.active()) continue;
-                const float delta = (btnEvent.button == ButtonId::SpeedPlus) ? 0.1f : -0.1f;
-                const auto curCtrl = controller_.getSnapshot();
-                const float beltMovingThreshold = session_.getConfig().beltMovingThresholdKmh;
-                bool hasValidBase = false;
-                float currentSpd = 0.0f;
-                if (curCtrl.physicalSpeedTargetValid && curCtrl.acceptedPhysicalSpeedTargetKmh > beltMovingThreshold) {
-                    currentSpd = curCtrl.acceptedPhysicalSpeedTargetKmh;
-                    hasValidBase = true;
-                } else if (snapshot.speed.measurementValid && snapshot.speed.speedKmh > beltMovingThreshold) {
-                    currentSpd = snapshot.speed.speedKmh;
-                    hasValidBase = true;
-                }
-                if (hasValidBase) {
-                    const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
-                    float newSpeed = currentSpd + delta;
-                    if (newSpeed <= 0.0f) {
-                        newSpeed = 0.0f;
-                    } else {
-                        if (newSpeed < 0.8f) newSpeed = 0.8f;
-                        if (newSpeed > maxSpeed) newSpeed = maxSpeed;
-                    }
-                    // Passive observation only: never sends command back to treadmill,
-                    // and marks speed as untrusted for automatic NVS calibration learning.
-                    controller_.observePhysicalSpeedAdjustment(newSpeed, eventTs);
-                    session_.reportWorkSpeedAdjustment(newSpeed);
+                if (rampTestTracker_.active() || estopEngagedNow) continue;
+                const bool isPlus = (btnEvent.button == ButtonId::SpeedPlus);
+                if (speedHold_.phase == ManualAdjustPhase::Idle || speedHold_.phase == ManualAdjustPhase::Settling) {
+                    speedHold_.reset();
+                    speedHold_.phase = ManualAdjustPhase::Pressed;
+                    speedHold_.isPlus = isPlus;
+                    speedHold_.pressedMs = eventTs;
                 }
             } else if (btnEvent.button == ButtonId::InclinePlus || btnEvent.button == ButtonId::InclineMinus) {
+                if (estopEngagedNow) continue;
                 const bool isPlus = (btnEvent.button == ButtonId::InclinePlus);
-                const float delta = isPlus ? 0.1f : -0.1f;
-                const uint8_t dirHint = static_cast<uint8_t>(isPlus ? InclineDirection::Up : InclineDirection::Down);
-                const InclineDirectionHintSource source = isPlus
-                    ? InclineDirectionHintSource::PhysicalInclinePlus
-                    : InclineDirectionHintSource::PhysicalInclineMinus;
-                const auto curCtrl = controller_.getSnapshot();
-                if (curCtrl.inclineTargetValid) {
-                    const float newInc = curCtrl.acceptedInclineTargetPct + delta;
-                    controller_.observePhysicalInclineAdjustment(newInc, dirHint, source, eventTs);
-                    session_.reportStepInclineAdjustment(newInc);
-                } else if (snapshot.incline.initialized &&
-                           snapshot.incline.positionTrusted &&
-                           std::isfinite(snapshot.incline.estimatedInclinePct)) {
-                    const float newInc = snapshot.incline.estimatedInclinePct + delta;
-                    controller_.observePhysicalInclineAdjustment(newInc, dirHint, source, eventTs);
-                    session_.reportStepInclineAdjustment(newInc);
-                } else {
-                    // Do not invent an authoritative target from invalid sensor data; publish hint only.
-                    controller_.publishInclineDirectionHint(dirHint, source, eventTs);
+                if (inclineHold_.phase == ManualAdjustPhase::Idle || inclineHold_.phase == ManualAdjustPhase::Settling) {
+                    inclineHold_.reset();
+                    inclineHold_.phase = ManualAdjustPhase::Pressed;
+                    inclineHold_.isPlus = isPlus;
+                    inclineHold_.pressedMs = eventTs;
                 }
             }
 
@@ -433,6 +463,14 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
             lastPhysicalButtonDurationMs_  = btnEvent.durationMs;
             physicalButtonCount_++;
             portEXIT_CRITICAL(&physicalButtonMux_);
+        }
+
+        // Advance per-axis ManualAdjusting timers, settling windows, and watchdogs.
+        if (estopEngagedNow) {
+            speedHold_.reset();
+            inclineHold_.reset();
+        } else {
+            updateManualAdjusting(snapshot, nowMs);
         }
 
         // Bounded GoInUse (0x85) retry while T610 stays in PAUSED (0x06) after QuickStart release.
@@ -708,6 +746,8 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 }
                 break;
             case ControlCommandType::Stop:
+                speedHold_.reset();
+                inclineHold_.reset();
                 rampTestTracker_.abort(cmdNowMs);
                 inclineTracker_.abort(cmdNowMs);
                 dispatcher_.clearAllTargets();
@@ -716,6 +756,8 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 stagedSpeedInBatch = 0.0f;
                 break;
             case ControlCommandType::Pause:
+                speedHold_.reset();
+                inclineHold_.reset();
                 dispatcher_.clearWorkoutTargets();
                 session_.suspend(cmdNowMs);
                 hasStagedSpeedInBatch = false;
@@ -731,6 +773,8 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 if (rampTestTracker_.active()) {
                     break;
                 }
+                // Explicit tablet override cancels any active physical Speed hold/settling.
+                speedHold_.reset();
                 TargetContext ctx;
                 if (session_.isActive()) {
                     ctx.origin = TargetOrigin::SessionManualAdjustment;
@@ -759,6 +803,8 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 break;
             }
             case ControlCommandType::SetIncline: {
+                // Explicit tablet override cancels any active physical Incline hold/settling.
+                inclineHold_.reset();
                 TargetContext ctx;
                 if (session_.isActive()) {
                     ctx.origin = TargetOrigin::SessionManualAdjustment;
@@ -787,6 +833,7 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 if (rampTestTracker_.active()) {
                     break;
                 }
+                speedHold_.reset();
                 const float acceptedTarget = controller_.getSnapshot().acceptedPhysicalSpeedTargetKmh;
                 // Anchor on the staged batch target when multiple StepSpeed commands arrive in one tick;
                 // otherwise prefer accepted target or fall back to observed belt speed.
@@ -833,6 +880,7 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 break;
             }
             case ControlCommandType::StepIncline: {
+                inclineHold_.reset();
                 const float currentInc = hasStagedInclineInBatch
                     ? stagedInclineInBatch
                     : controller_.getSnapshot().acceptedInclineTargetPct;
@@ -1174,6 +1222,167 @@ float ControlRuntime::getMaxAchievableSpeedKmh() const {
 
 bool ControlRuntime::isMaxAchievableSpeedVerified() const {
     return calibration_.isMaxAchievableSpeedVerified();
+}
+
+void ControlRuntime::applyShortPhysicalSpeedStep(
+    bool isPlus,
+    const ApplicationSnapshot& snapshot,
+    uint32_t eventTs
+) {
+    const float delta = isPlus ? 0.1f : -0.1f;
+    const auto curCtrl = controller_.getSnapshot();
+    const float beltMovingThreshold = session_.getConfig().beltMovingThresholdKmh;
+    bool hasValidBase = false;
+    float currentSpd = 0.0f;
+    if (curCtrl.physicalSpeedTargetValid && curCtrl.acceptedPhysicalSpeedTargetKmh > beltMovingThreshold) {
+        currentSpd = curCtrl.acceptedPhysicalSpeedTargetKmh;
+        hasValidBase = true;
+    } else if (snapshot.speed.measurementValid && snapshot.speed.speedKmh > beltMovingThreshold) {
+        currentSpd = snapshot.speed.speedKmh;
+        hasValidBase = true;
+    }
+    if (hasValidBase) {
+        const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
+        float newSpeed = currentSpd + delta;
+        if (newSpeed <= 0.0f) {
+            newSpeed = 0.0f;
+        } else {
+            if (newSpeed < 0.8f) newSpeed = 0.8f;
+            if (newSpeed > maxSpeed) newSpeed = maxSpeed;
+        }
+        // Passive observation only: never sends command back to treadmill,
+        // and marks speed as untrusted for automatic NVS calibration learning.
+        controller_.observePhysicalSpeedAdjustment(newSpeed, eventTs);
+        session_.reportWorkSpeedAdjustment(newSpeed);
+    }
+}
+
+void ControlRuntime::applyShortPhysicalInclineStep(
+    bool isPlus,
+    const ApplicationSnapshot& snapshot,
+    uint32_t eventTs
+) {
+    const float delta = isPlus ? 0.1f : -0.1f;
+    const uint8_t dirHint = static_cast<uint8_t>(isPlus ? InclineDirection::Up : InclineDirection::Down);
+    const InclineDirectionHintSource source = isPlus
+        ? InclineDirectionHintSource::PhysicalInclinePlus
+        : InclineDirectionHintSource::PhysicalInclineMinus;
+    const auto curCtrl = controller_.getSnapshot();
+    if (curCtrl.inclineTargetValid) {
+        const float newInc = curCtrl.acceptedInclineTargetPct + delta;
+        controller_.observePhysicalInclineAdjustment(newInc, dirHint, source, eventTs);
+        session_.reportStepInclineAdjustment(newInc);
+    } else if (snapshot.incline.initialized &&
+               snapshot.incline.positionTrusted &&
+               std::isfinite(snapshot.incline.estimatedInclinePct)) {
+        const float newInc = snapshot.incline.estimatedInclinePct + delta;
+        controller_.observePhysicalInclineAdjustment(newInc, dirHint, source, eventTs);
+        session_.reportStepInclineAdjustment(newInc);
+    } else {
+        // Do not invent an authoritative target from invalid sensor data; publish hint only.
+        controller_.publishInclineDirectionHint(dirHint, source, eventTs);
+    }
+}
+
+void ControlRuntime::enterSpeedHold(bool isPlus, uint32_t nowMs) {
+    speedHold_.phase = ManualAdjustPhase::Holding;
+    speedHold_.isPlus = isPlus;
+    speedHold_.stabilityWindowActive = false;
+    // Immediately prevent NVS speed learning from using stale commanded target during physical hold.
+    controller_.invalidateSpeedLearningTrust(nowMs);
+}
+
+void ControlRuntime::enterInclineHold(bool isPlus, uint32_t nowMs) {
+    inclineHold_.phase = ManualAdjustPhase::Holding;
+    inclineHold_.isPlus = isPlus;
+    inclineHold_.stabilityWindowActive = false;
+    const uint8_t dirHint = static_cast<uint8_t>(isPlus ? InclineDirection::Up : InclineDirection::Down);
+    const InclineDirectionHintSource source = isPlus
+        ? InclineDirectionHintSource::PhysicalInclinePlus
+        : InclineDirectionHintSource::PhysicalInclineMinus;
+    controller_.publishInclineDirectionHint(dirHint, source, nowMs);
+}
+
+void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, uint32_t nowMs) {
+    // --- Independent Speed Axis ---
+    if (speedHold_.phase == ManualAdjustPhase::Pressed) {
+        if (static_cast<uint32_t>(nowMs - speedHold_.pressedMs) >= kHoldThresholdMs) {
+            enterSpeedHold(speedHold_.isPlus, nowMs);
+        }
+    } else if (speedHold_.phase == ManualAdjustPhase::Holding) {
+        if (static_cast<uint32_t>(nowMs - speedHold_.pressedMs) >= kMaxHoldDurationMs) {
+            // Watchdog: Released never arrived (e.g. outbound command interrupted hold).
+            speedHold_.reset();
+        }
+    } else if (speedHold_.phase == ManualAdjustPhase::Settling) {
+        if (static_cast<uint32_t>(nowMs - speedHold_.settlingStartedMs) >= kSpeedSettlingTimeoutMs) {
+            // Watchdog: belt speed never stabilized; do not commit uncertain target.
+            speedHold_.reset();
+        } else if (snapshot.speed.measurementValid &&
+                   std::isfinite(snapshot.speed.speedKmh) &&
+                   snapshot.speed.speedKmh >= session_.getConfig().beltMovingThresholdKmh) {
+            const float measured = snapshot.speed.speedKmh;
+            if (!speedHold_.stabilityWindowActive) {
+                speedHold_.stabilityWindowActive = true;
+                speedHold_.stabilityWindowStartMs = nowMs;
+                speedHold_.stabilityMinVal = measured;
+                speedHold_.stabilityMaxVal = measured;
+            } else {
+                if (measured < speedHold_.stabilityMinVal) speedHold_.stabilityMinVal = measured;
+                if (measured > speedHold_.stabilityMaxVal) speedHold_.stabilityMaxVal = measured;
+                if ((speedHold_.stabilityMaxVal - speedHold_.stabilityMinVal) > kSpeedSettlingSpreadKmh) {
+                    speedHold_.stabilityWindowStartMs = nowMs;
+                    speedHold_.stabilityMinVal = measured;
+                    speedHold_.stabilityMaxVal = measured;
+                } else if (static_cast<uint32_t>(nowMs - speedHold_.stabilityWindowStartMs) >= kSpeedSettlingWindowMs) {
+                    const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
+                    float synced = measured;
+                    if (synced < 0.8f) synced = 0.8f;
+                    if (synced > maxSpeed) synced = maxSpeed;
+                    controller_.observePhysicalSpeedAdjustment(synced, nowMs);
+                    session_.reportWorkSpeedAdjustment(synced);
+                    speedHold_.reset();
+                }
+            }
+        } else {
+            speedHold_.stabilityWindowActive = false;
+        }
+    }
+
+    // --- Independent Incline Axis ---
+    if (inclineHold_.phase == ManualAdjustPhase::Pressed) {
+        if (static_cast<uint32_t>(nowMs - inclineHold_.pressedMs) >= kHoldThresholdMs) {
+            enterInclineHold(inclineHold_.isPlus, nowMs);
+        }
+    } else if (inclineHold_.phase == ManualAdjustPhase::Holding) {
+        if (static_cast<uint32_t>(nowMs - inclineHold_.pressedMs) >= kMaxHoldDurationMs) {
+            // Watchdog: Released never arrived.
+            inclineHold_.reset();
+        }
+    } else if (inclineHold_.phase == ManualAdjustPhase::Settling) {
+        if (static_cast<uint32_t>(nowMs - inclineHold_.settlingStartedMs) >= kInclineSettlingTimeoutMs) {
+            // Watchdog: incline never finished settling; do not commit uncertain target.
+            inclineHold_.reset();
+        } else {
+            const bool settled = !snapshot.incline.moving &&
+                                 !snapshot.incline.signalPresent &&
+                                 snapshot.incline.status != InclineStatus::QualifyingMovement;
+            if (settled &&
+                snapshot.incline.initialized &&
+                snapshot.incline.positionTrusted &&
+                std::isfinite(snapshot.incline.estimatedInclinePct)) {
+                float rounded = std::round(snapshot.incline.estimatedInclinePct * 10.0f) / 10.0f;
+                if (rounded < 0.0f) rounded = 0.0f;
+                if (rounded > 15.0f) rounded = 15.0f;
+                const InclineDirectionHintSource source = inclineHold_.isPlus
+                    ? InclineDirectionHintSource::PhysicalInclinePlus
+                    : InclineDirectionHintSource::PhysicalInclineMinus;
+                controller_.observePhysicalInclineAdjustment(rounded, 0, source, nowMs);
+                session_.reportStepInclineAdjustment(rounded);
+                inclineHold_.reset();
+            }
+        }
+    }
 }
 
 const char* ControlRuntime::version() {

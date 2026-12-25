@@ -32,6 +32,9 @@ public:
     );
 
     static const char* version();
+
+private:
+    bool startedFromPaused_ = false;
 };
 
 } // namespace stridecontrol

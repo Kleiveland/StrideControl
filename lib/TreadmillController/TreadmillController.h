@@ -55,6 +55,7 @@ public:
 
     // Passive observations from physical treadmill keypad (never send outbound commands)
     void observePhysicalSpeedAdjustment(float newTargetKmh, uint32_t timestampMs);
+    void invalidateSpeedLearningTrust(uint32_t timestampMs);
     void observePhysicalInclineAdjustment(
         float newTargetPct,
         uint8_t directionHint,

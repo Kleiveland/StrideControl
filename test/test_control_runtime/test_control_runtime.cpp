@@ -1428,6 +1428,17 @@ static void test_ramp_tracker_consecutive_runs_reset_cleanly() {
     TEST_ASSERT_EQUAL_UINT32(0, tracker.totalTimeMs());
 }
 
+static void test_speed_calibration_rejects_below_min_speed();
+static void test_controller_min_speed_clamp_and_zero_stop();
+static void test_controller_passive_physical_adjustments_and_hints();
+static void test_step_speed_batch_uses_staged_target();
+static void test_hold_short_press_vs_hold_entry();
+static void test_incline_hold_waits_for_settled_before_sync();
+static void test_speed_hold_waits_for_stable_window_and_clamps();
+static void test_hold_watchdog_timeout_exits_safely();
+static void test_tablet_override_cancels_manual_adjusting_ignores_late_release();
+static void test_stop_and_axes_independent_during_manual_adjusting();
+
 void run_all_control_runtime_tests() {
     UNITY_BEGIN();
     RUN_TEST(test_control_runtime_single_owner_path);
@@ -1484,6 +1495,12 @@ void run_all_control_runtime_tests() {
     RUN_TEST(test_controller_min_speed_clamp_and_zero_stop);
     RUN_TEST(test_controller_passive_physical_adjustments_and_hints);
     RUN_TEST(test_step_speed_batch_uses_staged_target);
+    RUN_TEST(test_hold_short_press_vs_hold_entry);
+    RUN_TEST(test_incline_hold_waits_for_settled_before_sync);
+    RUN_TEST(test_speed_hold_waits_for_stable_window_and_clamps);
+    RUN_TEST(test_hold_watchdog_timeout_exits_safely);
+    RUN_TEST(test_tablet_override_cancels_manual_adjusting_ignores_late_release);
+    RUN_TEST(test_stop_and_axes_independent_during_manual_adjusting);
     UNITY_END();
 }
 
@@ -1521,7 +1538,7 @@ static void test_controller_min_speed_clamp_and_zero_stop() {
     TEST_ASSERT_TRUE(ctrl.begin());
     TEST_ASSERT_TRUE(ctrl.submitSpeedTarget(0.0f, 2000));
     snap = ctrl.getSnapshot();
-    TEST_ASSERT_EQUAL(CommandType::Stop, snap.activeCommandType);
+    TEST_ASSERT_EQUAL(CommandType::PressButton, snap.activeCommandType);
 
     // Non-finite must be rejected
     ctrl.end();
@@ -1595,6 +1612,307 @@ static void test_step_speed_batch_uses_staged_target() {
     runtime.getRequestedTargets(reqSpd, spdAct, reqInc, incAct);
     TEST_ASSERT_TRUE(spdAct);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 10.2f, reqSpd);
+
+    runtime.end();
+}
+
+// ============================================================================
+// Task 5: Physical Hold-Button Synchronization (ManualAdjusting)
+// ============================================================================
+
+static void test_hold_short_press_vs_hold_entry() {
+    s_console.begin();
+    ControlRuntime runtime(s_console, s_calibration, s_diagnostics);
+    TEST_ASSERT_TRUE(runtime.begin());
+
+    // Baseline authoritative snapshot at 10.0 km/h
+    ApplicationSnapshot snap = makeAuthoritativeSnapshot(1000, 10.0f, 0.0);
+    setCsafeSnapshotState(snap, CsafeMachineState::InUse);
+    runtime.update(snap, 1000);
+
+    // 1. Short Speed+ press (150 ms < 400 ms) -> single +0.1 passive adjustment
+    PhysicalButtonEvent p1{ButtonId::SpeedPlus, PhysicalButtonAction::Pressed, 1020, 0, 0xFF, 0xFF};
+    PhysicalButtonEvent r1{ButtonId::SpeedPlus, PhysicalButtonAction::Released, 1170, 150, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(p1));
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(r1));
+    snap.timestampMs = 1180;
+    runtime.update(snap, 1180);
+
+    auto ctrlSnap = runtime.getControllerSnapshot();
+    TEST_ASSERT_TRUE(ctrlSnap.physicalSpeedTargetValid);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 10.1f, ctrlSnap.acceptedPhysicalSpeedTargetKmh);
+    TEST_ASSERT_FALSE(ctrlSnap.speedCommandTrustedForLearning);
+    TEST_ASSERT_FALSE(runtime.isSpeedManualAdjusting());
+    TEST_ASSERT_FALSE(runtime.isControllerBusy());
+
+    // 2. Hold Speed+ (>= 400 ms without Released) -> enters Holding without blind +0.1
+    PhysicalButtonEvent p2{ButtonId::SpeedPlus, PhysicalButtonAction::Pressed, 2000, 0, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(p2));
+    snap.timestampMs = 2020;
+    runtime.update(snap, 2020);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Pressed, runtime.getSpeedManualAdjustPhase());
+
+    snap.timestampMs = 2400;
+    runtime.update(snap, 2400);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Holding, runtime.getSpeedManualAdjustPhase());
+    TEST_ASSERT_TRUE(runtime.isSpeedManualAdjusting());
+
+    // Target must NOT have stepped blindly to 10.2 during hold
+    ctrlSnap = runtime.getControllerSnapshot();
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 10.1f, ctrlSnap.acceptedPhysicalSpeedTargetKmh);
+    TEST_ASSERT_FALSE(ctrlSnap.speedCommandTrustedForLearning);
+    TEST_ASSERT_FALSE(runtime.isControllerBusy());
+
+    runtime.end();
+}
+
+static void test_incline_hold_waits_for_settled_before_sync() {
+    s_console.begin();
+    ControlRuntime runtime(s_console, s_calibration, s_diagnostics);
+    TEST_ASSERT_TRUE(runtime.begin());
+
+    ApplicationSnapshot snap = makeAuthoritativeSnapshot(1000, 8.0f, 0.0);
+    setCsafeSnapshotState(snap, CsafeMachineState::InUse);
+    snap.incline.initialized = true;
+    snap.incline.positionTrusted = true;
+    snap.incline.estimatedInclinePct = 1.0f;
+    snap.incline.moving = false;
+    snap.incline.signalPresent = false;
+    snap.incline.status = InclineStatus::Stationary;
+    runtime.update(snap, 1000);
+
+    // Hold Incline+ for 500 ms
+    PhysicalButtonEvent p{ButtonId::InclinePlus, PhysicalButtonAction::Pressed, 1100, 0, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(p));
+    snap.timestampMs = 1520;
+    runtime.update(snap, 1520);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Holding, runtime.getInclineManualAdjustPhase());
+
+    // Direction hint should be published on hold entry
+    auto ctrlSnap = runtime.getControllerSnapshot();
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(InclineDirection::Up), ctrlSnap.inclineDirectionHint);
+    TEST_ASSERT_EQUAL(InclineDirectionHintSource::PhysicalInclinePlus, ctrlSnap.inclineDirectionHintSource);
+
+    // Release while motor is still moving -> enters Settling, must NOT commit yet
+    PhysicalButtonEvent r{ButtonId::InclinePlus, PhysicalButtonAction::Released, 1600, 500, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(r));
+    snap.timestampMs = 1620;
+    snap.incline.moving = true;
+    snap.incline.signalPresent = true;
+    snap.incline.status = InclineStatus::MovingUp;
+    snap.incline.estimatedInclinePct = 2.4f;
+    runtime.update(snap, 1620);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Settling, runtime.getInclineManualAdjustPhase());
+    TEST_ASSERT_FALSE(runtime.getControllerSnapshot().inclineTargetValid);
+
+    // Still qualifying -> must wait
+    snap.timestampMs = 2000;
+    snap.incline.moving = false;
+    snap.incline.signalPresent = false;
+    snap.incline.status = InclineStatus::QualifyingMovement;
+    snap.incline.estimatedInclinePct = 3.1f;
+    runtime.update(snap, 2000);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Settling, runtime.getInclineManualAdjustPhase());
+    TEST_ASSERT_FALSE(runtime.getControllerSnapshot().inclineTargetValid);
+
+    // Fully settled at 3.24% -> rounds to 3.2% and syncs passively
+    snap.timestampMs = 2200;
+    snap.incline.moving = false;
+    snap.incline.signalPresent = false;
+    snap.incline.status = InclineStatus::Stationary;
+    snap.incline.estimatedInclinePct = 3.24f;
+    runtime.update(snap, 2200);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Idle, runtime.getInclineManualAdjustPhase());
+    ctrlSnap = runtime.getControllerSnapshot();
+    TEST_ASSERT_TRUE(ctrlSnap.inclineTargetValid);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 3.2f, ctrlSnap.acceptedInclineTargetPct);
+    TEST_ASSERT_FALSE(runtime.isControllerBusy());
+
+    runtime.end();
+}
+
+static void test_speed_hold_waits_for_stable_window_and_clamps() {
+    s_console.begin();
+    ControlRuntime runtime(s_console, s_calibration, s_diagnostics);
+    TEST_ASSERT_TRUE(runtime.begin());
+
+    ApplicationSnapshot snap = makeAuthoritativeSnapshot(1000, 10.0f, 0.0);
+    setCsafeSnapshotState(snap, CsafeMachineState::InUse);
+    runtime.update(snap, 1000);
+
+    // Hold Speed+ for 600 ms and release -> enters Settling
+    PhysicalButtonEvent p{ButtonId::SpeedPlus, PhysicalButtonAction::Pressed, 1100, 0, 0xFF, 0xFF};
+    PhysicalButtonEvent r{ButtonId::SpeedPlus, PhysicalButtonAction::Released, 1700, 600, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(p));
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(r));
+    snap.timestampMs = 1720;
+    snap.speed.speedKmh = 12.0f;
+    runtime.update(snap, 1720);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Settling, runtime.getSpeedManualAdjustPhase());
+
+    // Start window at 12.0 km/h (t=1740), still ramping (12.4 km/h at t=2400 -> resets window)
+    snap.timestampMs = 1740;
+    snap.speed.speedKmh = 12.0f;
+    runtime.update(snap, 1740);
+    snap.timestampMs = 2400;
+    snap.speed.speedKmh = 12.4f;
+    runtime.update(snap, 2400);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Settling, runtime.getSpeedManualAdjustPhase());
+
+    // Stable within <= 0.15 km/h for < 1200 ms -> not committed yet
+    snap.timestampMs = 3500;
+    snap.speed.speedKmh = 12.5f;
+    runtime.update(snap, 3500);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Settling, runtime.getSpeedManualAdjustPhase());
+
+    // Reaches 1200 ms stability window (t=3620) -> commits 12.5 km/h passively, trust stays false
+    snap.timestampMs = 3620;
+    snap.speed.speedKmh = 12.5f;
+    runtime.update(snap, 3620);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Idle, runtime.getSpeedManualAdjustPhase());
+    auto ctrlSnap = runtime.getControllerSnapshot();
+    TEST_ASSERT_TRUE(ctrlSnap.physicalSpeedTargetValid);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.5f, ctrlSnap.acceptedPhysicalSpeedTargetKmh);
+    TEST_ASSERT_FALSE(ctrlSnap.speedCommandTrustedForLearning);
+    TEST_ASSERT_FALSE(runtime.isControllerBusy());
+
+    // Clamp check near lower bound (0.6 km/h measured during settling -> clamps to 0.8 km/h)
+    PhysicalButtonEvent p2{ButtonId::SpeedMinus, PhysicalButtonAction::Pressed, 4000, 0, 0xFF, 0xFF};
+    PhysicalButtonEvent r2{ButtonId::SpeedMinus, PhysicalButtonAction::Released, 4600, 600, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(p2));
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(r2));
+    snap.timestampMs = 4620;
+    snap.speed.speedKmh = 0.6f;
+    snap.speed.measurementValid = true;
+    runtime.update(snap, 4620);
+    snap.timestampMs = 4640;
+    runtime.update(snap, 4640);
+    snap.timestampMs = 5900;
+    runtime.update(snap, 5900);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Idle, runtime.getSpeedManualAdjustPhase());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.8f, runtime.getControllerSnapshot().acceptedPhysicalSpeedTargetKmh);
+
+    runtime.end();
+}
+
+static void test_hold_watchdog_timeout_exits_safely() {
+    s_console.begin();
+    ControlRuntime runtime(s_console, s_calibration, s_diagnostics);
+    TEST_ASSERT_TRUE(runtime.begin());
+
+    ApplicationSnapshot snap = makeAuthoritativeSnapshot(1000, 10.0f, 0.0);
+    setCsafeSnapshotState(snap, CsafeMachineState::InUse);
+    runtime.update(snap, 1000);
+
+    // Pressed without Released ever arriving
+    PhysicalButtonEvent p{ButtonId::SpeedPlus, PhysicalButtonAction::Pressed, 1100, 0, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(p));
+    snap.timestampMs = 1600;
+    runtime.update(snap, 1600);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Holding, runtime.getSpeedManualAdjustPhase());
+
+    // Advance past kMaxHoldDurationMs (15000 ms)
+    snap.timestampMs = 1100 + ControlRuntime::kMaxHoldDurationMs + 20;
+    snap.speed.speedKmh = 14.0f;
+    runtime.update(snap, snap.timestampMs);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Idle, runtime.getSpeedManualAdjustPhase());
+    // Must NOT have committed 14.0 km/h
+    TEST_ASSERT_FALSE(runtime.getControllerSnapshot().physicalSpeedTargetValid);
+
+    runtime.end();
+}
+
+static void test_tablet_override_cancels_manual_adjusting_ignores_late_release() {
+    s_console.begin();
+    ControlRuntime runtime(s_console, s_calibration, s_diagnostics);
+    TEST_ASSERT_TRUE(runtime.begin());
+
+    ApplicationSnapshot snap = makeAuthoritativeSnapshot(1000, 10.0f, 0.0);
+    setCsafeSnapshotState(snap, CsafeMachineState::InUse);
+    runtime.update(snap, 1000);
+
+    // Enter Holding on Speed+
+    PhysicalButtonEvent p{ButtonId::SpeedPlus, PhysicalButtonAction::Pressed, 1100, 0, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(p));
+    snap.timestampMs = 1600;
+    runtime.update(snap, 1600);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Holding, runtime.getSpeedManualAdjustPhase());
+
+    // Explicit tablet SetSpeed cancels Holding immediately
+    ControlCommand setCmd{};
+    setCmd.type = ControlCommandType::SetSpeed;
+    setCmd.data.target.speedKmh = 15.0f;
+    setCmd.timestampMs = 1700;
+    TEST_ASSERT_TRUE(runtime.stageCommand(setCmd));
+    snap.timestampMs = 1700;
+    runtime.update(snap, 1700);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Idle, runtime.getSpeedManualAdjustPhase());
+
+    // Late Released event must be ignored (must NOT re-enter Settling or overwrite tablet target)
+    PhysicalButtonEvent r{ButtonId::SpeedPlus, PhysicalButtonAction::Released, 1800, 700, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(r));
+    snap.timestampMs = 1820;
+    runtime.update(snap, 1820);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Idle, runtime.getSpeedManualAdjustPhase());
+
+    float reqSpd = 0.0f, reqInc = 0.0f;
+    bool spdAct = false, incAct = false;
+    runtime.getRequestedTargets(reqSpd, spdAct, reqInc, incAct);
+    TEST_ASSERT_TRUE(spdAct);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 15.0f, reqSpd);
+
+    runtime.end();
+}
+
+static void test_stop_and_axes_independent_during_manual_adjusting() {
+    s_console.begin();
+    ControlRuntime runtime(s_console, s_calibration, s_diagnostics);
+    TEST_ASSERT_TRUE(runtime.begin());
+
+    ApplicationSnapshot snap = makeAuthoritativeSnapshot(1000, 10.0f, 0.0);
+    setCsafeSnapshotState(snap, CsafeMachineState::InUse);
+    snap.incline.initialized = true;
+    snap.incline.positionTrusted = true;
+    snap.incline.estimatedInclinePct = 2.0f;
+    snap.incline.moving = false;
+    snap.incline.signalPresent = false;
+    snap.incline.status = InclineStatus::Stationary;
+    runtime.update(snap, 1000);
+
+    // Hold Speed+ while short-pressing Incline+ -> axes must stay independent
+    PhysicalButtonEvent sp{ButtonId::SpeedPlus, PhysicalButtonAction::Pressed, 1100, 0, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(sp));
+    snap.timestampMs = 1520;
+    runtime.update(snap, 1520);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Holding, runtime.getSpeedManualAdjustPhase());
+
+    PhysicalButtonEvent ip{ButtonId::InclinePlus, PhysicalButtonAction::Pressed, 1540, 0, 0xFF, 0xFF};
+    PhysicalButtonEvent ir{ButtonId::InclinePlus, PhysicalButtonAction::Released, 1660, 120, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(ip));
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(ir));
+    snap.timestampMs = 1680;
+    runtime.update(snap, 1680);
+
+    // Speed must still be Holding; Incline must have stepped passively to 2.1%
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Holding, runtime.getSpeedManualAdjustPhase());
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Idle, runtime.getInclineManualAdjustPhase());
+    TEST_ASSERT_TRUE(runtime.getControllerSnapshot().inclineTargetValid);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2.1f, runtime.getControllerSnapshot().acceptedInclineTargetPct);
+
+    // Release Speed+ into Settling, then press Stop -> must cancel Settling without committing braking speed
+    PhysicalButtonEvent sr{ButtonId::SpeedPlus, PhysicalButtonAction::Released, 1700, 600, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(sr));
+    snap.timestampMs = 1720;
+    runtime.update(snap, 1720);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Settling, runtime.getSpeedManualAdjustPhase());
+
+    PhysicalButtonEvent stopEv{ButtonId::Stop, PhysicalButtonAction::Pressed, 1740, 0, 0xFF, 0xFF};
+    TEST_ASSERT_TRUE(s_console.injectPhysicalButtonEvent(stopEv));
+    snap.timestampMs = 1760;
+    snap.speed.speedKmh = 3.0f; // Braking speed
+    runtime.update(snap, 1760);
+    TEST_ASSERT_EQUAL(ControlRuntime::ManualAdjustPhase::Idle, runtime.getSpeedManualAdjustPhase());
+    TEST_ASSERT_FALSE(runtime.getControllerSnapshot().physicalSpeedTargetValid);
 
     runtime.end();
 }

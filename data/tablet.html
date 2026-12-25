@@ -2361,13 +2361,17 @@ function updMan() {
       ? sess.totalValidatedDistanceKm.toFixed(2).replace('.', ',')
       : '--'
   );
-  const adjS =
-    belt &&
+  const hasTgtS =
     (T.hasSpeedTarget === true || sess.hasSpeedTarget === true) &&
     isFiniteNumber(T.targetSpeedKmh) &&
+    T.targetSpeedKmh >= 0.5;
+  const dispSpd = hasTgtS ? T.targetSpeedKmh : spd;
+  const adjS =
+    belt &&
+    hasTgtS &&
     isFiniteNumber(spd) &&
-    Math.abs(T.targetSpeedKmh - spd) > 0.2;
-  const mSpdDisp = liveSpeedDisplay(spd, !belt && (!isFiniteNumber(spd) || spd < 0.5));
+    Math.abs(T.targetSpeedKmh - spd) > 0.5;
+  const mSpdDisp = liveSpeedDisplay(dispSpd, !belt && (!isFiniteNumber(spd) || spd < 0.5));
   setText('m-fart', mSpdDisp.text);
   setText('m-fu', mSpdDisp.unit);
   byId('m-fart').classList.toggle('chg', !!adjS);
@@ -2375,20 +2379,23 @@ function updMan() {
   setText(
     'm-fsub',
     adjS
-      ? 'Justerer til ' + formatSpeed(T.targetSpeedKmh) + ' ' + speedUnitLabel()
-      : !mSpdDisp.autoKmh && isFiniteNumber(spd) && spd >= 0.5 && !ready
-        ? formatSpeedAlternate(spd)
+      ? 'Målt ' + formatSpeed(spd) + ' ' + speedUnitLabel()
+      : !mSpdDisp.autoKmh && isFiniteNumber(dispSpd) && dispSpd >= 0.5 && !ready
+        ? formatSpeedAlternate(dispSpd)
         : ''
   );
+  const hasTgtI =
+    (T.hasInclineTarget === true || sess.hasInclineTarget === true) &&
+    isFiniteNumber(T.targetInclinePct);
+  const dispInc = hasTgtI ? T.targetInclinePct : inc;
   const adjI =
     belt &&
-    (T.hasInclineTarget === true || sess.hasInclineTarget === true) &&
-    isFiniteNumber(T.targetInclinePct) &&
+    hasTgtI &&
     isFiniteNumber(inc) &&
-    Math.abs(T.targetInclinePct - inc) > 0.2;
-  setText('m-inc', isFiniteNumber(inc) ? formatIntOrDecimal(Math.round(inc * 2) / 2) : '--');
+    Math.abs(T.targetInclinePct - inc) > 0.5;
+  setText('m-inc', isFiniteNumber(dispInc) ? formatIntOrDecimal(Math.round(dispInc * 10) / 10) : '--');
   byId('m-inc').classList.toggle('chg', !!adjI);
-  setText('m-isub', adjI ? 'Justerer til ' + formatIntOrDecimal(T.targetInclinePct) + ' %' : '');
+  setText('m-isub', adjI ? 'Målt ' + formatIntOrDecimal(Math.round(inc * 10) / 10) + ' %' : '');
   const hr = live && T.heartRate && T.heartRate.valid && T.heartRate.bpm > 0 ? String(T.heartRate.bpm) : '--';
   setVisible('m-pr', live && sess.heartRateEverValid === true, 'flex');
   setText('m-puls', hr);
@@ -2893,14 +2900,18 @@ function updRun(force) {
       ? sess.totalValidatedDistanceKm.toFixed(2).replace('.', ',')
       : '--'
   );
-  const adjS =
+  const hasTgtS =
     live &&
     (T.hasSpeedTarget === true || sess.hasSpeedTarget === true) &&
     isFiniteNumber(T.targetSpeedKmh) &&
+    T.targetSpeedKmh >= 0.5;
+  const dispSpd = hasTgtS ? T.targetSpeedKmh : spd;
+  const adjS =
+    hasTgtS &&
     isFiniteNumber(spd) &&
-    Math.abs(T.targetSpeedKmh - spd) > 0.2 &&
+    Math.abs(T.targetSpeedKmh - spd) > 0.5 &&
     !paused;
-  const rSpdDisp = liveSpeedDisplay(spd, paused);
+  const rSpdDisp = liveSpeedDisplay(dispSpd, paused);
   setText('r-fart', rSpdDisp.text);
   setText('r-fu', rSpdDisp.unit);
   byId('r-fart').classList.toggle('chg', !!adjS);
@@ -2908,21 +2919,24 @@ function updRun(force) {
   setText(
     'r-fsub',
     adjS
-      ? 'Justerer til ' + formatSpeed(T.targetSpeedKmh) + ' ' + speedUnitLabel()
-      : !rSpdDisp.autoKmh && isFiniteNumber(spd) && spd >= 0.5 && !paused
-        ? formatSpeedAlternate(spd)
+      ? 'Målt ' + formatSpeed(spd) + ' ' + speedUnitLabel()
+      : !rSpdDisp.autoKmh && isFiniteNumber(dispSpd) && dispSpd >= 0.5 && !paused
+        ? formatSpeedAlternate(dispSpd)
         : ''
   );
-  const adjI =
+  const hasTgtI =
     live &&
     (T.hasInclineTarget === true || sess.hasInclineTarget === true) &&
-    isFiniteNumber(T.targetInclinePct) &&
+    isFiniteNumber(T.targetInclinePct);
+  const dispInc = hasTgtI ? T.targetInclinePct : inc;
+  const adjI =
+    hasTgtI &&
     isFiniteNumber(inc) &&
-    Math.abs(T.targetInclinePct - inc) > 0.2 &&
+    Math.abs(T.targetInclinePct - inc) > 0.5 &&
     !paused;
-  setText('r-inc', isFiniteNumber(inc) ? formatIntOrDecimal(Math.round(inc * 2) / 2) : '--');
+  setText('r-inc', isFiniteNumber(dispInc) ? formatIntOrDecimal(Math.round(dispInc * 10) / 10) : '--');
   byId('r-inc').classList.toggle('chg', !!adjI);
-  setText('r-isub', adjI ? 'Justerer til ' + formatIntOrDecimal(T.targetInclinePct) + ' %' : '');
+  setText('r-isub', adjI ? 'Målt ' + formatIntOrDecimal(Math.round(inc * 10) / 10) + ' %' : '');
   setVisible('r-pr', live && sess.heartRateEverValid === true, 'flex');
   setText('r-puls', live && T.heartRate && T.heartRate.valid && T.heartRate.bpm > 0 ? String(T.heartRate.bpm) : '--');
   const climb = sess.totalElevationMeters;

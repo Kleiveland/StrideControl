@@ -316,6 +316,19 @@ void TreadmillController::observePhysicalSpeedAdjustment(float newTargetKmh, uin
     snapshot_.lastUpdateTimestampMs = timestampMs;
 }
 
+void TreadmillController::invalidateSpeedLearningTrust(uint32_t timestampMs) {
+    if (!initialized_) {
+        return;
+    }
+    snapshot_.correctedConsoleSpeedValid = false;
+    snapshot_.speedCommandTrustedForLearning = false;
+    snapshot_.speedLearningTrustRevision++;
+    if (snapshot_.speedLearningTrustRevision == 0) {
+        snapshot_.speedLearningTrustRevision++;
+    }
+    snapshot_.lastUpdateTimestampMs = timestampMs;
+}
+
 void TreadmillController::observePhysicalInclineAdjustment(
     float newTargetPct,
     uint8_t directionHint,

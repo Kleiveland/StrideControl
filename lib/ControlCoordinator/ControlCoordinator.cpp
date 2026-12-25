@@ -10,6 +10,22 @@ void ControlCoordinator::tick(
     const ApplicationSnapshot& snapshot,
     uint32_t nowMs
 ) {
+    // Track whether the physical treadmill was left in PAUSED (0x06) before starting IN_USE.
+    // On T610, starting from READY emits STARTING (0x08) and natively starts at 1.0 km/h, 0.0%.
+    // Starting from PAUSED (e.g. 1x Stop + tablet finalize) skips STARTING and retains old targets.
+    const bool csafeValid = snapshot.csafe.initialized &&
+                            snapshot.csafe.online &&
+                            snapshot.csafe.machineStateFresh &&
+                            snapshot.csafe.qualifiedState != CsafeMachineState::Unknown;
+    if (csafeValid) {
+        if (snapshot.csafe.qualifiedState == CsafeMachineState::Paused) {
+            startedFromPaused_ = true;
+        } else if (snapshot.csafe.qualifiedState == CsafeMachineState::Ready ||
+                   snapshot.csafe.qualifiedState == CsafeMachineState::Starting) {
+            startedFromPaused_ = false;
+        }
+    }
+
     // 1. Advance session state against latest physical/telemetry snapshot
     session.update(snapshot, nowMs);
 
@@ -23,17 +39,23 @@ void ControlCoordinator::tick(
         ctx.timestampMs = nowMs;
 
         if (sessionSnap.workoutId == WorkoutSession::kFreeRunWorkoutId) {
-            // Manual mode, fresh start only: send safe defaults speed=1.0 AND incline=0.0 ONLY when unset
-            const StagedTargets staged = dispatcher.getStagedTargets();
-            if (!staged.pendingIncline) {
-                dispatcher.stageInclineTarget(0.0f, ctx);
+            if (startedFromPaused_) {
+                // Manual mode started from PAUSED (e.g. 1x Stop + tablet finalize): reset to safe defaults when unset
+                const StagedTargets staged = dispatcher.getStagedTargets();
+                if (!staged.pendingIncline) {
+                    dispatcher.stageInclineTarget(0.0f, ctx);
+                    DiagnosticsLog::instance().addEntryf(
+                        "[FreshStart] Manual mode (from PAUSED): incline unset -> staged default incline=0.0%%");
+                }
+                if (!staged.pendingSpeed) {
+                    dispatcher.stageSpeedTarget(1.0f, ctx);
+                    DiagnosticsLog::instance().addEntryf(
+                        "[FreshStart] Manual mode (from PAUSED): speed unset -> staged default speed=1.0 km/h");
+                }
+                startedFromPaused_ = false;
+            } else {
                 DiagnosticsLog::instance().addEntryf(
-                    "[FreshStart] Manual mode: incline unset -> staged default incline=0.0%%");
-            }
-            if (!staged.pendingSpeed) {
-                dispatcher.stageSpeedTarget(1.0f, ctx);
-                DiagnosticsLog::instance().addEntryf(
-                    "[FreshStart] Manual mode: speed unset -> staged default speed=1.0 km/h");
+                    "[FreshStart] Manual mode (from READY/STARTING): skipping default 0.0%%/1.0 km/h");
             }
         } else {
             // Interval mode, fresh start only, Warmup step specifically:
