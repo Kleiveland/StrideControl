@@ -2394,7 +2394,6 @@ function updMan() {
     isFiniteNumber(inc) &&
     T.incline &&
     T.incline.moving === true &&
-    T.incline.positionTrusted === true &&
     Math.abs(T.targetInclinePct - inc) > 0.1;
   setText('m-inc', isFiniteNumber(dispInc) ? formatIntOrDecimal(Math.round(dispInc * 10) / 10) : '--');
   byId('m-inc').classList.toggle('chg', !!adjI);
@@ -2937,7 +2936,6 @@ function updRun(force) {
     isFiniteNumber(inc) &&
     T.incline &&
     T.incline.moving === true &&
-    T.incline.positionTrusted === true &&
     Math.abs(T.targetInclinePct - inc) > 0.1 &&
     !paused;
   setText('r-inc', isFiniteNumber(dispInc) ? formatIntOrDecimal(Math.round(dispInc * 10) / 10) : '--');
