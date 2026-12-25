@@ -18,6 +18,8 @@ struct TelemetryReport {
     bool isEmergencyStopped = false;
     float actualSpeedKmh = 0.0f;
     float actualInclinePct = 0.0f;
+    bool inclineMoving = false;
+    bool inclinePositionTrusted = false;
     CsafeState csafe{};
     double runnerDistanceKm = 0.0;
     const char* sessionState = "Idle";

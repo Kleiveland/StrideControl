@@ -185,6 +185,7 @@ public:
     static constexpr float    kSpeedSettlingSpreadKmh = 0.15f;  // Max allowed p-p spread in window
     static constexpr uint32_t kSpeedSettlingTimeoutMs = 10000;  // Watchdog if belt never stabilizes
     static constexpr uint32_t kInclineSettlingTimeoutMs = 15000;// Watchdog if incline never settles
+    static constexpr uint32_t kReadyHomingSettleMs = 2000;       // Safe auto-home at READY when stationary
 
     ManualAdjustPhase getSpeedManualAdjustPhase() const { return speedHold_.phase; }
     ManualAdjustPhase getInclineManualAdjustPhase() const { return inclineHold_.phase; }
@@ -232,6 +233,8 @@ private:
 
     AxisManualAdjustState speedHold_{};
     AxisManualAdjustState inclineHold_{};
+    bool readyHomingSettleActive_ = false;
+    uint32_t readyHomingSettleStartMs_ = 0;
 
     void applyShortPhysicalSpeedStep(bool isPlus, const ApplicationSnapshot& snapshot, uint32_t eventTs);
     void applyShortPhysicalInclineStep(bool isPlus, const ApplicationSnapshot& snapshot, uint32_t eventTs);

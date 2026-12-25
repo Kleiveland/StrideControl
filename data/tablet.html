@@ -2392,7 +2392,10 @@ function updMan() {
     belt &&
     hasTgtI &&
     isFiniteNumber(inc) &&
-    Math.abs(T.targetInclinePct - inc) > 0.5;
+    T.incline &&
+    T.incline.moving === true &&
+    T.incline.positionTrusted === true &&
+    Math.abs(T.targetInclinePct - inc) > 0.1;
   setText('m-inc', isFiniteNumber(dispInc) ? formatIntOrDecimal(Math.round(dispInc * 10) / 10) : '--');
   byId('m-inc').classList.toggle('chg', !!adjI);
   setText('m-isub', adjI ? 'Målt ' + formatIntOrDecimal(Math.round(inc * 10) / 10) + ' %' : '');
@@ -2932,7 +2935,10 @@ function updRun(force) {
   const adjI =
     hasTgtI &&
     isFiniteNumber(inc) &&
-    Math.abs(T.targetInclinePct - inc) > 0.5 &&
+    T.incline &&
+    T.incline.moving === true &&
+    T.incline.positionTrusted === true &&
+    Math.abs(T.targetInclinePct - inc) > 0.1 &&
     !paused;
   setText('r-inc', isFiniteNumber(dispInc) ? formatIntOrDecimal(Math.round(dispInc * 10) / 10) : '--');
   byId('r-inc').classList.toggle('chg', !!adjI);

@@ -230,6 +230,40 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         inclineTracker_.onHomedConfirmed(nowMs);
     }
 
+    // Safe automatic 0% homing when treadmill is READY and incline motor has been stationary for 2.0 s.
+    // Respects Test A/C: never fires during active sessions, pending commands, or interrupted descents.
+    const bool readyHomingEligible =
+        snapshot.csafe.initialized &&
+        snapshot.csafe.online &&
+        snapshot.csafe.machineStateFresh &&
+        snapshot.csafe.qualifiedState == CsafeMachineState::Ready &&
+        snapshot.incline.initialized &&
+        !snapshot.incline.moving &&
+        !snapshot.incline.signalPresent &&
+        snapshot.incline.status != InclineStatus::QualifyingMovement &&
+        !session_.isActive() &&
+        !controller_.isBusy() &&
+        !dispatcher_.getStagedTargets().pendingIncline &&
+        !console_.isEmergencyStopActive() &&
+        (!snapshot.incline.homed ||
+         !snapshot.incline.positionTrusted ||
+         std::fabs(snapshot.incline.estimatedInclinePct) > 0.05f);
+
+    if (readyHomingEligible) {
+        if (!readyHomingSettleActive_) {
+            readyHomingSettleActive_ = true;
+            readyHomingSettleStartMs_ = nowMs;
+        } else if (static_cast<uint32_t>(nowMs - readyHomingSettleStartMs_) >= kReadyHomingSettleMs) {
+            requestInclineCommissioningAction(true, true);
+            readyHomingSettleActive_ = false;
+            DiagnosticsLog::instance().addEntryf(
+                "[Homing] READY + stationary %lums -> confirmed 0.0%% home",
+                static_cast<unsigned long>(kReadyHomingSettleMs));
+        }
+    } else {
+        readyHomingSettleActive_ = false;
+    }
+
     const auto ctrlSnap = controller_.getSnapshot();
     const bool learningCommandTrusted =
         ctrlSnap.speedCommandTrustedForLearning && ctrlSnap.correctedConsoleSpeedValid;

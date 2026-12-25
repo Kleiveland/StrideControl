@@ -310,6 +310,8 @@ void WebServerManager::registerRoutes() {
 
         JsonObject incline = doc["incline"].to<JsonObject>();
         incline["pct"] = report.actualInclinePct;
+        incline["moving"] = report.inclineMoving;
+        incline["positionTrusted"] = report.inclinePositionTrusted;
 
         JsonObject runner = doc["runner"].to<JsonObject>();
         runner["distanceKm"] = report.runnerDistanceKm;

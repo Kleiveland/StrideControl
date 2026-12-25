@@ -51,6 +51,8 @@ public:
         report.isEmergencyStopped = telem.sessionSnapshot.isEmergencyStopped;
         report.actualSpeedKmh = telem.snapshot.speed.speedKmh;
         report.actualInclinePct = telem.snapshot.incline.estimatedInclinePct;
+        report.inclineMoving = telem.snapshot.incline.moving;
+        report.inclinePositionTrusted = telem.snapshot.incline.positionTrusted;
         report.csafe = telem.snapshot.csafe;
         report.runnerDistanceKm = telem.snapshot.runner.validatedDistanceKm;
         report.sessionState = stridecontrol::workoutSessionStateName(telem.sessionSnapshot.state);
@@ -220,6 +222,8 @@ public:
         report.isEmergencyStopped = sessSnap.isEmergencyStopped;
         report.actualSpeedKmh = snap.speed.speedKmh;
         report.actualInclinePct = snap.incline.estimatedInclinePct;
+        report.inclineMoving = snap.incline.moving;
+        report.inclinePositionTrusted = snap.incline.positionTrusted;
         report.csafe = snap.csafe;
         report.runnerDistanceKm = snap.runner.validatedDistanceKm;
         report.sessionState = stridecontrol::workoutSessionStateName(sessSnap.state);
