@@ -316,7 +316,14 @@ void WebServerManager::registerRoutes() {
         JsonObject runner = doc["runner"].to<JsonObject>();
         runner["distanceKm"] = report.runnerDistanceKm;
         runner["speedKmh"] = report.runnerSpeedKmh;
+        runner["cadenceSpm"] = report.runnerCadenceSpm;
+        runner["cadenceValid"] = report.runnerCadenceValid;
         runner["presence"] = report.runnerPresence;
+
+        JsonObject imu = doc["imu"].to<JsonObject>();
+        imu["relativeAngleDeg"] = report.imuRelativeAngleDeg;
+        imu["deckAngleValid"] = report.imuDeckAngleValid;
+        imu["dataValid"] = report.imuDataValid;
 
         JsonObject session = doc["session"].to<JsonObject>();
         session["state"] = report.sessionState;

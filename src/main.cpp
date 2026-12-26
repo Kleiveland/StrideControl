@@ -77,6 +77,11 @@ public:
             }
         }
         report.runnerSpeedKmh = telem.snapshot.runner.runnerSpeedKmh;
+        report.runnerCadenceSpm = telem.snapshot.runner.smoothedCadenceSpm;
+        report.runnerCadenceValid = telem.snapshot.runner.cadenceValid;
+        report.imuRelativeAngleDeg = telem.snapshot.imu.relativeDeckAngleDeg;
+        report.imuDeckAngleValid = telem.snapshot.imu.deckAngleValid;
+        report.imuDataValid = telem.snapshot.imu.dataValid;
         report.beltDistanceKm = runtime_.getComposite().getVirtualTreadmill().getOdometerKm();
         const auto runnerLoc = runtime_.getComposite().getVirtualTreadmill().getRunnerLocation();
         const auto runnerPresence = telem.snapshot.runner.presence;
@@ -248,6 +253,11 @@ public:
             }
         }
         report.runnerSpeedKmh = snap.runner.runnerSpeedKmh;
+        report.runnerCadenceSpm = snap.runner.smoothedCadenceSpm;
+        report.runnerCadenceValid = snap.runner.cadenceValid;
+        report.imuRelativeAngleDeg = snap.imu.relativeDeckAngleDeg;
+        report.imuDeckAngleValid = snap.imu.deckAngleValid;
+        report.imuDataValid = snap.imu.dataValid;
         report.beltDistanceKm = snap.runner.validatedDistanceKm;
         report.runnerPresence = stridecontrol::runnerPresenceName(snap.runner.presence);
         report.droppedEventsCount = 0;
@@ -336,6 +346,8 @@ void setup() {
     bool bleOk = false;
     bool hrOk = false;
     if (stridecontrol::SettingsService::instance().getBleStackEnabled()) {
+        s_ftmsService.setMaxSupportedSpeedKmh(
+            stridecontrol::SettingsService::instance().getSpeedConfig().maxAchievableSpeedKmh);
         s_bleManager.attachServices(&s_rscService, &s_ftmsService, &s_heartRateService);
         bleOk = s_bleManager.begin(bleConfig);
         hrOk = s_heartRateClient.begin(bleConfig, &s_bleManager);

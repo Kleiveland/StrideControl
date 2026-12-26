@@ -288,15 +288,33 @@ size_t RscService::packRscMeasurement(const ApplicationSnapshot& snapshot, uint8
 
     // Instantaneous Cadence: SPM
     uint8_t rawCadence = 0;
-    if (snapshot.runner.cadenceValid && std::isfinite(snapshot.runner.smoothedCadenceSpm) && snapshot.runner.smoothedCadenceSpm >= 0.0f) {
+    const bool exportCadenceValid = snapshot.runner.cadenceValid &&
+                                    std::isfinite(snapshot.runner.smoothedCadenceSpm) &&
+                                    (snapshot.runner.smoothedCadenceSpm >= 0.0f);
+    if (exportCadenceValid) {
         rawCadence = saturatingRoundToUint8(snapshot.runner.smoothedCadenceSpm);
     }
 
-    // Dynamic Total Distance: 0.1 m
+    // Optional Instantaneous Stride Length: 0.01 m (cm), Bit 0
+    bool hasStrideLength = false;
+    uint16_t rawStrideLengthCm = 0;
+    if (exportSpeedValid && exportSpeedKmh > 0.0f &&
+        exportCadenceValid && snapshot.runner.smoothedCadenceSpm >= 30.0f &&
+        maxLen >= 6) {
+        const float stepLengthM = (speedMps * 60.0f) / snapshot.runner.smoothedCadenceSpm;
+        if (std::isfinite(stepLengthM) && stepLengthM > 0.0f) {
+            rawStrideLengthCm = saturatingRoundToUint16(stepLengthM * 100.0f, 20.0f, 400.0f);
+            hasStrideLength = true;
+            flags |= (1U << 0);
+        }
+    }
+
+    // Optional Total Distance: 0.1 m, Bit 1
     bool hasDistance = false;
     uint32_t rawDistanceDm = 0;
+    const size_t distOffset = hasStrideLength ? 6U : 4U;
     if (snapshot.runner.distanceValid && std::isfinite(snapshot.runner.validatedDistanceKm) && snapshot.runner.validatedDistanceKm >= 0.0) {
-        if (maxLen >= 8) {
+        if (maxLen >= distOffset + 4U) {
             hasDistance = true;
             flags |= (1U << 1);
             double distDm = snapshot.runner.validatedDistanceKm * 10000.0;
@@ -309,15 +327,19 @@ size_t RscService::packRscMeasurement(const ApplicationSnapshot& snapshot, uint8
     outPayload[2] = static_cast<uint8_t>((rawSpeed >> 8) & 0xFF);
     outPayload[3] = rawCadence;
 
+    size_t idx = 4;
+    if (hasStrideLength) {
+        outPayload[idx++] = static_cast<uint8_t>(rawStrideLengthCm & 0xFF);
+        outPayload[idx++] = static_cast<uint8_t>((rawStrideLengthCm >> 8) & 0xFF);
+    }
     if (hasDistance) {
-        outPayload[4] = static_cast<uint8_t>(rawDistanceDm & 0xFF);
-        outPayload[5] = static_cast<uint8_t>((rawDistanceDm >> 8) & 0xFF);
-        outPayload[6] = static_cast<uint8_t>((rawDistanceDm >> 16) & 0xFF);
-        outPayload[7] = static_cast<uint8_t>((rawDistanceDm >> 24) & 0xFF);
-        return 8;
+        outPayload[idx++] = static_cast<uint8_t>(rawDistanceDm & 0xFF);
+        outPayload[idx++] = static_cast<uint8_t>((rawDistanceDm >> 8) & 0xFF);
+        outPayload[idx++] = static_cast<uint8_t>((rawDistanceDm >> 16) & 0xFF);
+        outPayload[idx++] = static_cast<uint8_t>((rawDistanceDm >> 24) & 0xFF);
     }
 
-    return 4;
+    return idx;
 }
 
 void RscService::update(uint32_t nowMs, const ApplicationSnapshot& snapshot) {

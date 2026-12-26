@@ -13,8 +13,8 @@ static constexpr uint32_t kFtmsNotificationIntervalMs = 250;
 static constexpr uint32_t kRscNotificationIntervalMs  = 250;
 
 // RSC Constants (0x1814)
-// Feature: Total Distance Measurement Supported (Bit 1) + Walking or Running Status Supported (Bit 2) = 0x0006
-static constexpr uint16_t kRscFeatureTotalDistanceAndStatus = 0x0006;
+// Feature: Stride Length (Bit 0) + Total Distance (Bit 1) + Walking or Running Status (Bit 2) = 0x0007
+static constexpr uint16_t kRscFeatureTotalDistanceAndStatus = 0x0007;
 // Sensor Location: 0x00 = Other (Virtual treadmill bridge presentation per Bluetooth SIG Assigned Numbers)
 static constexpr uint8_t kRscSensorLocationOther = 0x00;
 

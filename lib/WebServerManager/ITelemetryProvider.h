@@ -31,8 +31,13 @@ struct TelemetryReport {
     bool hasSpeedTarget = false;
     bool hasInclineTarget = false;
     float runnerSpeedKmh = 0.0f;
+    float runnerCadenceSpm = 0.0f;
+    bool runnerCadenceValid = false;
     double beltDistanceKm = 0.0;
     const char* runnerPresence = "UNKNOWN";
+    float imuRelativeAngleDeg = 0.0f;
+    bool imuDeckAngleValid = false;
+    bool imuDataValid = false;
     uint32_t droppedEventsCount = 0;
     uint8_t heartRateBpm = 0;
     bool heartRateValid = false;

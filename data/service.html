@@ -33,9 +33,9 @@ header{height:66px;border-bottom:1px solid #1f2328;display:flex;align-items:cent
 </head>
 <body>
 <div class="app">
-<header><div class="brand"><b>StrideControl</b><span>/ Service Console</span></div><div class="header-right"><a href="/" target="_blank" style="color:var(--blue);text-decoration:none;font-weight:600;font-size:13px;margin-right:8px">&rarr; Økter (Index)</a><a href="/tablet.html" target="_blank" style="color:var(--blue);text-decoration:none;font-weight:600;font-size:13px;margin-right:8px">&rarr; Tablet</a><a href="/simulator.html" target="_blank" style="color:var(--blue);text-decoration:none;font-weight:600;font-size:13px;margin-right:12px">&rarr; Simulator</a><span class="connected" id="connectionStatus">ESP32 tilkoblet</span></div></header>
+<header><div class="brand"><b>StrideControl</b><span>/ Service Console</span></div><div class="header-right"><a href="/" target="_blank" style="color:var(--blue);text-decoration:none;font-weight:600;font-size:13px;margin-right:8px">&rarr; Økter (Index)</a><a href="/tablet.html" target="_blank" style="color:var(--blue);text-decoration:none;font-weight:600;font-size:13px;margin-right:8px">&rarr; Tablet</a><a id="simulatorLink" href="/simulator.html" target="_blank" style="display:none;color:var(--blue);text-decoration:none;font-weight:600;font-size:13px;margin-right:12px">&rarr; Simulator</a><span class="connected" id="connectionStatus">ESP32 tilkoblet</span></div></header>
 <div class="machinebar"><div><span>Maskin</span><b id="machineName">Sportsmaster T610</b></div><div><span>Sist lagret</span><b id="lastSavedAt">Ikke lagret i denne økten</b></div><div><span>Lagringsstatus</span><b id="storageStatus" class="good">Oppsett lastet</b></div></div>
-<nav class="nav"><button class="active" data-page="overview" onclick="showPage('overview')">Oversikt og test</button><button data-page="hardware" onclick="showPage('hardware')">Hardware</button><button data-page="calibration" onclick="showPage('calibration')">Kalibrering</button><button data-page="maintenance" onclick="showPage('maintenance')">Vedlikehold</button><button data-page="profiles" onclick="showPage('profiles')">Brukerprofiler</button><button data-page="backup" onclick="showPage('backup')">Backup</button><button data-page="advanced" onclick="showPage('advanced')">Avansert</button></nav>
+<nav class="nav"><button class="active" data-page="overview" onclick="showPage('overview')">Oversikt og test</button><button data-page="hardware" onclick="showPage('hardware')">Hardware</button><button data-page="calibration" onclick="showPage('calibration')">Kalibrering</button><button data-page="maintenance" onclick="showPage('maintenance')">Vedlikehold</button><button data-page="profiles" onclick="showPage('profiles')">Brukerprofiler</button><button data-page="backup" onclick="showPage('backup')">Backup</button></nav>
 
 <section class="page" id="page-hardware">
 <div class="page-title"><div><h1>Hardware Commissioning (Parallell test)</h1></div></div>
@@ -82,12 +82,12 @@ header{height:66px;border-bottom:1px solid #1f2328;display:flex;align-items:cent
 <div class="page-title"><div><h1>Oversikt og test</h1></div></div>
 <div class="grid"><div class="main">
 <div class="section"><div class="section-head"><div><h2>Live fra T610</h2><p>Bruk knappene på møllen og kontroller at fart, stigning, IMU, CSAFE og fysiske innganger oppdateres riktig.</p></div></div><div class="signals"><div class="signal"><label>Fart input</label><b id="speed" class="mono">0,0 km/t</b><small id="speedMeta">Venter på pulser</small></div><div class="signal"><label>Stigning input</label><b id="incline" class="mono">0,0 %</b><small id="inclineMeta">Homed · stabil</small></div><div class="signal"><label>IMU-vinkel</label><b id="imu" class="mono">0,0°</b><small id="imuMeta">Avvik 0,0°</small></div><div class="signal"><label>CSAFE</label><b id="csafe" class="good mono">READY</b><small id="csafeMeta">0x01 · fresh</small></div><div class="signal"><label>Løper</label><b id="runner">Ikke til stede</b><small id="cadence">Kadens 0 spm</small></div><div class="signal"><label>Siste fysiske input</label><b id="physical">Ingen</b><small id="physicalMeta">Knapp eller nødstopp</small></div></div><div class="trace"><div><span>Satt fart</span><b id="orderSpeed" class="mono">--</b></div><div><span>Akseptert target</span><b id="targetSpeed" class="mono">--</b></div><div><span>Målt fart</span><b id="measuredSpeed" class="mono">0,0</b></div><div><span>Satt stigning</span><b id="orderIncline" class="mono">--</b></div><div><span>Intern / IMU</span><b id="inclineTrace" class="mono">0,0% · 0,0°</b></div></div></div>
-<div class="section"><div class="section-head"><div><h2>ConsoleInterface</h2><p>Send én kommando om gangen og kontroller resultatet fra ConsoleInterface.</p></div></div><div class="two"><div><div class="hint">Knappene under kan sendes fra StrideControl. Quick Start, Stop, Incline +, Incline − og nødstopp leses bare som fysiske innganger.</div><div class="keys" id="keys"></div></div><div><div class="row"><label>Sett fart</label><input id="setSpeed" class="field" value="20.0" type="number" step="0.1"><span class="unit">km/t</span><button class="btn primary" onclick="sendTarget('speed')">Send</button></div><div class="row"><label>Sett stigning</label><input id="setIncline" class="field" value="8.0" type="number" step="0.1"><span class="unit">%</span><button class="btn primary" onclick="sendTarget('incline')">Send</button></div></div></div><div class="cmdbar" id="command"><div><span>Request</span><b>--</b></div><div><span>Kommando</span><b>Ingen</b></div><div><span>Status</span><b>Idle</b></div><div><span>Resultat / feil</span><b>--</b></div><div><span>Forsøk</span><b>--</b></div><div><span>Total tid</span><b>--</b></div></div></div>
+<div class="section"><div class="section-head"><div><h2>ConsoleInterface</h2><p>Send én kommando om gangen og kontroller resultatet fra ConsoleInterface.</p></div></div><div class="two"><div><div class="hint">Knappene under kan sendes fra StrideControl. Quick Start, Stop og nødstopp leses bare som fysiske innganger (Incline +/− styres via X4 under Hardware eller via Sett stigning).</div><div class="keys" id="keys"></div></div><div><div class="row"><label>Sett fart</label><input id="setSpeed" class="field" value="20.0" type="number" step="0.1"><span class="unit">km/t</span><button class="btn primary" onclick="sendTarget('speed')">Send</button></div><div class="row"><label>Sett stigning</label><input id="setIncline" class="field" value="8.0" type="number" step="0.1"><span class="unit">%</span><button class="btn primary" onclick="sendTarget('incline')">Send</button></div></div></div><div class="cmdbar" id="command"><div><span>Request</span><b>--</b></div><div><span>Kommando</span><b>Ingen</b></div><div><span>Status</span><b>Idle</b></div><div><span>Resultat / feil</span><b>--</b></div><div><span>Forsøk</span><b>--</b></div><div><span>Total tid</span><b>--</b></div></div></div>
 </div><aside class="side"><div class="rig" id="mockRig" style="display:none"><div class="rig-title"><b>Mock input</b><span>KUN TESTBENCH</span></div><div class="row"><label>Fart</label><input id="mockSpeed" class="field wide" type="range" min="0" max="25" step="0.1" value="0" oninput="onMockSpeedInput(this.value)"><span id="mockSpeedText" class="unit">0,0</span></div><div class="row"><label>Stigning</label><input id="mockIncline" class="field wide" type="range" min="0" max="15" step="0.1" value="0" oninput="onMockInclineInput(this.value)"><span id="mockInclineText" class="unit">0,0</span></div><div class="row"><label>CSAFE</label><select id="mockCsafe" class="field wide" onchange="onMockCsafeChange(this.value)"><option>READY</option><option>STARTING</option><option>IN_USE</option><option>PAUSED</option><option>TIMED_OUT</option></select></div><div class="row"><label>Løper</label><select id="mockRunner" class="field wide" onchange="onMockRunnerChange(this.value)"><option>Ikke til stede</option><option>På sidelistene</option><option>På beltet</option></select></div><div class="row physical-inputs"><label>Fysisk input</label><div><button class="btn" onclick="physicalButton('Quick Start')">Quick Start</button><button class="btn" onclick="physicalButton('Stop')">Stop</button><button class="btn" onclick="physicalButton('Incline +')">Incline +</button><button class="btn" onclick="physicalButton('Incline −')">Incline −</button><button class="btn danger" onclick="physicalButton('Nødstopp aktiv')">Nødstopp</button><button class="btn" onclick="physicalButton('Nødstopp normal')">Reset nødstopp</button></div></div></div><div class="section"><div class="section-head"><div><h2>Siste hendelser</h2><p>Kort logg for aktiv test.</p></div></div><div class="log" id="log">Service Console klar.</div></div></aside></div>
 </section>
 
-<section class="page" id="page-calibration"><div class="page-title"><div><h1>Kalibrering</h1></div></div><div class="tasks"><div class="task"><h3>Fartsensor (One-point ekstern referanse)</h3><p>Kjør møllen på en stabil fart (f.eks. 10–20 km/t) med eksternt måleutstyr. Sammenlign fartsensorens målte fart med ekstern referanse for å beregne og lagre ny korreksjonsfaktor.</p><div class="row"><label>Satt fart (target)</label><output id="calSet" class="readout mono">--</output></div><div class="row"><label>Målt av sensor</label><output id="calInput" class="readout mono">0,0 km/t</output></div><div class="row"><label>Aktiv sensorfaktor</label><output id="calSensorFactor" class="readout mono">1.00000</output></div><div class="row"><label>Pulsfrekvens-faktor (kmhPerHz)</label><output id="calKmhPerHz" class="readout mono">1.11480</output></div><div class="row"><label>Eksternt målt fart</label><input id="calExternal" class="field" value="20.0" type="number" step="0.01" oninput="onCalExternalInput()"><span class="unit">km/t</span></div><div class="row"><label>Ny sensorfaktor</label><output id="calNewFactor" class="readout mono">--</output><button class="btn primary" onclick="saveSpeedSensorCalibration()">Lagre faktor</button></div><div class="result" id="speedResult">Venter på måling...</div></div><div class="task"><h3>Dødtid (Quick Start til bevegelse)</h3><p>Måler tiden fra Quick Start trykkes på konsollen til beltet faktisk begynner å røre seg. Trykk «Klargjør måling», og trykk deretter fysisk på Quick Start på møllens konsoll.</p><div class="row"><label>Lagret dødtid</label><output id="calSavedDeadTime" class="readout mono">-- ms</output></div><div class="row"><label>Målt dødtid</label><output id="calMeasuredDeadTime" class="readout mono">-- ms</output></div><div class="row" style="gap:8px"><button id="btnArmDeadTime" class="btn primary" onclick="armDeadTimeMeasurement()">Klargjør måling</button><button id="btnAbortDeadTime" class="btn" style="display:none" onclick="abortDeadTimeMeasurement()">Avbryt</button><button id="btnSaveDeadTime" class="btn primary" style="display:none" onclick="saveMeasuredDeadTime()">Lagre dødtid</button></div><div class="result" id="deadTimeStatus">Klar.</div></div><div class="task"><h3>Kontroller stigning mot IMU</h3><p>Sammenlign stigningen lest fra møllen med vinkelen målt av IMU. Juster bare verdiene dersom målingen viser et fast avvik.</p><div class="row"><label>Nullpunktsjustering</label><input class="field candidate" data-key="imuOffsetDeg" value="0.0" type="number" step="0.1"><span class="unit">°</span></div><div class="row"><label>Tillatt avvik</label><input class="field candidate" data-key="imuToleranceDeg" value="0.5" type="number" min="0" step="0.1"><span class="unit">°</span></div><div class="result" id="angleResult">Intern 0,0 % · IMU 0,0° · avvik 0,0°</div></div><div class="task"><h3>Mål endring i fart</h3><p>Velg start- og sluttfart. Testen måler ventetiden før farten begynner å endre seg og tiden til sluttfarten er stabil.</p><div class="row"><select id="speedRamp" class="field wide"><option value="0.8-6.0">0,8 → 6,0</option><option value="6.0-14.0">6,0 → 14,0</option><option value="14.0-20.0">14,0 → 20,0</option><option value="20.0-14.0">20,0 → 14,0</option><option value="14.0-6.0">14,0 → 6,0</option><option value="6.0-0.8">6,0 → 0,8</option></select><button class="btn primary" onclick="runRamp('speed')">Start</button></div><div class="phase" id="speedPhase"><i></i><i></i><i></i><i></i></div><div class="result" id="speedRampResult">Klar.</div></div><div class="task"><h3>Mål endring i stigning</h3><p>Velg start- og sluttstigning. Testen måler ventetiden før bevegelsen starter og tiden til både stigningssignalet og IMU-vinkelen er stabile.</p><div class="row"><select id="inclineRamp" class="field wide"><option value="0-5">0 → 5 %</option><option value="5-10">5 → 10 %</option><option value="10-15">10 → 15 %</option><option value="15-10">15 → 10 %</option><option value="10-5">10 → 5 %</option><option value="5-0">5 → 0 %</option></select><button class="btn primary" onclick="runRamp('incline')">Start</button></div><div class="phase" id="inclinePhase"><i></i><i></i><i></i><i></i></div><div class="result" id="inclineRampResult">Klar.</div></div></div>
-<div class="section" style="margin-top:24px"><div class="section-head"><div><h2>Konsoll-kommandotabell (SpeedConfig)</h2><p>Piecewise lineær tabell for oversettelse mellom ønsket fart og kommandoer sendt til møllens konsoll (2 til 10 punkter). Både målt fart og konsollkommando må være i strengt stigende rekkefølge.</p></div><div style="display:flex;gap:8px;align-items:center"><button class="btn" onclick="loadSpeedCalibration()">Hent fra ESP32</button><button class="btn primary" onclick="saveSpeedTable()">Lagre tabell på ESP32</button></div></div><div style="display:grid;grid-template-columns:1fr 340px;gap:24px"><div><table style="width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:12px;margin-bottom:12px"><thead><tr style="background:var(--soft);border-bottom:1px solid var(--line);text-align:left"><th style="padding:8px 10px">#</th><th style="padding:8px 10px">Målt fart (km/t)</th><th style="padding:8px 10px">Konsollkommando (km/t)</th><th style="padding:8px 10px">Avvik</th><th style="padding:8px 10px;text-align:right">Handling</th></tr></thead><tbody id="speedTableBody"><tr><td colspan="5" style="padding:12px;text-align:center;color:var(--muted)">Laster tabell...</td></tr></tbody></table><div style="display:flex;gap:8px;align-items:center;background:var(--soft);padding:10px;border:1px solid var(--line);border-radius:3px"><label style="font-size:12px;color:var(--muted)">Nytt punkt:</label><input id="newMeasuredKmh" class="field" style="width:90px" type="number" step="0.1" placeholder="Målt"><input id="newCommandKmh" class="field" style="width:90px" type="number" step="0.1" placeholder="Kommando"><button class="btn" onclick="addSpeedPointRow()">Legg til punkt</button></div></div><div style="display:flex;flex-direction:column;gap:12px"><div style="border:1px solid var(--line);padding:12px;border-radius:3px"><h3 style="font-size:13px;margin:0 0 10px">Grenser og validering</h3><div class="row" style="margin-bottom:8px"><label style="width:160px">Maks oppnåelig fart</label><input id="calMaxSpeed" class="field" type="number" step="0.1" style="width:80px"><span class="unit">km/t</span></div><div class="row" style="margin-bottom:8px"><label style="width:160px">Maksfart verifisert</label><input id="calMaxSpeedVerified" type="checkbox" style="width:18px;height:18px"></div><div class="row" style="margin-bottom:8px"><label style="width:160px">Kommandomap status</label><span id="calCommandMapValid" class="mono" style="font-weight:600">--</span></div></div><div style="border:1px solid var(--line);padding:12px;border-radius:3px"><h3 style="font-size:13px;margin:0 0 10px">Test interpolasjon</h3><div class="row" style="margin-bottom:8px"><label style="width:130px">Test ønsket fart</label><input id="testCalcInput" class="field" type="number" step="0.1" style="width:80px" value="10.0"><button class="btn" onclick="testSpeedCalculate()">Beregn</button></div><div class="result" id="testCalcResult">Klar til testing.</div></div><div class="result" id="speedTableResult">Status: Tabell ikke lastet.</div></div></div></div><div class="section" style="margin-top:24px"><div class="section-head"><div><h2>Automatisk kalibreringslogg (SpeedLearningTracker)</h2><p>Systemet finjusterer automatisk kommandotabellen ved avsluttet økt basert på målinger over 45s med høy stabilitet. Endringer er begrenset av adaptiv EWMA og fabrikk-sikkerhetsramme (±15%).</p></div><div style="display:flex;gap:8px;align-items:center"><button class="btn" onclick="loadSpeedLearningLog()">Oppdater logg</button><span class="mono good" style="font-size:12px;font-weight:600">● Fullautomatisk aktiv</span></div></div><table style="width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:12px;margin-bottom:12px"><thead><tr style="background:var(--soft);border-bottom:1px solid var(--line);text-align:left"><th style="padding:8px 10px">Tidspunkt</th><th style="padding:8px 10px">Målt faktisk fart</th><th style="padding:8px 10px">Forrige kommando</th><th style="padding:8px 10px">Ny kommando</th><th style="padding:8px 10px">Endring (EWMA)</th><th style="padding:8px 10px">Måletid</th><th style="padding:8px 10px">Konfidens</th></tr></thead><tbody id="learningAuditLogBody"><tr><td colspan="7" style="padding:12px;text-align:center;color:var(--muted)">Ingen automatiske justeringer utført ennå.</td></tr></tbody></table><div class="result" id="learningStatusText">Status: Venter på steady-state fart under løping...</div></div></section>
+<section class="page" id="page-calibration"><div class="page-title"><div><h1>Kalibrering</h1></div></div><div class="tasks"><div class="task"><h3>Fartsensor (One-point ekstern referanse)</h3><p>Kjør møllen på en stabil fart (f.eks. 10–20 km/t) med eksternt måleutstyr. Sammenlign fartsensorens målte fart med ekstern referanse for å beregne og lagre ny korreksjonsfaktor.</p><div class="row"><label>Satt fart (target)</label><output id="calSet" class="readout mono">--</output></div><div class="row"><label>Målt av sensor</label><output id="calInput" class="readout mono">0,0 km/t</output></div><div class="row"><label>Aktiv sensorfaktor</label><output id="calSensorFactor" class="readout mono">1.00000</output></div><div class="row"><label>Pulsfrekvens-faktor (kmhPerHz)</label><output id="calKmhPerHz" class="readout mono">1.11480</output></div><div class="row"><label>Eksternt målt fart</label><input id="calExternal" class="field" value="20.0" type="number" step="0.01" oninput="onCalExternalInput()"><span class="unit">km/t</span></div><div class="row"><label>Ny sensorfaktor</label><output id="calNewFactor" class="readout mono">--</output><button class="btn primary" onclick="saveSpeedSensorCalibration()">Lagre faktor</button></div><div class="result" id="speedResult">Venter på måling...</div></div><div class="task"><h3>Dødtid (Quick Start til bevegelse)</h3><p>Måler tiden fra Quick Start trykkes på konsollen til beltet faktisk begynner å røre seg. Trykk «Klargjør måling», og trykk deretter fysisk på Quick Start på møllens konsoll.</p><div class="row"><label>Lagret dødtid</label><output id="calSavedDeadTime" class="readout mono">-- ms</output></div><div class="row"><label>Målt dødtid</label><output id="calMeasuredDeadTime" class="readout mono">-- ms</output></div><div class="row" style="gap:8px"><button id="btnArmDeadTime" class="btn primary" onclick="armDeadTimeMeasurement()">Klargjør måling</button><button id="btnAbortDeadTime" class="btn" style="display:none" onclick="abortDeadTimeMeasurement()">Avbryt</button><button id="btnSaveDeadTime" class="btn primary" style="display:none" onclick="saveMeasuredDeadTime()">Lagre dødtid</button></div><div class="result" id="deadTimeStatus">Klar.</div></div><div class="task"><h3>Kontroller stigning mot IMU</h3><p>Live sammenligning mellom sporet stigning fra møllen og faktisk dekkvinkel målt av IMU (skrivebeskyttet).</p><div class="row"><label>Forventet vinkel</label><output id="calImuExpected" class="readout mono">0,0°</output></div><div class="row"><label>Målt av IMU</label><output id="calImuMeasured" class="readout mono">--</output></div><div class="row"><label>Avvik (IMU − forventet)</label><output id="calImuDiff" class="readout mono">--</output></div><div class="result" id="angleResult">Venter på IMU-data...</div></div><div class="task"><h3>Mål endring i fart</h3><p>Velg start- og sluttfart. Testen måler ventetiden før farten begynner å endre seg og tiden til sluttfarten er stabil.</p><div class="row"><select id="speedRamp" class="field wide"><option value="0.8-6.0">0,8 → 6,0</option><option value="6.0-14.0">6,0 → 14,0</option><option value="14.0-20.0">14,0 → 20,0</option><option value="20.0-14.0">20,0 → 14,0</option><option value="14.0-6.0">14,0 → 6,0</option><option value="6.0-0.8">6,0 → 0,8</option></select><button class="btn primary" onclick="runRamp('speed')">Start</button></div><div class="phase" id="speedPhase"><i></i><i></i><i></i><i></i></div><div class="result" id="speedRampResult">Klar.</div></div><div class="task"><h3>Mål endring i stigning</h3><p>Velg start- og sluttstigning. Registrer ønskede punkter og trykk «Lagre stigning» for å lagre til ESP32.</p><div class="row"><select id="inclineRamp" class="field wide"><option value="0-5">0 → 5 %</option><option value="5-10">5 → 10 %</option><option value="10-15">10 → 15 %</option><option value="15-10">15 → 10 %</option><option value="10-5">10 → 5 %</option><option value="5-0">5 → 0 %</option></select><button class="btn primary" onclick="runRamp('incline')">Start</button><button class="btn" onclick="saveInclineCommissioning()">Lagre stigning</button><button class="btn" onclick="abortInclineCommissioning()">Avbryt</button></div><div class="phase" id="inclinePhase"><i></i><i></i><i></i><i></i></div><div class="result" id="inclineRampResult">Klar.</div></div></div>
+<div class="section" style="margin-top:24px"><div class="section-head"><div><h2>Konsoll-kommandotabell (SpeedConfig)</h2><p>Piecewise lineær tabell for oversettelse mellom ønsket fart og kommandoer sendt til møllens konsoll (2 til 10 punkter). Både målt fart og konsollkommando må være i strengt stigende rekkefølge.</p></div><div style="display:flex;gap:8px;align-items:center"><button class="btn" onclick="loadSpeedCalibration()">Hent fra ESP32</button><button class="btn primary" onclick="saveSpeedTable()">Lagre tabell på ESP32</button></div></div><div style="display:grid;grid-template-columns:1fr 340px;gap:24px"><div><table style="width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:12px;margin-bottom:12px"><thead><tr style="background:var(--soft);border-bottom:1px solid var(--line);text-align:left"><th style="padding:8px 10px">#</th><th style="padding:8px 10px">Målt fart (km/t)</th><th style="padding:8px 10px">Konsollkommando (km/t)</th><th style="padding:8px 10px">Avvik</th><th style="padding:8px 10px;text-align:right">Handling</th></tr></thead><tbody id="speedTableBody"><tr><td colspan="5" style="padding:12px;text-align:center;color:var(--muted)">Laster tabell...</td></tr></tbody></table><div style="display:flex;gap:8px;align-items:center;background:var(--soft);padding:10px;border:1px solid var(--line);border-radius:3px"><label style="font-size:12px;color:var(--muted)">Nytt punkt:</label><input id="newMeasuredKmh" class="field" style="width:90px" type="number" step="0.1" placeholder="Målt"><input id="newCommandKmh" class="field" style="width:90px" type="number" step="0.1" placeholder="Kommando"><button class="btn" onclick="addSpeedPointRow()">Legg til punkt</button></div></div><div style="display:flex;flex-direction:column;gap:12px"><div style="border:1px solid var(--line);padding:12px;border-radius:3px"><h3 style="font-size:13px;margin:0 0 10px">Grenser og validering</h3><div class="row" style="margin-bottom:8px"><label style="width:160px">Maks oppnåelig fart</label><input id="calMaxSpeed" class="field" type="number" step="0.1" style="width:80px"><span class="unit">km/t</span></div><div class="row" style="margin-bottom:8px"><label style="width:160px">Maksfart verifisert</label><input id="calMaxSpeedVerified" type="checkbox" style="width:18px;height:18px"></div><div class="row" style="margin-bottom:8px"><label style="width:160px">Kommandomap status</label><span id="calCommandMapValid" class="mono" style="font-weight:600">--</span></div><button class="btn" style="width:100%;margin-top:4px;font-size:12px" onclick="captureMeasuredMaxSpeed()">Bruk målt fart som maksfart (kommando 25,0)</button></div><div style="border:1px solid var(--line);padding:12px;border-radius:3px"><h3 style="font-size:13px;margin:0 0 10px">Test interpolasjon</h3><div class="row" style="margin-bottom:8px"><label style="width:130px">Test ønsket fart</label><input id="testCalcInput" class="field" type="number" step="0.1" style="width:80px" value="10.0"><button class="btn" onclick="testSpeedCalculate()">Beregn</button></div><div class="result" id="testCalcResult">Klar til testing.</div></div><div class="result" id="speedTableResult">Status: Tabell ikke lastet.</div></div></div></div><div class="section" style="margin-top:24px"><div class="section-head"><div><h2>Automatisk kalibreringslogg (SpeedLearningTracker)</h2><p>Systemet finjusterer automatisk kommandotabellen ved avsluttet økt basert på målinger over 45s med høy stabilitet. Endringer er begrenset av adaptiv EWMA og fabrikk-sikkerhetsramme (±15%).</p></div><div style="display:flex;gap:8px;align-items:center"><button class="btn" onclick="loadSpeedLearningLog()">Oppdater logg</button><span class="mono good" style="font-size:12px;font-weight:600">● Fullautomatisk aktiv</span></div></div><table style="width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:12px;margin-bottom:12px"><thead><tr style="background:var(--soft);border-bottom:1px solid var(--line);text-align:left"><th style="padding:8px 10px">Tidspunkt</th><th style="padding:8px 10px">Målt faktisk fart</th><th style="padding:8px 10px">Forrige kommando</th><th style="padding:8px 10px">Ny kommando</th><th style="padding:8px 10px">Endring (EWMA)</th><th style="padding:8px 10px">Måletid</th><th style="padding:8px 10px">Konfidens</th></tr></thead><tbody id="learningAuditLogBody"><tr><td colspan="7" style="padding:12px;text-align:center;color:var(--muted)">Ingen automatiske justeringer utført ennå.</td></tr></tbody></table><div class="result" id="learningStatusText">Status: Venter på steady-state fart under løping...</div></div></section>
 
 <section class="page" id="page-maintenance">
   <div class="page-title"><div><h1>Vedlikehold</h1></div></div>
@@ -131,7 +131,6 @@ header{height:66px;border-bottom:1px solid #1f2328;display:flex;align-items:cent
 
 <section class="page" id="page-backup"><div class="page-title"><div><h1>Backup og gjenoppretting</h1></div></div><div class="backup-grid"><div class="backup-card"><h3>Komplett backup</h3><p>Maskinkalibrering, totaltellere, smørereferanse, alle brukere, intervalløkter, hurtigtaster og HR-sensorvalg.</p><button class="btn primary" onclick="downloadFullBackup()">Last ned komplett backup</button></div><div class="backup-card"><h3>Kun maskinkalibrering</h3><p>Console-timing, fart, stigning, IMU, rampetider, totaltellere og smørereferanse.</p><button class="btn" onclick="downloadMachineBackup()">Last ned kalibrering</button></div><div class="backup-card"><h3>Gjenopprett fra fil</h3><p>Kontroller filen og vis hva som blir endret før lagring.</p><button class="btn" onclick="openRestoreDialog()">Velg backupfil</button></div><div class="backup-card"><h3>Feilsøkingsdata</h3><p>Last ned måleverdier, status og aktivt oppsett for feilsøking eller analyse. Filen kan ikke gjenopprettes.</p><button class="btn" onclick="downloadDiagnostics()">Last ned feilsøkingsdata</button></div></div><div class="notice" style="display:flex;justify-content:space-between;align-items:center"><span>Før gjenoppretting lagres en kopi av oppsettet som brukes nå (LKG Snapshot).</span><button class="btn" type="button" style="padding:4px 10px;font-size:12px" onclick="rollbackBackup()">Tilbakestill til forrige snapshot</button></div></section>
 
-<section class="page" id="page-advanced"><div class="page-title"><div><h1>Avansert</h1></div></div><div class="grid"><div class="main"><div class="section"><div class="section-head"><div><h2>Maskinparametre</h2><p>Endringer vises til høyre og lagres med knappene nederst på siden. De bekreftede grensene brukes som øvre grense for kommandoer fra StrideControl, ikke som garanti for møllens mekaniske maksimum.</p></div></div><div class="row"><label>Høyeste bekreftede fart</label><input class="field candidate" data-key="maxSpeedKmh" value="25.0" type="number"><span class="unit">km/t</span></div><div class="row"><label>Høyeste bekreftede stigning</label><input class="field candidate" data-key="maxInclinePct" value="15.0" type="number"><span class="unit">%</span></div></div><div class="section"><div class="section-head"><div><h2>ConsoleInterface timing</h2><p>Vises samlet her, ikke i normal arbeidsflyt.</p></div></div><div class="timing"><div class="mini"><label>Digit hold</label><input class="field candidate" data-key="digitHoldMs" value="82"></div><div class="mini"><label>Digit pause</label><input class="field candidate" data-key="digitPauseMs" value="150"></div><div class="mini"><label>Pre Enter</label><input class="field candidate" data-key="preEnterPauseMs" value="200"></div><div class="mini"><label>Enter hold</label><input class="field candidate" data-key="enterHoldMs" value="82"></div><div class="mini"><label>Post Clear</label><input class="field candidate" data-key="postClearPauseMs" value="300"></div><div class="mini"><label>Relay hold</label><input class="field candidate" data-key="relayHoldMs" value="80"></div><div class="mini"><label>Relay pause</label><input class="field candidate" data-key="relayPauseMs" value="80"></div><div class="mini"><label>ACK timeout</label><input class="field candidate" data-key="ackTimeoutMs" value="450"></div></div></div></div><aside class="side"><div class="section"><div class="section-head"><div><h2>Endringer</h2><p>Her vises feltene som er endret siden forrige lagring.</p></div></div><div id="changes" class="changes"><div class="change"><span>Ingen endringer å lagre</span><b></b></div></div></div></aside></div></section>
 </div>
 
 <div class="bottom"><div class="bottom-inner"><div class="dirty"><i id="dirtyDot"></i><div><b id="dirtyTitle">Alt er lagret</b><br><span id="dirtyText">Ingen endringer venter</span></div></div><span id="saveMessage" style="font-size:12px;margin-right:10px"></span><div class="bottom-actions"><button class="btn" onclick="discardChanges()">Forkast endringer</button><button class="btn primary" id="commitButton" onclick="saveChanges()" disabled>Lagre på ESP32</button></div></div></div>
@@ -144,7 +143,7 @@ header{height:66px;border-bottom:1px solid #1f2328;display:flex;align-items:cent
 const $=id=>document.getElementById(id),sleep=ms=>new Promise(r=>setTimeout(r,ms));let req=400,selectedUserIndex=0,pendingImport=null,validatedUserJson=null,maintenanceLoadedFromBackend=false;
 let lastEstopState=false,lastPhysicalButtonCount=0,isTestbench=false,rampTestInProgress=false,rampAborted=false;
 const raw={READY:'0x01',STARTING:'0x08',IN_USE:'0x85',PAUSED:'0x04',TIMED_OUT:'--',OFFLINE:'--'};
-const active={maxSpeedKmh:'25.0',maxInclinePct:'15.0',digitHoldMs:'82',digitPauseMs:'150',preEnterPauseMs:'200',enterHoldMs:'82',postClearPauseMs:'300',relayHoldMs:'80',relayPauseMs:'80',ackTimeoutMs:'450',imuOffsetDeg:'0.0',imuToleranceDeg:'0.5',lubricationIntervalHours:'50',lubricationIntervalDays:'60',lastLubricationDate:'',lubricationHoursAtService:'',totalTimeHours:'',totalDistanceKm:''};
+const active={lubricationIntervalHours:'50',lubricationIntervalDays:'60',lastLubricationDate:'',lubricationHoursAtService:'',totalTimeHours:'',totalDistanceKm:''};
 let users=[{id:1,name:'Christine',preferredHrMac:'C4:7C:8D:11:20:31',preferredHrName:'Polar H10',hvileSpeedKmh:5,dragSpeedKmh:12,speedQuickKeys:[5,6,7,8,9,10,11,12],inclineQuickKeys:[0,1,2,3,4,6,8,10],selectedWorkoutId:101,workouts:[{id:101,name:'Kortintervall 45/15',durationMin:23,steps:4},{id:102,name:'Terskel 4x4',durationMin:38,steps:4}]},{id:2,name:'Jonas',preferredHrMac:'',preferredHrName:'Ikke valgt',hvileSpeedKmh:6,dragSpeedKmh:15,speedQuickKeys:[5,6,8,10,12,14,15,16],inclineQuickKeys:[0,1,2,3,4,5,6,8],selectedWorkoutId:201,workouts:[{id:201,name:'Kortintervall 45/15',durationMin:23,steps:4}]},{id:3,name:'Julie',preferredHrMac:'D2:19:52:A4:80:0B',preferredHrName:'Garmin HRM-Pro',hvileSpeedKmh:5.5,dragSpeedKmh:13,speedQuickKeys:[5,6,7,8,10,11,12,13],inclineQuickKeys:[0,1,2,3,4,6,8,10],selectedWorkoutId:301,workouts:[{id:301,name:'Terskel 4x4',durationMin:38,steps:4}]},{id:4,name:'Kristian',preferredHrMac:'AA:BB:CC:DD:EE:FF',preferredHrName:'Polar H10',hvileSpeedKmh:6,dragSpeedKmh:16,speedQuickKeys:[4,6,8,10,12,14,16,18],inclineQuickKeys:[0,1,2,4,6,8,10,12],selectedWorkoutId:401,workouts:[{id:401,name:'20 × 45/15',durationMin:45,steps:4},{id:402,name:'Terskel 4x4',durationMin:38,steps:4},{id:403,name:'Rolig langjogg',durationMin:45,steps:1}]}];
 const maintenance={totalTimeSeconds:0,totalDistanceMeters:0,lubricationConfigured:false,lastLubricationTimeSeconds:null,lastLubricationDate:null};
 
@@ -222,6 +221,8 @@ async function detectBoard(){
       isTestbench=(data.board==='XIAO_ESP32S3');
       const rig=$('mockRig');
       if(rig)rig.style.display=isTestbench?'block':'none';
+      const simLink=$('simulatorLink');
+      if(simLink)simLink.style.display=isTestbench?'inline':'none';
       if(data.board){
         $('machineName').textContent=isTestbench?'Sportsmaster T610 (Testbench)':'Sportsmaster T610';
       }
@@ -246,19 +247,34 @@ function updateOverview(data){
     calIn.textContent=fmt(sp)+' km/t';
     onCalExternalInput();
   }
-  $('speedMeta').textContent=sp>0?('Gyldig · '+fmt(sp/0.1)+' Hz'):'Venter på pulser';
+  $('speedMeta').textContent=sp>0?('Gyldig · '+fmt(sp/(currentKmhPerHz||1.1148))+' Hz'):'Venter på pulser';
 
   const inc=data.incline?.pct??0.0;
   $('incline').textContent=fmt(inc)+' %';
   const incMeta=$('inclineMeta');
   if(incMeta)incMeta.textContent=data.authority?'Homed · stabil':'Uautoritativ';
 
-  const off=+document.querySelector('[data-key="imuOffsetDeg"]')?.value||0;
-  const imu=inc*0.57+off;
-  $('imu').textContent=fmt(imu)+'°';
-  $('imuMeta').textContent='Avvik '+fmt(off)+'°';
-  $('inclineTrace').textContent=fmt(inc)+'% · '+fmt(imu)+'°';
-  $('angleResult').textContent='Intern '+fmt(inc)+' % · IMU '+fmt(imu)+'° · avvik '+fmt(off)+'°';
+  const expectedDeg=Math.atan(inc/100)*180/Math.PI;
+  const imuValid=!!(data.imu&&data.imu.deckAngleValid&&Number.isFinite(Number(data.imu.relativeAngleDeg)));
+  if(imuValid){
+    const imuDeg=Number(data.imu.relativeAngleDeg);
+    const diffDeg=imuDeg-expectedDeg;
+    $('imu').textContent=fmt(imuDeg)+'°';
+    $('imuMeta').textContent='Avvik '+(diffDeg>=0?'+':'')+fmt(diffDeg)+'°';
+    $('inclineTrace').textContent=fmt(inc)+'% · '+fmt(imuDeg)+'°';
+    if($('calImuExpected'))$('calImuExpected').textContent=fmt(expectedDeg)+'°';
+    if($('calImuMeasured'))$('calImuMeasured').textContent=fmt(imuDeg)+'°';
+    if($('calImuDiff'))$('calImuDiff').textContent=(diffDeg>=0?'+':'')+fmt(diffDeg)+'°';
+    $('angleResult').textContent='Intern '+fmt(inc)+' % (forventet '+fmt(expectedDeg)+'°) · IMU '+fmt(imuDeg)+'° · avvik '+(diffDeg>=0?'+':'')+fmt(diffDeg)+'°';
+  }else{
+    $('imu').textContent='--';
+    $('imuMeta').textContent='IMU ikke klar';
+    $('inclineTrace').textContent=fmt(inc)+'% · --';
+    if($('calImuExpected'))$('calImuExpected').textContent=fmt(expectedDeg)+'°';
+    if($('calImuMeasured'))$('calImuMeasured').textContent='--';
+    if($('calImuDiff'))$('calImuDiff').textContent='--';
+    $('angleResult').textContent='Intern '+fmt(inc)+' % · IMU ikke klar';
+  }
 
   const csafeState=(data.csafe?.machineState||'READY').toUpperCase();
   $('csafe').textContent=csafeState;
@@ -275,8 +291,15 @@ function updateOverview(data){
   }
   $('runner').textContent=runnerText;
   const runnerKmh=data.runner?.speedKmh??0.0;
+  const cadValid=!!(data.runner?.cadenceValid&&Number(data.runner?.cadenceSpm)>0);
   if(runnerText==='På beltet'){
-    $('cadence').textContent=runnerKmh>0?('Fart '+fmt(runnerKmh)+' km/t'):'Kadens 168 spm';
+    if(cadValid){
+      $('cadence').textContent='Kadens '+Math.round(Number(data.runner.cadenceSpm))+' spm'+(runnerKmh>0?' · '+fmt(runnerKmh)+' km/t':'');
+    }else if(runnerKmh>0){
+      $('cadence').textContent='Fart '+fmt(runnerKmh)+' km/t';
+    }else{
+      $('cadence').textContent='Kadens --';
+    }
   }else{
     $('cadence').textContent='Kadens 0 spm';
   }
@@ -496,6 +519,7 @@ function parseOutputNumber(id){const el=$(id);if(!el)return 0;return Number(el.t
 
 let speedTablePoints=[];
 let currentSensorFactor=1.0;
+let currentKmhPerHz=1.1148;
 
 function onCalExternalInput(){
   const ext=+$('calExternal').value;
@@ -547,7 +571,8 @@ async function loadSpeedCalibration(){
       $('calSensorFactor').textContent=currentSensorFactor.toFixed(5);
     }
     if(data.kmhPerHz!==undefined){
-      $('calKmhPerHz').textContent=Number(data.kmhPerHz).toFixed(5);
+      currentKmhPerHz=Number(data.kmhPerHz)||1.1148;
+      $('calKmhPerHz').textContent=currentKmhPerHz.toFixed(5);
     }
     const pointsRaw = data.points || data.config?.points || [];
     speedTablePoints = Array.isArray(pointsRaw) ? pointsRaw.map(p => ({
@@ -625,6 +650,31 @@ function deleteSpeedPointRow(i){
   speedTablePoints.splice(i,1);
   renderSpeedTable();
   $('speedTableResult').textContent='Punkt slettet ('+speedTablePoints.length+'/10). Husk å lagre tabellen på ESP32.';
+}
+
+function captureMeasuredMaxSpeed(){
+  const measured=Math.round(parseOutputNumber('calInput')*10)/10;
+  if(!Number.isFinite(measured)||measured<1.0||measured>25.0){
+    $('speedTableResult').innerHTML='<span class="bad">Mangler gyldig målt fart (kjør møllen på 25,0 km/t først).</span>';
+    return;
+  }
+  const existingIdx=speedTablePoints.findIndex(p=>Math.abs(p.treadmillCommandKmh-25.0)<0.05);
+  if(existingIdx>=0){
+    speedTablePoints[existingIdx].measuredKmh=measured;
+    speedTablePoints[existingIdx].measuredPhysicalSpeedKmh=measured;
+    speedTablePoints[existingIdx].treadmillCommandKmh=25.0;
+  }else{
+    if(speedTablePoints.length>=10){
+      $('speedTableResult').innerHTML='<span class="bad">Tabellen er full (10/10). Slett et punkt først.</span>';
+      return;
+    }
+    speedTablePoints.push({measuredKmh:measured,measuredPhysicalSpeedKmh:measured,treadmillCommandKmh:25.0});
+  }
+  speedTablePoints.sort((a,b)=>a.measuredKmh-b.measuredKmh);
+  $('calMaxSpeed').value=measured.toFixed(1);
+  $('calMaxSpeedVerified').checked=(speedTablePoints.length>=2);
+  renderSpeedTable();
+  $('speedTableResult').innerHTML='<span class="good">Satt maksfart til '+measured.toFixed(1)+' km/t (kommando 25,0). Trykk «Lagre tabell på ESP32».</span>';
 }
 
 async function saveSpeedTable(){
@@ -822,7 +872,6 @@ async function runSpeedRamp(){
     });
     if(saveRes.ok){
       log(`Ramptest fullført: ${fmt(startSpeedKmh)} → ${fmt(targetSpeedKmh)} km/t (dødtid: ${testResult.deadTimeMs} ms, rate: ${rampMsPerKmh.toFixed(1)} ms/(km/t))`);
-      addCandidate('speedRampResult',String(testResult.totalMs));
     }else{
       const errData=await saveRes.json().catch(()=>({}));
       res.innerHTML+=`<br><span class="bad">Lagring feilet: ${errData.error||saveRes.statusText}</span>`;
@@ -907,9 +956,8 @@ async function runInclineRamp(){
     if(!completed)throw new Error('Måling fullførte ikke innen 60s');
 
     setPhasePips('inclinePhase',3);
-    res.innerHTML=`Måling fullført for <b>${fmt(targetPct)} %</b> (${dir}). Punkt registrert.`;
+    res.innerHTML=`Måling fullført for <b>${fmt(targetPct)} %</b> (${dir}). Punkt registrert – trykk «Lagre stigning» når alle punkter er målt.`;
     log(`Stigning målt: ${fmt(targetPct)} % (${dir})`);
-    addCandidate('inclineRampResult',String(targetPct));
   }catch(err){
     if(!rampAborted){
       res.innerHTML=`<span class="bad">Feil: ${err.message}</span>`;
@@ -917,6 +965,33 @@ async function runInclineRamp(){
     }
   }finally{
     rampTestInProgress=false;
+  }
+}
+
+async function saveInclineCommissioning(){
+  const res=$('inclineRampResult');
+  try{
+    const r=await fetch('/api/v1/commissioning/incline/save',{method:'POST'});
+    if(r.ok){
+      res.innerHTML='<span class="good">Stigningskalibrering lagret på ESP32!</span>';
+      log('Stigningskalibrering lagret på ESP32');
+    }else{
+      const err=await r.json().catch(()=>({}));
+      res.innerHTML='<span class="bad">Lagring feilet: '+(err.error||r.statusText)+'</span>';
+    }
+  }catch(e){
+    res.innerHTML='<span class="bad">Nettverksfeil: '+e.message+'</span>';
+  }
+}
+
+async function abortInclineCommissioning(){
+  rampAborted=true;
+  try{
+    await fetch('/api/v1/commissioning/incline/abort',{method:'POST'});
+    $('inclineRampResult').textContent='Stigningsmåling avbrutt.';
+    log('Stigningsmåling avbrutt');
+  }catch(e){
+    $('inclineRampResult').innerHTML='<span class="bad">Nettverksfeil: '+e.message+'</span>';
   }
 }
 
@@ -1066,7 +1141,7 @@ async function saveMeasuredDeadTime(){
 
 function candidates(){return [...document.querySelectorAll('.candidate')].reduce((o,x)=>(o[x.dataset.key]=x.value,o),{})}
 function diff(){const c=candidates(),d=[];for(const[k,v]of Object.entries(c))if(String(active[k])!==String(v))d.push([k,active[k]??'--',v]);return d}
-function renderDiff(){const d=diff();$('changes').innerHTML=d.length?d.map(([k,a,v])=>'<div class="change"><span>'+escapeHtml(k)+'</span><b>'+escapeHtml(a)+' → '+escapeHtml(v)+'</b></div>').join(''):'<div class="change"><span>Ingen endringer å lagre</span><b></b></div>';$('dirtyTitle').textContent=d.length?(d.length===1?'1 endring er ikke lagret':d.length+' endringer er ikke lagret'):'Alt er lagret';$('dirtyText').textContent=d.length?'Trykk «Lagre på ESP32» når du er ferdig':'Ingen endringer venter';$('dirtyDot').style.background=d.length?'var(--amber)':'var(--green)';if(!maintenanceLoadedFromBackend){$('commitButton').disabled=true;$('saveMessage').className='warn';$('saveMessage').textContent='Venter på data fra ESP32...';}else{$('commitButton').disabled=!d.length;if($('saveMessage').textContent==='Venter på data fra ESP32...')$('saveMessage').textContent='';}$('storageStatus').textContent=d.length?'Endringer ikke lagret':'Oppsett lastet';$('storageStatus').className=d.length?'warn':'good'}
+function renderDiff(){const d=diff();if($('changes')){$('changes').innerHTML=d.length?d.map(([k,a,v])=>'<div class="change"><span>'+escapeHtml(k)+'</span><b>'+escapeHtml(a)+' → '+escapeHtml(v)+'</b></div>').join(''):'<div class="change"><span>Ingen endringer å lagre</span><b></b></div>';}$('dirtyTitle').textContent=d.length?(d.length===1?'1 endring er ikke lagret':d.length+' endringer er ikke lagret'):'Alt er lagret';$('dirtyText').textContent=d.length?'Trykk «Lagre på ESP32» når du er ferdig':'Ingen endringer venter';$('dirtyDot').style.background=d.length?'var(--amber)':'var(--green)';if(!maintenanceLoadedFromBackend){$('commitButton').disabled=true;$('saveMessage').className='warn';$('saveMessage').textContent='Venter på data fra ESP32...';}else{$('commitButton').disabled=!d.length;if($('saveMessage').textContent==='Venter på data fra ESP32...')$('saveMessage').textContent='';}$('storageStatus').textContent=d.length?'Endringer ikke lagret':'Oppsett lastet';$('storageStatus').className=d.length?'warn':'good'}
 function addCandidate(k,v){let x=document.querySelector('[data-key="'+k+'"]');if(!x){x=document.createElement('input');x.type='hidden';x.className='candidate';x.dataset.key=k;document.body.appendChild(x)}x.value=v;renderDiff()}
 document.querySelectorAll('.candidate').forEach(x=>x.addEventListener('input',()=>{renderDiff();renderMaintenance()}));
 
@@ -1316,7 +1391,6 @@ function closeJsonModal(){$('jsonModal').classList.remove('open')}
 function validateUserJson(){try{const u=JSON.parse($('jsonEditor').value);if(!Number.isInteger(u.id)||!u.name||!Array.isArray(u.workouts))throw Error('Profilstrukturen er ugyldig');validatedUserJson=u;$('jsonValidation').className='validation ok';$('jsonValidation').textContent='JSON er gyldig (skrivebeskyttet).';}catch(e){validatedUserJson=null;$('jsonValidation').className='validation bad';$('jsonValidation').textContent='Feil: '+e.message;}}
 function applyUserJson(){closeJsonModal()}
 
-$('lastSavedAt').textContent=new Date().toLocaleDateString('nb-NO')+' kl. 08:00';
 buildKeys();
 renderUsers();
 renderDiff();

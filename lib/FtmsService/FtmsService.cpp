@@ -165,6 +165,27 @@ bool FtmsService::begin(::NimBLEServer* pServer) {
     const uint8_t initialTrainingStatus[2] = {0x00, 0x01}; // Flags: 0x00, Status: 0x01 (Idle)
     pTrainingStatusChar_->setValue(initialTrainingStatus, sizeof(initialTrainingStatus));
 
+    // 4b. Create Supported Speed Range Characteristic (0x2AD4, Read)
+    // FTMS spec: Min Speed (uint16, 0.01 km/h), Max Speed (uint16, 0.01 km/h), Min Increment (uint16, 0.01 km/h)
+    pSupportedSpeedRangeChar_ = pService_->createCharacteristic(
+        NimBLEUUID((uint16_t)0x2AD4),
+        NIMBLE_PROPERTY::READ
+    );
+    if (pSupportedSpeedRangeChar_ != nullptr) {
+        portENTER_CRITICAL(&mux_);
+        const float maxKmh = maxSupportedSpeedKmh_;
+        portEXIT_CRITICAL(&mux_);
+        const uint16_t minRaw = 80U; // 0.80 km/h
+        const uint16_t maxRaw = saturatingRoundToUint16(maxKmh * 100.0f, 80.0f, 2500.0f);
+        const uint16_t incRaw = 10U; // 0.10 km/h
+        const uint8_t rangeBytes[6] = {
+            static_cast<uint8_t>(minRaw & 0xFF), static_cast<uint8_t>((minRaw >> 8) & 0xFF),
+            static_cast<uint8_t>(maxRaw & 0xFF), static_cast<uint8_t>((maxRaw >> 8) & 0xFF),
+            static_cast<uint8_t>(incRaw & 0xFF), static_cast<uint8_t>((incRaw >> 8) & 0xFF)
+        };
+        pSupportedSpeedRangeChar_->setValue(rangeBytes, sizeof(rangeBytes));
+    }
+
     // 5. Start GATT Service
     pService_->start();
 
@@ -212,8 +233,37 @@ void FtmsService::end() {
     pTreadmillDataChar_ = nullptr;
     pFeatureChar_ = nullptr;
     pTrainingStatusChar_ = nullptr;
+    pSupportedSpeedRangeChar_ = nullptr;
     lastNotificationMs_ = 0;
     portEXIT_CRITICAL(&mux_);
+}
+
+void FtmsService::setMaxSupportedSpeedKmh(float maxKmh) {
+    if (!std::isfinite(maxKmh)) {
+        return;
+    }
+    if (maxKmh < 0.8f) maxKmh = 0.8f;
+    if (maxKmh > 25.0f) maxKmh = 25.0f;
+
+    ::NimBLECharacteristic* localChar = nullptr;
+    portENTER_CRITICAL(&mux_);
+    maxSupportedSpeedKmh_ = maxKmh;
+    if (state_.initialized) {
+        localChar = pSupportedSpeedRangeChar_;
+    }
+    portEXIT_CRITICAL(&mux_);
+
+    if (localChar != nullptr) {
+        const uint16_t minRaw = 80U; // 0.80 km/h
+        const uint16_t maxRaw = saturatingRoundToUint16(maxKmh * 100.0f, 80.0f, 2500.0f);
+        const uint16_t incRaw = 10U; // 0.10 km/h
+        const uint8_t rangeBytes[6] = {
+            static_cast<uint8_t>(minRaw & 0xFF), static_cast<uint8_t>((minRaw >> 8) & 0xFF),
+            static_cast<uint8_t>(maxRaw & 0xFF), static_cast<uint8_t>((maxRaw >> 8) & 0xFF),
+            static_cast<uint8_t>(incRaw & 0xFF), static_cast<uint8_t>((incRaw >> 8) & 0xFF)
+        };
+        localChar->setValue(rangeBytes, sizeof(rangeBytes));
+    }
 }
 
 void FtmsService::handleSubscribe(uint16_t connectionHandle, uint16_t subValue) {
