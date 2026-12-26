@@ -2162,12 +2162,11 @@ function countdownCheck(ms, lastBtn, spd) {
     cdLastBtnTs = lastBtn.timestampMs;
     btnTriggered = true;
   }
-  const beltStopped = !isFiniteNumber(spd) || spd < 0.5;
-  const wasStopped = beltStopped && (cdLast === 'READY' || cdLast === 'PAUSED' || cdLast === 'IDLE');
+  const prevWasStopped = cdLast === 'READY' || cdLast === 'PAUSED' || cdLast === 'IDLE';
   const csafeEntering =
     (ms === 'STARTING' && cdLast !== 'STARTING') ||
-    (ms === 'IN_USE' && wasStopped && cdLast !== 'STARTING');
-  const entering = (btnTriggered && wasStopped) || csafeEntering;
+    (ms === 'IN_USE' && prevWasStopped);
+  const entering = (btnTriggered && prevWasStopped) || csafeEntering;
   cdLast = ms;
   if (!entering || cdActive) return;
   apiRequest('/api/v1/capabilities/speed', null, 'GET').then((r) => {
