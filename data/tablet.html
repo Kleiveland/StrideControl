@@ -74,6 +74,10 @@ input{font:inherit;color:inherit}
 .key{flex-direction:column;gap:8px;padding:0;height:116px}
 .key .a{font-size:42px;font-weight:700;letter-spacing:-.01em;line-height:1}
 .key .b{font-size:17px;font-weight:600;letter-spacing:.06em;line-height:1;color:var(--mut)}
+#man-keys.no-inc #m-ik{display:none}
+#man-keys.no-inc #m-sk .key{height:164px;gap:10px}
+#man-keys.no-inc #m-sk .key .a{font-size:48px}
+#man-keys.no-inc #m-sk .key .b{font-size:20px}
 .key.inc{flex-direction:row;gap:6px}.key.inc .b{font-size:22px}
 .key.dim{opacity:.4;pointer-events:none}
 .band{flex:1;min-height:0;display:flex;align-items:center;justify-content:space-between;background:var(--surf2);padding:0 36px}
@@ -164,7 +168,7 @@ input{font:inherit;color:inherit}
   </div>
   <div id="man-ctrl" style="flex:none;display:flex;flex-direction:column;justify-content:flex-end">
     <div id="man-keys"><div class="keys8" id="m-sk"></div><div class="keys8" id="m-ik" style="margin-top:24px"></div>
-      <div class="grid2" style="margin-top:24px;height:90px" id="m-pre"></div></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:24px;margin-top:24px;height:90px" id="m-pre"></div></div>
     <div id="man-status" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:24px">
       <div class="band"><span style="display:flex;flex-direction:column;gap:6px"><span class="bt"><i></i><span id="m-bt">KLAR</span></span><span class="bm" id="m-bm"></span></span><span class="qs"><span>Trykk</span><b>Quick Start</b><span id="m-qs">for å starte</span></span></div>
       <div class="grid2" id="m-endw"><div style="grid-column:2"><button class="hold btn" data-hold="end" id="m-end"><b></b><span class="t"><span class="sq r"></span><span>Avslutt økt</span></span><span class="h">Hold inne</span></button></div></div>
@@ -1501,7 +1505,7 @@ setInterval(updateClock, 1000);
 const state = {
   settings: null, rev: null, user: null, mode: null, screen: 'user', before: null,
   T: null, live: false, lastOk: 0, lastTs: 0, capabilities: { minSpeedKmh: 0.8, maxSpeedKmh: 25, deadTimeMs: 3000 },
-  showPace: storage.get('sc_pace_v1') !== '0', workouts: [], selId: null,
+  showPace: storage.get('sc_pace_v1') !== '0', showManIncline: storage.get('sc_man_inc_v1') === '1', workouts: [], selId: null,
   doneAck: false, lastState: null, suspendedAt: null, intStarted: false,
   t0: Date.now(), stale: false, noAuth: false,
   clocks: { man: null, tot: null, step: null, cont: null }, off: null, offW: [], fw: null, t1: 0,
@@ -2251,15 +2255,18 @@ function renderManKeys(force) {
   const u = state.user;
   if (!u) return;
   const belt = beltRunning(),
+    showInc = state.showManIncline === true,
     sig = [
       u.id,
       JSON.stringify(u.speedQuickKeys),
       JSON.stringify(u.inclineQuickKeys),
       state.showPace,
+      showInc,
       u.hvileSpeedKmh,
       u.dragSpeedKmh,
       belt,
     ].join('|');
+  byId('man-keys').classList.toggle('no-inc', !showInc);
   if (!force && sig === keysSig) return;
   keysSig = sig;
   const sk = u.speedQuickKeys || [],
@@ -2292,9 +2299,16 @@ function renderManKeys(force) {
     ' ' +
     speedUnitLabel() +
     '</span><i></i></button>';
+  const incTog =
+    '<button class="btn' +
+    (showInc ? ' on' : '') +
+    (belt ? '' : ' off') +
+    '" data-act="toggleManInc" style="height:90px;padding:0 28px;font-size:22px;white-space:nowrap;gap:12px"><i class="sq ' +
+    (showInc ? '' : 'g') +
+    '" style="width:14px;height:14px"></i><span>Stigning</span></button>';
   setHtmlIfChanged(
     byId('m-pre'),
-    pre('HVILE', '', u.hvileSpeedKmh || 6, 'rest') + pre('DRAG', 'r', u.dragSpeedKmh || 16, 'work')
+    pre('HVILE', '', u.hvileSpeedKmh || 6, 'rest') + pre('DRAG', 'r', u.dragSpeedKmh || 16, 'work') + incTog
   );
 }
 function beltRunning() {
@@ -3770,6 +3784,11 @@ const ACT = {
     sendCommand('/api/v1/control/speed', {
       speed: (state.user && state.user.dragSpeedKmh) || 16,
     });
+  },
+  toggleManInc() {
+    state.showManIncline = state.showManIncline !== true;
+    storage.set('sc_man_inc_v1', state.showManIncline ? '1' : '0');
+    renderManKeys(true);
   },
   plus30() {
     sendCommand('/api/v1/control/workout/extendrest');
