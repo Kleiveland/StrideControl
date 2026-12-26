@@ -92,6 +92,7 @@ public:
         report.droppedEventsCount = runtime_.getComposite().getDroppedEventsCount();
         report.heartRateBpm = telem.snapshot.heartRate.heartRateBpm;
         report.heartRateValid = telem.snapshot.heartRate.heartRateValid;
+        report.heartRateConnected = (telem.snapshot.heartRate.connectionState == stridecontrol::HeartRateConnectionState::Connected);
         report.totalElapsedTimeMs = telem.sessionSnapshot.totalElapsedTimeMs;
         report.totalElevationMeters = telem.sessionSnapshot.totalElevationMeters;
         report.totalValidatedDistanceKm = telem.sessionSnapshot.totalValidatedDistanceKm;
@@ -252,6 +253,7 @@ public:
         report.droppedEventsCount = 0;
         report.heartRateBpm = snap.heartRate.heartRateBpm;
         report.heartRateValid = snap.heartRate.heartRateValid;
+        report.heartRateConnected = (snap.heartRate.connectionState == stridecontrol::HeartRateConnectionState::Connected);
         report.totalElapsedTimeMs = sessSnap.totalElapsedTimeMs;
         report.totalElevationMeters = sessSnap.totalElevationMeters;
         report.totalValidatedDistanceKm = sessSnap.totalValidatedDistanceKm;

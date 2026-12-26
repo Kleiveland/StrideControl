@@ -381,6 +381,7 @@ void WebServerManager::registerRoutes() {
         JsonObject hr = doc["heartRate"].to<JsonObject>();
         hr["bpm"] = report.heartRateBpm;
         hr["valid"] = report.heartRateValid;
+        hr["connected"] = report.heartRateConnected;
 
         JsonObject csafe = doc["csafe"].to<JsonObject>();
         csafe["machineState"] = csafeMachineStateName(report.csafe.qualifiedState);

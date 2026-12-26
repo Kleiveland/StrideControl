@@ -59,6 +59,7 @@ input{font:inherit;color:inherit}
 .pdot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none;vertical-align:middle;margin-left:8px;background:#9A9AA6}
 .pdot.p-active{background:#16A34A}.pdot.p-paused{background:#DC2626}.pdot.p-unknown{background:#9A9AA6}
 #m-fart,#r-fart{font-variant-numeric:tabular-nums;display:inline-block;text-align:right;min-width:3.2ch}
+#s-man #m-fart{text-align:left;min-width:0}
 #err{position:absolute;top:22px;right:20px;width:14px;height:14px;background:var(--dst);z-index:70}
 .hold{position:relative;overflow:hidden;width:100%;height:90px;padding:0 36px;display:flex;align-items:center;justify-content:space-between;font-size:40px;touch-action:none;background:var(--surf);font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 .hold b{position:absolute;left:0;top:0;bottom:0;width:0;background:#FFD0D5}
@@ -78,6 +79,10 @@ input{font:inherit;color:inherit}
 #man-keys.no-inc #m-sk .key{height:164px;gap:10px}
 #man-keys.no-inc #m-sk .key .a{font-size:48px}
 #man-keys.no-inc #m-sk .key .b{font-size:20px}
+#s-man.air #man-met{height:422px!important}
+#s-man.air #man-met .m-top-cell{padding:18px 0 34px!important}
+#s-man.air #man-met .m-bot-cell{padding:34px 0 14px!important}
+#s-man.air #man-met .m-vsep{margin:34px 28px 18px!important}
 .key.inc{flex-direction:row;gap:6px}.key.inc .b{font-size:22px}
 .key.dim{opacity:.4;pointer-events:none}
 .band{flex:1;min-height:0;display:flex;align-items:center;justify-content:space-between;background:var(--surf2);padding:0 36px}
@@ -153,22 +158,28 @@ input{font:inherit;color:inherit}
 
 <section id="s-man" class="scr">
   <div class="top" id="man-top"><div><button class="btn tb" data-act="goUser" id="man-user"></button><button class="btn tb" data-act="mode" data-m="int">Gå til intervall</button></div><div><button class="btn tb" data-act="setup">Oppsett</button></div></div>
-  <div style="flex:none;height:350px;display:grid;grid-template-columns:7fr 5fr;gap:56px">
-    <div style="display:flex;flex-direction:column;min-height:0">
-      <div class="bar6" style="margin-bottom:6px"></div>
-      <div class="rowk" style="flex-direction:column;align-items:stretch;justify-content:space-between;padding:14px 0 6px"><span class="lab">TID</span><span class="hero"><b id="m-tid" style="font-size:134px">00:00</b></span></div>
-      <div class="rowk" style="flex-direction:column;align-items:stretch;justify-content:space-between;padding:14px 0 6px"><span class="lab">DISTANSE</span><span class="hero"><b id="m-dist" style="font-size:134px">0,00</b><i style="font-size:40px">km</i></span></div>
+  <div id="man-met" style="flex:none;height:350px;display:flex;flex-direction:column;min-height:0">
+    <div class="bar6" style="margin-bottom:6px"></div>
+    <div style="flex:1;min-height:0;display:grid;grid-template-columns:7fr 5fr;gap:56px">
+      <div class="rowk m-top-cell" style="border-top:0;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px;padding:12px 0 18px"><div style="display:flex;align-items:baseline;height:24px;line-height:1"><span class="lab">TID</span></div><span class="hero"><b id="m-tid" style="font-size:134px;line-height:0.92">00:00</b></span></div>
+      <div class="rowk m-top-cell" style="border-top:0;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px;padding:12px 0 18px"><div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;height:24px;line-height:1"><span class="lab">FART<i class="pdot p-unknown" id="m-pdot" style="display:none"></i></span><span class="s" id="m-fsub" style="font-size:22px;color:var(--mut);text-align:right"></span></div><span class="hero"><b id="m-fart" class="n" style="font-size:134px;line-height:0.92">–:––</b><i id="m-fu" style="font-size:40px">/km</i></span></div>
     </div>
-    <div style="display:flex;flex-direction:column;min-height:0">
-      <div class="rowk" style="flex:1.7"><span class="l"><span class="lab">FART<i class="pdot p-unknown" id="m-pdot" style="display:none"></i></span><span class="s" id="m-fsub"></span></span><span class="v"><b class="n" id="m-fart" style="font-size:96px">–:––</b><span class="u" id="m-fu">/km</span></span></div>
-      <div class="rowk" id="m-pr"><span class="l"><span class="lab">PULS</span></span><span class="v"><b class="n" id="m-puls" style="font-size:60px">--</b><span class="u">bpm</span></span></div>
-      <div class="rowk"><span class="l"><span class="lab">STIGNING</span><span class="s" id="m-isub"></span></span><span class="v"><b class="n" id="m-inc" style="font-size:60px">0</b><span class="u">%</span></span></div>
-      <div class="rowk" id="m-kr"><span class="l"><span class="lab">KLATRET</span></span><span class="v"><b class="n" id="m-klat" style="font-size:60px">0</b><span class="u">m</span></span></div>
+    <div style="flex:1;min-height:0;display:grid;grid-template-columns:7fr 5fr;gap:56px;border-top:1px solid var(--line)">
+      <div style="display:flex;align-items:stretch;min-height:0;min-width:0">
+        <div class="rowk m-bot-cell" style="border-top:0;flex:0 0 290px;flex-direction:column;align-items:flex-start;justify-content:space-between;padding:14px 0 12px"><div style="display:flex;align-items:baseline;height:24px;line-height:1"><span class="lab">DISTANSE</span></div><span class="hero"><b id="m-dist" style="font-size:96px;line-height:0.95">0,00</b><i style="font-size:32px">km</i></span></div>
+        <div id="m-kr-sep" class="m-vsep" style="visibility:hidden;flex:none;width:1px;background:var(--line);margin:18px 28px"></div>
+        <div class="rowk m-bot-cell" id="m-kr" style="visibility:hidden;border-top:0;flex:0 0 240px;flex-direction:column;align-items:flex-start;justify-content:space-between;padding:14px 0 12px"><div style="display:flex;align-items:baseline;height:24px;line-height:1"><span class="lab">KLATRET</span></div><span class="hero"><b class="n" id="m-klat" style="font-size:96px;line-height:0.95">0</b><i style="font-size:32px">m</i></span></div>
+      </div>
+      <div style="display:flex;align-items:stretch;min-height:0;min-width:0">
+        <div class="rowk m-bot-cell" id="m-pr" style="display:none;border-top:0;flex:1;flex-direction:column;align-items:flex-start;justify-content:space-between;padding:14px 0 12px"><div style="display:flex;align-items:baseline;height:24px;line-height:1"><span class="lab">PULS</span></div><span class="hero"><b class="n" id="m-puls" style="font-size:96px;line-height:0.95">--</b><i style="font-size:32px">bpm</i></span></div>
+        <div id="m-pr-sep" class="m-vsep" style="display:none;flex:none;width:1px;background:var(--line);margin:18px 28px"></div>
+        <div class="rowk m-bot-cell" style="border-top:0;flex:1;flex-direction:column;align-items:stretch;justify-content:space-between;padding:14px 0 12px"><div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;height:24px;line-height:1"><span class="lab">STIGNING</span><span class="s" id="m-isub" style="font-size:20px;color:var(--mut);text-align:right"></span></div><span class="hero"><b id="m-inc" class="n" style="font-size:96px;line-height:0.95">0</b><i style="font-size:32px">%</i></span></div>
+      </div>
     </div>
   </div>
   <div id="man-ctrl" style="flex:none;display:flex;flex-direction:column;justify-content:flex-end">
     <div id="man-keys"><div class="keys8" id="m-sk"></div><div class="keys8" id="m-ik" style="margin-top:24px"></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:24px;margin-top:24px;height:90px" id="m-pre"></div></div>
+      <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:24px;margin-top:24px;height:90px" id="m-pre"></div></div>
     <div id="man-status" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:24px">
       <div class="band"><span style="display:flex;flex-direction:column;gap:6px"><span class="bt"><i></i><span id="m-bt">KLAR</span></span><span class="bm" id="m-bm"></span></span><span class="qs"><span>Trykk</span><b>Quick Start</b><span id="m-qs">for å starte</span></span></div>
       <div class="grid2" id="m-endw"><div style="grid-column:2"><button class="hold btn" data-hold="end" id="m-end"><b></b><span class="t"><span class="sq r"></span><span>Avslutt økt</span></span><span class="h">Hold inne</span></button></div></div>
@@ -1998,6 +2009,7 @@ function onTelemetry(d) {
   syncOff(state.fw, state.t1);
   setLive(true);
   countdownCheck(d.csafe && d.csafe.machineState, d.lastPhysicalButton, d.speed && d.speed.kmh);
+  hrToastCheck(!!(d.heartRate && (d.heartRate.connected === true || d.heartRate.valid === true)));
   lubeCheck(d.maintenance);
   record(d);
   const st0 = d.session && d.session.state;
@@ -2153,24 +2165,12 @@ function record(d) {
 
 // ===== Nedtelling 3-2-1-KJØR og smøreindikator =====
 let cdActive = false,
-  cdLast = null,
-  cdLastBtnTs = undefined;
-function countdownCheck(ms, lastBtn, spd) {
-  const btnIsQs =
-    lastBtn && lastBtn.button === 'quick_start' && isFiniteNumber(lastBtn.timestampMs) && lastBtn.timestampMs > 0;
-  let btnTriggered = false;
-  if (cdLastBtnTs === undefined) {
-    // Baseline on first telemetry poll so page reload never triggers a stale countdown.
-    cdLastBtnTs = btnIsQs ? lastBtn.timestampMs : 0;
-  } else if (btnIsQs && lastBtn.timestampMs !== cdLastBtnTs) {
-    cdLastBtnTs = lastBtn.timestampMs;
-    btnTriggered = true;
-  }
+  cdLast = null;
+function countdownCheck(ms) {
   const prevWasStopped = cdLast === 'READY' || cdLast === 'PAUSED' || cdLast === 'IDLE';
-  const csafeEntering =
+  const entering =
     (ms === 'STARTING' && cdLast !== 'STARTING') ||
     (ms === 'IN_USE' && prevWasStopped);
-  const entering = (btnTriggered && prevWasStopped) || csafeEntering;
   cdLast = ms;
   if (!entering || cdActive) return;
   apiRequest('/api/v1/capabilities/speed', null, 'GET').then((r) => {
@@ -2308,7 +2308,7 @@ function renderManKeys(force) {
     '" style="width:14px;height:14px"></i><span>Stigning</span></button>';
   setHtmlIfChanged(
     byId('m-pre'),
-    pre('HVILE', '', u.hvileSpeedKmh || 6, 'rest') + pre('DRAG', 'r', u.dragSpeedKmh || 16, 'work') + incTog
+    pre('HVILE', '', u.hvileSpeedKmh || 6, 'rest') + incTog + pre('DRAG', 'r', u.dragSpeedKmh || 16, 'work')
   );
 }
 function beltRunning() {
@@ -2343,9 +2343,11 @@ function updMan() {
     paused = live && (st === 'Suspended' || (ms === 'PAUSED' && st === 'Running')),
     ready = !belt;
   const scr = byId('s-man');
+  const air = !ready && state.showManIncline !== true;
+  scr.classList.toggle('air', air);
   scr.style.paddingTop = ready ? '72px' : '28px';
   byId('man-top').classList.toggle('on', ready);
-  byId('man-ctrl').style.height = ready ? '326px' : '370px';
+  byId('man-ctrl').style.height = ready ? '326px' : air ? '298px' : '370px';
   setVisible('man-keys', !ready);
   setVisible('man-status', ready, 'flex');
   setVisible('m-endw', paused, 'grid');
@@ -2385,7 +2387,7 @@ function updMan() {
     isFiniteNumber(spd) &&
     Math.abs(T.targetSpeedKmh - spd) > 0.5;
   const mSpdDisp = liveSpeedDisplay(dispSpd, !belt && (!isFiniteNumber(spd) || spd < 0.5));
-  setText('m-fart', mSpdDisp.text);
+  setText('m-fart', mSpdDisp.text.replace(',', '.'));
   setText('m-fu', mSpdDisp.unit);
   byId('m-fart').classList.toggle('chg', !!adjS);
   updatePresenceDot('m-pdot', T, spd);
@@ -2412,10 +2414,15 @@ function updMan() {
   byId('m-inc').classList.toggle('chg', !!adjI);
   setText('m-isub', adjI ? 'Målt ' + formatIntOrDecimal(Math.round(inc * 10) / 10) + ' %' : '');
   const hr = live && T.heartRate && T.heartRate.valid && T.heartRate.bpm > 0 ? String(T.heartRate.bpm) : '--';
-  setVisible('m-pr', live && sess.heartRateEverValid === true, 'flex');
+  const hrLive = !!(T.heartRate && (T.heartRate.connected === true || T.heartRate.valid === true));
+  const showHr = live && (sess.heartRateEverValid === true || hrLive);
+  setVisible('m-pr', showHr, 'flex');
+  setVisible('m-pr-sep', showHr, 'block');
   setText('m-puls', hr);
   const climb = sess.totalElevationMeters;
-  setVisible('m-kr', live && isFiniteNumber(climb) && Math.round(climb) > 0, 'flex');
+  const showClimb = live && isFiniteNumber(climb) && Math.round(climb) > 0;
+  byId('m-kr').style.visibility = showClimb ? 'visible' : 'hidden';
+  byId('m-kr-sep').style.visibility = showClimb ? 'visible' : 'hidden';
   setText('m-klat', isFiniteNumber(climb) ? Math.round(climb) : 0);
 }
 
@@ -2959,7 +2966,7 @@ function updRun(force) {
   setText('r-inc', isFiniteNumber(dispInc) ? formatIntOrDecimal(Math.round(dispInc * 10) / 10) : '--');
   byId('r-inc').classList.toggle('chg', !!adjI);
   setText('r-isub', adjI ? 'Målt ' + formatIntOrDecimal(Math.round(inc * 10) / 10) + ' %' : '');
-  setVisible('r-pr', live && sess.heartRateEverValid === true, 'flex');
+  setVisible('r-pr', live && (sess.heartRateEverValid === true || !!(T.heartRate && (T.heartRate.connected === true || T.heartRate.valid === true))), 'flex');
   setText('r-puls', live && T.heartRate && T.heartRate.valid && T.heartRate.bpm > 0 ? String(T.heartRate.bpm) : '--');
   const climb = sess.totalElevationMeters;
   setVisible('r-kr', live && isFiniteNumber(climb) && Math.round(climb) > 0, 'flex');
@@ -3443,6 +3450,15 @@ function enterSetup() {
   hrFound = [];
   renderHr();
   fetchHr().then(renderHr);
+  if (window._hrSetupIv) clearInterval(window._hrSetupIv);
+  window._hrSetupIv = setInterval(() => {
+    if (state.screen !== 'setup') {
+      clearInterval(window._hrSetupIv);
+      window._hrSetupIv = null;
+      return;
+    }
+    if (!hrScanning && !hrConnecting) fetchHr().then(renderHr);
+  }, 2000);
 }
 function paintSpeedMode() {
   byId('st-pace').classList.toggle('on', SU.pace);
@@ -3450,6 +3466,33 @@ function paintSpeedMode() {
   setText('st-ex', SU.pace ? '5:00' : '12,0');
   setText('st-eu', SU.pace ? '/km' : 'km/t');
   setText('st-es', SU.pace ? '· 12,0 km/t' : '· 5:00 /km');
+}
+let hrPrevConn = null,
+  hrNotFoundShown = false,
+  hrStatusFetchedOnce = false;
+function hrLabel() {
+  return (hrStat && hrStat.name) ? hrStat.name : 'Pulssensor';
+}
+function hrToastCheck(isConn) {
+  if (!hrStatusFetchedOnce) {
+    hrStatusFetchedOnce = true;
+    fetchHr();
+  }
+  if (hrPrevConn === null) {
+    hrPrevConn = isConn;
+    if (isConn) {
+      fetchHr().then(() => showToast(hrLabel() + ' tilkoblet', 3500));
+    }
+    return;
+  }
+  if (isConn && !hrPrevConn) {
+    hrNotFoundShown = false;
+    fetchHr().then(() => showToast(hrLabel() + ' tilkoblet', 3500));
+  } else if (!isConn && !hrNotFoundShown && hrSaved && (state.screen === 'man' || state.screen === 'velg') && !beltRunning()) {
+    hrNotFoundShown = true;
+    showToast(hrLabel() + ' ikke funnet – slå på sensor', 4500);
+  }
+  hrPrevConn = isConn;
 }
 async function fetchHr() {
   const r = await apiRequest('/api/v1/heartrate/status', null, 'GET');
@@ -3477,7 +3520,9 @@ function renderHr() {
       '<button class="btn" data-act="hrforget" style="height:48px;width:130px;font-size:18px;padding:0">Koble fra</button></div>';
   else if (hrConnecting)
     h =
-      '<div style="flex:1;display:flex;align-items:center;justify-content:center"><span class="mut" style="font-size:22px">Kobler til …</span></div>';
+      '<div style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px"><div style="height:8px;background:var(--line)"><div style="width:65%;height:100%;background:var(--ink)"></div></div><span class="mut" style="font-size:20px">Kobler til ' +
+      escapeHtml(hrPickName || 'sensor') +
+      ' …</span></div>';
   else if (hrScanning && !hrFound.length)
     h =
       '<div style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px"><div style="height:8px;background:var(--line)"><div style="width:45%;height:100%;background:var(--red)"></div></div><span class="mut" style="font-size:20px">Søker etter pulsmålere i nærheten …</span></div>';
@@ -3503,29 +3548,51 @@ function renderHr() {
   byId('hr-scan').textContent = hrScanning ? 'Søker …' : 'Søk etter sensor';
   byId('hr-scan').disabled = hrScanning || hrConnecting;
 }
+let hrScanIv = null,
+  hrScanTo = null,
+  hrPickTo = null,
+  hrPickName = '';
+function stopHrScanTimers() {
+  if (hrScanIv) { clearInterval(hrScanIv); hrScanIv = null; }
+  if (hrScanTo) { clearTimeout(hrScanTo); hrScanTo = null; }
+}
 async function hrScan() {
+  stopHrScanTimers();
+  if (hrPickTo) { clearTimeout(hrPickTo); hrPickTo = null; }
+  hrConnecting = false;
   hrScanning = true;
   hrFound = [];
   hrScanT = null;
   renderHr();
   await apiRequest('/api/v1/heartrate/scan/start', {});
   const poll = async () => {
+    if (!hrScanning) return;
     const [a] = await Promise.all([apiRequest('/api/v1/heartrate/scan/results', null, 'GET'), fetchHr()]);
-    if (a.ok && Array.isArray(a.data))
-      hrFound = a.data.filter((f) => f && f.address && f.address.toUpperCase() !== hrSaved.toUpperCase());
+    if (!hrScanning) return;
+    if (a.ok && Array.isArray(a.data)) {
+      const isConn = !!(hrStat && hrStat.connected && hrSaved);
+      hrFound = a.data.filter((f) => f && f.address && (!isConn || f.address.toUpperCase() !== hrSaved.toUpperCase()));
+    }
     renderHr();
   };
   poll();
-  const iv = setInterval(poll, 1000);
-  setTimeout(() => {
-    clearInterval(iv);
+  hrScanIv = setInterval(poll, 1000);
+  hrScanTo = setTimeout(() => {
+    stopHrScanTimers();
     hrScanning = false;
     hrScanT = 'done';
-    poll();
+    renderHr();
   }, 8000);
 }
 async function hrPick(addr) {
+  stopHrScanTimers();
+  if (hrPickTo) { clearTimeout(hrPickTo); hrPickTo = null; }
+  const picked = hrFound.find((f) => f && f.address === addr);
+  hrPickName = (picked && picked.name) || addr;
+  hrScanning = false;
+  hrScanT = null;
   hrConnecting = true;
+  hrFound = [];
   renderHr();
   await apiRequest('/api/v1/heartrate/save', {
     address: addr,
@@ -3533,11 +3600,20 @@ async function hrPick(addr) {
   const t0 = Date.now();
   const poll = async () => {
     await fetchHr();
-    if ((hrStat && hrStat.connected) || Date.now() - t0 > 10000) {
+    if (hrStat && hrStat.connected) {
       hrConnecting = false;
-      hrFound = [];
+      hrPickTo = null;
       renderHr();
-    } else setTimeout(poll, 1000);
+      return;
+    }
+    if (Date.now() - t0 > 20000) {
+      hrConnecting = false;
+      hrPickTo = null;
+      hrScanT = null;
+      renderHr();
+      return;
+    }
+    hrPickTo = setTimeout(poll, 1000);
   };
   poll();
 }
@@ -3789,6 +3865,7 @@ const ACT = {
     state.showManIncline = state.showManIncline !== true;
     storage.set('sc_man_inc_v1', state.showManIncline ? '1' : '0');
     renderManKeys(true);
+    updMan();
   },
   plus30() {
     sendCommand('/api/v1/control/workout/extendrest');

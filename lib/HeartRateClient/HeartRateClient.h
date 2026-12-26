@@ -89,6 +89,7 @@ private:
     void handleNotification(const uint8_t* pData, size_t length);
     void handleConnect();
     void handleDisconnect();
+    void handleAuthenticationComplete(bool encrypted, bool bonded);
 
     mutable portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
 
@@ -114,6 +115,9 @@ private:
 
     bool disconnectPending_{false};
     bool connectEventPending_{false};
+    bool authCompleteResubscribePending_{false};
+    bool authEncrypted_{false};
+    bool authBonded_{false};
 
     uint32_t lastDataReceivedMs_{0};
     uint32_t stateEntryTimestampMs_{0};

@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <NimBLEScan.h>
+#include <esp_coexist.h>
 #include <NimBLEServer.h>
 #include <NimBLEAdvertising.h>
 #include <NimBLEAdvertisedDevice.h>
@@ -304,6 +305,7 @@ bool BleManager::begin(const BleConfig& config) {
     }
 
     // 6. Configure Central GAP Scanner
+    esp_coex_preference_set(ESP_COEX_PREFER_BALANCE);
     scan_ = NimBLEDevice::getScan();
     if (scan_ == nullptr) {
         if (advertising_ != nullptr && ble_gap_adv_active()) {

@@ -57,6 +57,30 @@ public:
         }
     }
 
+    bool onConnParamsUpdateRequest(NimBLEClient* pClient, const ble_gap_upd_params* params) override {
+        (void)pClient;
+        if (params != nullptr) {
+            stridecontrol::DiagnosticsLog::instance().addEntryf(
+                "[HRClient] Peer CONN_UPDATE_REQ: min=%u max=%u lat=%u to=%u",
+                params->itvl_min, params->itvl_max, params->latency, params->supervision_timeout);
+            Serial.printf("[HRClient] Peer CONN_UPDATE_REQ: min=%u max=%u lat=%u to=%u\n",
+                          params->itvl_min, params->itvl_max, params->latency, params->supervision_timeout);
+        }
+        return true;
+    }
+
+    void onAuthenticationComplete(ble_gap_conn_desc* desc) override {
+        const bool enc = (desc != nullptr) ? (desc->sec_state.encrypted != 0) : false;
+        const bool bond = (desc != nullptr) ? (desc->sec_state.bonded != 0) : false;
+        portENTER_CRITICAL(&s_hrAdapterMux);
+        HeartRateClient* localOwner = owner_;
+        portEXIT_CRITICAL(&s_hrAdapterMux);
+
+        if (localOwner != nullptr) {
+            localOwner->handleAuthenticationComplete(enc, bond);
+        }
+    }
+
     void onDisconnect(NimBLEClient* pClient) override {
         (void)pClient;
         portENTER_CRITICAL(&s_hrAdapterMux);
@@ -200,6 +224,9 @@ void HeartRateClient::end() {
     samplePending_ = false;
     disconnectPending_ = false;
     connectEventPending_ = false;
+    authCompleteResubscribePending_ = false;
+    authEncrypted_ = false;
+    authBonded_ = false;
     pendingHeartRateBpm_ = 0;
     pendingConnectAddressType_ = 0;
     isShuttingDown_ = false;
@@ -430,6 +457,18 @@ void HeartRateClient::handleDisconnect() {
     portEXIT_CRITICAL(&mux_);
 }
 
+void HeartRateClient::handleAuthenticationComplete(bool encrypted, bool bonded) {
+    portENTER_CRITICAL(&mux_);
+    if (!isShuttingDown_ && state_.initialized &&
+        (internalState_ == HeartRateInternalState::ConnectedStreaming ||
+         internalState_ == HeartRateInternalState::Connecting)) {
+        authEncrypted_ = encrypted;
+        authBonded_ = bonded;
+        authCompleteResubscribePending_ = true;
+    }
+    portEXIT_CRITICAL(&mux_);
+}
+
 void HeartRateClient::handleNotification(const uint8_t* pData, size_t length) {
     if (pData == nullptr || length < 2) {
         portENTER_CRITICAL(&mux_);
@@ -487,7 +526,8 @@ void HeartRateClient::handleNotification(const uint8_t* pData, size_t length) {
 }
 
 void HeartRateClient::update(uint32_t nowMs) {
-    // 1. Ingest Pending Disconnect Event
+    // 1. Ingest Pending Disconnect Event (tear down client cleanly; never reuse NimBLEClient across reconnects)
+    ::NimBLEClient* clientToDeleteOnDisconnect = nullptr;
     portENTER_CRITICAL(&mux_);
     if (disconnectPending_) {
         disconnectPending_ = false;
@@ -505,8 +545,16 @@ void HeartRateClient::update(uint32_t nowMs) {
         stateEntryTimestampMs_ = nowMs;
         hrChar_ = nullptr;
         connParamsCheckPending_ = false;
+        authCompleteResubscribePending_ = false;
+        clientToDeleteOnDisconnect = client_;
+        client_ = nullptr;
     }
     portEXIT_CRITICAL(&mux_);
+
+    if (clientToDeleteOnDisconnect != nullptr) {
+        clientToDeleteOnDisconnect->setClientCallbacks(nullptr, false);
+        NimBLEDevice::deleteClient(clientToDeleteOnDisconnect);
+    }
 
     // 2. Ingest Pending Connect Event
     bool handleConn = false;
@@ -526,6 +574,37 @@ void HeartRateClient::update(uint32_t nowMs) {
             metrics_.lastRssiDbm = rssi;
         }
         portEXIT_CRITICAL(&mux_);
+    }
+
+    // 2b. Re-subscribe CCCD after peripheral-initiated BLE encryption/authentication
+    // (Polar Verity Sense v3+ initiates SMP encryption ~1-2s after connect and resets
+    // unencrypted CCCD subscriptions on BLE_GAP_EVENT_ENC_CHANGE.)
+    bool doAuthResub = false;
+    bool localAuthEnc = false;
+    bool localAuthBond = false;
+    ::NimBLEClient* localClientForAuth = nullptr;
+    ::NimBLERemoteCharacteristic* localCharForAuth = nullptr;
+    portENTER_CRITICAL(&mux_);
+    if (authCompleteResubscribePending_ &&
+        internalState_ == HeartRateInternalState::ConnectedStreaming &&
+        !isShuttingDown_) {
+        authCompleteResubscribePending_ = false;
+        doAuthResub = true;
+        localAuthEnc = authEncrypted_;
+        localAuthBond = authBonded_;
+        localClientForAuth = client_;
+        localCharForAuth = hrChar_;
+    }
+    portEXIT_CRITICAL(&mux_);
+
+    if (doAuthResub && localClientForAuth != nullptr && localClientForAuth->isConnected() &&
+        localCharForAuth != nullptr) {
+        const bool resubOk = localCharForAuth->subscribe(true, onHrNotifyTrampoline, true);
+        stridecontrol::DiagnosticsLog::instance().addEntryf(
+            "[HRClient] Auth complete (enc=%d, bond=%d) — re-subscribed 0x2A37 CCCD: ok=%d",
+            localAuthEnc ? 1 : 0, localAuthBond ? 1 : 0, resubOk ? 1 : 0);
+        Serial.printf("[HRClient] Auth complete (enc=%d, bond=%d) — re-subscribed 0x2A37 CCCD: ok=%d\n",
+                      localAuthEnc ? 1 : 0, localAuthBond ? 1 : 0, resubOk ? 1 : 0);
     }
 
     // 3. Ingest Pending Heart Rate Sample (Unified nowMs timebase)
@@ -558,8 +637,8 @@ void HeartRateClient::update(uint32_t nowMs) {
             // Saved paired sensor: enter bounded cooldown before next targeted scan attempt
             internalState_ = HeartRateInternalState::CooldownWait;
             state_.connectionState = HeartRateConnectionState::Disconnected;
-            stateEntryTimestampMs_ = nowMs;
             if (!wasDiscoveryTimeout) {
+                stateEntryTimestampMs_ = nowMs;
                 reconnectAttempts_++;
                 metrics_.reconnectAttempts = reconnectAttempts_;
                 const uint32_t nextCooldownMs = calculateReconnectCooldownMs();
@@ -568,6 +647,11 @@ void HeartRateClient::update(uint32_t nowMs) {
                     reconnectAttempts_, nextCooldownMs);
                 Serial.printf("[HRClient] Background scan timed out (failure %u), cooldown %u ms\n",
                               reconnectAttempts_, nextCooldownMs);
+            } else {
+                // User just ran a discovery scan: reset backoff and reconnect immediately
+                reconnectAttempts_ = 0;
+                metrics_.reconnectAttempts = 0;
+                stateEntryTimestampMs_ = nowMs - HeartRateClientTiming::RECONNECT_COOLDOWN_MS;
             }
         } else {
             // Unpaired / discovery scan: return to completely Idle state (0% radio airtime)
@@ -608,20 +692,41 @@ void HeartRateClient::update(uint32_t nowMs) {
     portEXIT_CRITICAL(&mux_);
 
     if (doConnect) {
-        // Stop active scanning immediately before establishing connection
+        // Dual-role best practice (NimBLE-Arduino / SmartSpin2k):
+        // 1. Stop active scanning AND pause server advertising during the connect/subscribe handshake.
+        // 2. Never reuse a stale NimBLEClient instance across reconnects.
         BleManager* localScanMgr = bleManager_;
+        bool pausedAdvForConnect = false;
         if (localScanMgr != nullptr) {
             localScanMgr->stopScan();
+            if (localScanMgr->getState().peripheralAdvertising) {
+                localScanMgr->stopAdvertising();
+                pausedAdvForConnect = true;
+            }
+            vTaskDelay(pdMS_TO_TICKS(150));
         }
 
-        if (localClient == nullptr) {
-            localClient = NimBLEDevice::createClient();
+        if (localClient != nullptr) {
             portENTER_CRITICAL(&mux_);
-            client_ = localClient;
+            if (client_ == localClient) client_ = nullptr;
             portEXIT_CRITICAL(&mux_);
+            localClient->setClientCallbacks(nullptr, false);
+            if (localClient->isConnected()) {
+                localClient->disconnect();
+            }
+            NimBLEDevice::deleteClient(localClient);
+            localClient = nullptr;
         }
 
+        localClient = NimBLEDevice::createClient();
+        portENTER_CRITICAL(&mux_);
+        client_ = localClient;
+        portEXIT_CRITICAL(&mux_);
+
         if (localClient == nullptr) {
+            if (pausedAdvForConnect && localScanMgr != nullptr) {
+                localScanMgr->startAdvertising();
+            }
             portENTER_CRITICAL(&mux_);
             hrChar_ = nullptr;
             internalState_ = HeartRateInternalState::CooldownWait;
@@ -640,27 +745,51 @@ void HeartRateClient::update(uint32_t nowMs) {
         }
 
         localClient->setClientCallbacks(&s_hrClientCallbackAdapter, false);
-        bool ok = localClient->connect(NimBLEAddress(std::string(localTargetAddress), localTargetAddressType), false);
+        localClient->setConnectTimeout(8);
+        const char* failStage = "connect";
+        bool ok = localClient->connect(NimBLEAddress(std::string(localTargetAddress), localTargetAddressType), true);
         ::NimBLERemoteCharacteristic* localChar = nullptr;
 
         if (ok) {
             portENTER_CRITICAL(&mux_);
             if (isShuttingDown_ || !state_.initialized) {
                 ok = false;
+                failStage = "shutdown";
             }
             portEXIT_CRITICAL(&mux_);
 
             if (ok) {
+                failStage = "service";
                 NimBLERemoteService* pSvc = localClient->getService(NimBLEUUID((uint16_t)0x180D));
                 if (pSvc != nullptr) {
+                    failStage = "char";
                     localChar = pSvc->getCharacteristic(NimBLEUUID((uint16_t)0x2A37));
                     if (localChar != nullptr && localChar->canNotify()) {
-                        if (localChar->subscribe(true, onHrNotifyTrampoline)) {
+                        failStage = "subscribe";
+                        // Use response=true (GATT Write Request) on CCCD 0x2902 per BLE Core Spec
+                        if (localChar->subscribe(true, onHrNotifyTrampoline, true)) {
+                            // One-shot Battery Service (0x180F / 0x2A19) read on initial connect only
+                            uint8_t batPct = 0;
+                            bool batValid = false;
+                            NimBLERemoteService* pBatSvc = localClient->getService(NimBLEUUID((uint16_t)0x180F));
+                            if (pBatSvc != nullptr) {
+                                NimBLERemoteCharacteristic* pBatChar = pBatSvc->getCharacteristic(NimBLEUUID((uint16_t)0x2A19));
+                                if (pBatChar != nullptr && pBatChar->canRead()) {
+                                    NimBLEAttValue v = pBatChar->readValue();
+                                    if (v.size() >= 1 && v[0] <= 100) {
+                                        batPct = v[0];
+                                        batValid = true;
+                                    }
+                                }
+                            }
+
+                            const uint32_t connectedNowMs = millis();
                             portENTER_CRITICAL(&mux_);
                             if (!isShuttingDown_ && state_.initialized) {
                                 hrChar_ = localChar;
                                 internalState_ = HeartRateInternalState::ConnectedStreaming;
                                 state_.connectionState = HeartRateConnectionState::Connected;
+                                stateEntryTimestampMs_ = connectedNowMs;
                                 metrics_.successfulConnections++;
                                 metrics_.lastRssiDbm = localRssiDbm;
                                 strncpy(state_.sensorAddress, localTargetAddress, sizeof(state_.sensorAddress) - 1);
@@ -669,30 +798,29 @@ void HeartRateClient::update(uint32_t nowMs) {
                                 state_.sensorName[sizeof(state_.sensorName) - 1] = '\0';
                                 strncpy(state_.connectedAddress, localTargetAddress, sizeof(state_.connectedAddress) - 1);
                                 state_.connectedAddress[sizeof(state_.connectedAddress) - 1] = '\0';
-                                state_.batteryPercent = 0;
-                                state_.batteryPercentValid = false;
+                                state_.batteryPercent = batPct;
+                                state_.batteryPercentValid = batValid;
                                 reconnectAttempts_ = 0;
                                 metrics_.reconnectAttempts = 0;
                                 stridecontrol::DiagnosticsLog::instance().addEntryf(
-                                    "[HRClient] Connected to %s (%s), reset reconnect attempts to 0",
-                                    localTargetName, localTargetAddress);
-                                Serial.printf("[HRClient] Connected to %s (%s), reset reconnect attempts to 0\n",
-                                              localTargetName, localTargetAddress);
+                                    "[HRClient] Connected to %s (%s) bat=%d%%(%d), reset reconnect attempts to 0",
+                                    localTargetName, localTargetAddress, (int)batPct, batValid ? 1 : 0);
+                                Serial.printf("[HRClient] Connected to %s (%s) bat=%d%%(%d), reset reconnect attempts to 0\n",
+                                              localTargetName, localTargetAddress, (int)batPct, batValid ? 1 : 0);
                             }
                             portEXIT_CRITICAL(&mux_);
 
+                            // Resume server advertising now that central connect/subscribe is complete.
+                            if (pausedAdvForConnect && localScanMgr != nullptr) {
+                                localScanMgr->startAdvertising();
+                            }
+
                             // Keep peripheral/default connection parameters.
                             // On Polar Sense 00BCF538, the default is already 50ms (itvl=40, latency=0, timeout=2560ms).
-                            // Client-initiated updateConnParams(40, 80, ...) (both latency=4 and latency=0)
-                            // stalled 0x2A37 notifications after the first 2 samples while keeping the BLE link up.
                             portENTER_CRITICAL(&mux_);
-                            connParamsRequestedMs_ = nowMs;
+                            connParamsRequestedMs_ = connectedNowMs;
                             connParamsCheckPending_ = true;
                             portEXIT_CRITICAL(&mux_);
-                            stridecontrol::DiagnosticsLog::instance().addEntry(
-                                "[HRClient] Conn params: keeping peripheral/default");
-                            Serial.println("[HRClient] Conn params: keeping peripheral/default");
-
                             return;
                         }
                     }
@@ -700,24 +828,33 @@ void HeartRateClient::update(uint32_t nowMs) {
             }
         }
 
-        localClient->disconnect();
+        const int lastErr = localClient->getLastError();
+        localClient->setClientCallbacks(nullptr, false);
+        if (localClient->isConnected()) {
+            localClient->disconnect();
+        }
         portENTER_CRITICAL(&mux_);
+        if (client_ == localClient) client_ = nullptr;
         hrChar_ = nullptr;
         internalState_ = HeartRateInternalState::CooldownWait;
         state_.connectionState = HeartRateConnectionState::Failed;
         state_.connectedAddress[0] = '\0';
         state_.sensorAddress[0] = '\0';
         state_.sensorName[0] = '\0';
-        stateEntryTimestampMs_ = nowMs;
+        stateEntryTimestampMs_ = millis();
         reconnectAttempts_++;
         metrics_.reconnectAttempts = reconnectAttempts_;
         const uint32_t nextCooldownMs = calculateReconnectCooldownMs();
         stridecontrol::DiagnosticsLog::instance().addEntryf(
-            "[HRClient] Connection failed (failure %u), cooldown %u ms",
-            reconnectAttempts_, nextCooldownMs);
-        Serial.printf("[HRClient] Connection failed (failure %u), cooldown %u ms\n",
-                      reconnectAttempts_, nextCooldownMs);
+            "[HRClient] Connection failed stage=%s err=%d (failure %u), cooldown %u ms",
+            failStage, lastErr, reconnectAttempts_, nextCooldownMs);
+        Serial.printf("[HRClient] Connection failed stage=%s err=%d (failure %u), cooldown %u ms\n",
+                      failStage, lastErr, reconnectAttempts_, nextCooldownMs);
         portEXIT_CRITICAL(&mux_);
+        NimBLEDevice::deleteClient(localClient);
+        if (pausedAdvForConnect && localScanMgr != nullptr) {
+            localScanMgr->startAdvertising();
+        }
     }
 
     // 5. Cooldown / Retry (Only if a saved paired device is configured)
@@ -746,7 +883,9 @@ void HeartRateClient::update(uint32_t nowMs) {
         localMgr->startScan(BleScanProfile::Background);
     }
 
-    // 6. Data Freshness / Timeout
+    // 6. Data Freshness / Timeout + Stale-Notification Watchdog (60s)
+    ::NimBLEClient* staleClientToDisconnect = nullptr;
+    uint32_t staleSilentMs = 0;
     portENTER_CRITICAL(&mux_);
     if (state_.connectionState == HeartRateConnectionState::Connected) {
         state_.dataAgeMs = (lastDataReceivedMs_ > 0 && nowMs >= lastDataReceivedMs_)
@@ -755,8 +894,48 @@ void HeartRateClient::update(uint32_t nowMs) {
         if (state_.dataAgeMs > HeartRateClientTiming::DATA_TIMEOUT_MS) {
             state_.heartRateValid = false;
         }
+        const uint32_t silentRefMs = (lastDataReceivedMs_ >= stateEntryTimestampMs_)
+                                         ? lastDataReceivedMs_
+                                         : stateEntryTimestampMs_;
+        const uint32_t silentMs = (nowMs >= silentRefMs) ? (nowMs - silentRefMs) : 0U;
+        if (internalState_ == HeartRateInternalState::ConnectedStreaming &&
+            !isShuttingDown_ &&
+            config_.preferredHrMac[0] != '\0' &&
+            config_.autoConnectHr &&
+            (silentMs >= HeartRateClientTiming::STALE_DISCONNECT_TIMEOUT_MS)) {
+            staleSilentMs = silentMs;
+            staleClientToDisconnect = client_;
+            client_ = nullptr;
+            hrChar_ = nullptr;
+            connParamsCheckPending_ = false;
+            authCompleteResubscribePending_ = false;
+            internalState_ = HeartRateInternalState::CooldownWait;
+            state_.connectionState = HeartRateConnectionState::Disconnected;
+            state_.heartRateValid = false;
+            state_.connectedAddress[0] = '\0';
+            state_.sensorAddress[0] = '\0';
+            state_.sensorName[0] = '\0';
+            stateEntryTimestampMs_ = nowMs;
+            reconnectAttempts_ = 0;
+            metrics_.reconnectAttempts = 0;
+            metrics_.disconnectEvents++;
+        }
     }
     portEXIT_CRITICAL(&mux_);
+
+    if (staleClientToDisconnect != nullptr) {
+        const bool wasConn = staleClientToDisconnect->isConnected();
+        stridecontrol::DiagnosticsLog::instance().addEntryf(
+            "[HRClient] No HR notifications for %u ms (isConn=%d) — deleting client to re-subscribe",
+            staleSilentMs, wasConn ? 1 : 0);
+        Serial.printf("[HRClient] No HR notifications for %u ms (isConn=%d) — deleting client to re-subscribe\n",
+                      staleSilentMs, wasConn ? 1 : 0);
+        staleClientToDisconnect->setClientCallbacks(nullptr, false);
+        if (wasConn) {
+            staleClientToDisconnect->disconnect();
+        }
+        NimBLEDevice::deleteClient(staleClientToDisconnect);
+    }
 
     // 7. Deferred Connection Parameter Verification (~2.5s post-negotiation)
     ::NimBLEClient* localClientForParams = nullptr;

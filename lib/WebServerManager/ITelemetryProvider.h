@@ -36,6 +36,7 @@ struct TelemetryReport {
     uint32_t droppedEventsCount = 0;
     uint8_t heartRateBpm = 0;
     bool heartRateValid = false;
+    bool heartRateConnected = false;
     uint32_t totalElapsedTimeMs = 0;
     double totalElevationMeters = 0.0;
     double totalValidatedDistanceKm = 0.0;
