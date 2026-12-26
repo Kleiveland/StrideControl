@@ -715,6 +715,8 @@ void WorkoutSession::reportWorkSpeedAdjustment(float actualSpeedKmh) {
         if (clamped > 25.0f) clamped = 25.0f;
         hasRuntimeSpeedOverride_ = true;
         runtimeSpeedOverrideKmh_ = clamped;
+        snapshot_.hasSpeedTarget = true;
+        snapshot_.targetSpeedKmh = clamped;
     }
     if (snapshot_.currentStep.role == StepRole::WORK) {
         float plannedSpeed = snapshot_.currentStep.targetSpeedKmh + speedAdjustmentShiftAppliedKmh_;
@@ -737,6 +739,8 @@ void WorkoutSession::reportStepInclineAdjustment(float actualInclinePct) {
     if (rounded > 15.0f) rounded = 15.0f;
     hasRuntimeInclineOverride_ = true;
     runtimeInclineOverridePct_ = rounded;
+    snapshot_.hasInclineTarget = true;
+    snapshot_.targetInclinePct = rounded;
 }
 
 void WorkoutSession::acceptSpeedAdjustmentShift() {

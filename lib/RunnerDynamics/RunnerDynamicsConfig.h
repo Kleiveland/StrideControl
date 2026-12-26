@@ -11,8 +11,9 @@ struct RunnerDynamicsConfig {
     RunnerSignalAxis signalAxis = RunnerSignalAxis::Vertical;
     RunnerSignalPolarity signalPolarity = RunnerSignalPolarity::Positive;
 
-    // Baseline removal filter
+    // Baseline removal & low-pass bandpass filter (high-pass ~0.53 Hz, low-pass ~15 Hz)
     float baselineTimeConstantMs = 300.0f;
+    float lowPassCutoffHz = 15.0f;
     uint32_t maxSampleTimestampGapUs = 500000;
 
     // Noise floor & Adaptive threshold limits

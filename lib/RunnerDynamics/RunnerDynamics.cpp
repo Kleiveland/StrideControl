@@ -103,6 +103,7 @@ struct RunnerDynamics::Impl {
     // Signals & Filters
     float rawSignalG_ = 0.0f;
     float baselineG_ = 0.0f;
+    float filteredDynamicG_ = 0.0f;
     float dynamicSignalG_ = 0.0f;
     float noiseFloorG_ = 0.01f;
     float effectiveThresholdG_ = 0.03f;
@@ -320,6 +321,7 @@ struct RunnerDynamics::Impl {
 
     bool validateConfiguration(const RunnerDynamicsConfig& cfg) const {
         if (!std::isfinite(cfg.baselineTimeConstantMs) ||
+            !std::isfinite(cfg.lowPassCutoffHz) ||
             !std::isfinite(cfg.noiseFloorTimeConstantMs) ||
             !std::isfinite(cfg.initialNoiseFloorG) ||
             !std::isfinite(cfg.minimumImpactThresholdG) ||
@@ -338,6 +340,7 @@ struct RunnerDynamics::Impl {
             return false;
         }
 
+        if (cfg.lowPassCutoffHz < 0.0f) return false;
         if (cfg.initialNoiseFloorG <= 0.0f) return false;
         if (cfg.minimumImpactThresholdG <= 0.0f) return false;
         if (cfg.maximumNoiseFloorG < cfg.initialNoiseFloorG) return false;
@@ -514,6 +517,7 @@ struct RunnerDynamics::Impl {
 
     void resetDiscontinuityInternal() {
         baselineInitialized_ = false;
+        filteredDynamicG_ = 0.0f;
         hasPreviousSample_ = false;
         lastSampleTimestampUs_ = 0;
         lastSampleSequence_ = 0;
@@ -594,6 +598,7 @@ struct RunnerDynamics::Impl {
 
         rawSignalG_ = 0.0f;
         baselineG_ = 0.0f;
+        filteredDynamicG_ = 0.0f;
         dynamicSignalG_ = 0.0f;
         noiseFloorG_ = config_.initialNoiseFloorG;
         effectiveThresholdG_ = config_.minimumImpactThresholdG;
@@ -1571,6 +1576,7 @@ struct RunnerDynamics::Impl {
             // 2. Baseline Initialization / Update
             if (!baselineInitialized_) {
                 baselineG_ = rawG;
+                filteredDynamicG_ = 0.0f;
                 dynamicSignalG_ = 0.0f;
                 baselineInitialized_ = true;
                 lastSampleTimestampUs_ = s.timestampUs;
@@ -1591,8 +1597,17 @@ struct RunnerDynamics::Impl {
 
             baselineG_ += alphaBase * (rawG - baselineG_);
 
-            // 3. Signed dynamic acceleration
+            // 3. Signed dynamic acceleration + 1st-order low-pass (~15 Hz) against motor/roller noise
             float signedDynamicG = rawG - baselineG_;
+            if (config_.lowPassCutoffHz > 0.0f) {
+                const float lpTauSec = 1.0f / (6.2831853f * config_.lowPassCutoffHz);
+                float alphaLp = dtSec / (dtSec + lpTauSec);
+                alphaLp = std::max(0.00001f, std::min(alphaLp, 1.0f));
+                filteredDynamicG_ += alphaLp * (signedDynamicG - filteredDynamicG_);
+                signedDynamicG = filteredDynamicG_;
+            } else {
+                filteredDynamicG_ = signedDynamicG;
+            }
 
             // 4. Apply Polarity
             switch (config_.signalPolarity) {
@@ -1601,15 +1616,20 @@ struct RunnerDynamics::Impl {
                 case RunnerSignalPolarity::Absolute: dynamicSignalG_ = std::abs(signedDynamicG); break;
             }
 
-            // 5. Adaptive Noise Floor (Freeze on threshold crossing or active peak state)
+            // 5. Adaptive Noise Floor (Activity-gated: freeze upward adaptation while Active/Candidate
+            //    so the runner's own deck resonance cannot lift the threshold and blind step detection)
             bool thresholdCrossed = (dynamicSignalG_ >= effectiveThresholdG_);
             if (!thresholdCrossed && peakState_ == RunnerPeakDetectorState::Idle) {
-                float noiseTauSec = config_.noiseFloorTimeConstantMs / 1000.0f;
-                float alphaNoise = dtSec / (dtSec + noiseTauSec);
-                alphaNoise = std::max(0.00001f, std::min(alphaNoise, 1.0f));
                 float dynamicMagnitudeG = std::abs(dynamicSignalG_);
-                noiseFloorG_ += alphaNoise * (dynamicMagnitudeG - noiseFloorG_);
-                noiseFloorG_ = std::max(0.0f, std::min(noiseFloorG_, config_.maximumNoiseFloorG));
+                const bool runnerEngaged = (presence_ == RunnerPresence::Active ||
+                                            presence_ == RunnerPresence::Candidate);
+                if (!runnerEngaged || dynamicMagnitudeG < noiseFloorG_) {
+                    float noiseTauSec = config_.noiseFloorTimeConstantMs / 1000.0f;
+                    float alphaNoise = dtSec / (dtSec + noiseTauSec);
+                    alphaNoise = std::max(0.00001f, std::min(alphaNoise, 1.0f));
+                    noiseFloorG_ += alphaNoise * (dynamicMagnitudeG - noiseFloorG_);
+                    noiseFloorG_ = std::max(0.0f, std::min(noiseFloorG_, config_.maximumNoiseFloorG));
+                }
             }
 
             // 6. Effective Threshold & Saturation
