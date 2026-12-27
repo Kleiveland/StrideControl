@@ -140,7 +140,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 
 ### 3.1 Speed Sensor (`SpeedSensor`)
 
-* **Signal:** Pin 7 ($11.4\text{ V}$ idle), $\approx 1.0\text{ Hz}$ at 1 km/h, $8.97\text{ Hz}$ at 10 km/h, $22.3\text{ Hz}$ at 25 km/h. Initial conversion: $\text{km/h} = \text{Hz} \times 1.1148$ ($3.2292\text{ pulses/m}$).
+* **Signal:** Pin 7 ($11.4\text{ V}$ idle), $\approx 1.0\text{ Hz}$ at 1 km/h, $8.97\text{ Hz}$ at 10 km/h, $22.3\text{ Hz}$ at 25 km/h. Initial conversion: $\text{km/h} = \text{Hz} \times 1.1148 \times 1.03231$ (external reference `sensorCalibrationFactor = 1.03231`).
 * **Filtering:** `FALLING` ISR with `glitchRejectUs = 300` ($\mu\text{s}$), `pulseLockoutUs = 2000` ($\mu\text{s}$), and `elapsed < lastPulseIntervalUs / 4` to reject T610 partner/bounce edges. A 3-sample rolling median smooths display speed without affecting pulse-counted distance.
 * **Thresholds:** Effective zero epsilon $0.01\text{ km/h}$; belt-moving threshold $0.5\text{ km/h}$. Missing pulse timeout forces speed to zero; `RUNNING` with no pulses for $> 2\text{ s}$ logs a mismatch fault.
 
@@ -149,7 +149,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 * **Signal:** Pin 11 ($4.68\text{ V}$ idle, $\approx 394\text{ Hz}$ moving).
 * **Filtering:** `CHANGE` ISR requiring both HIGH and LOW half-periods $\ge 200\ \mu\text{s}$ (with latched `lastLowValid`). Qualification: `movementStartWindowMs = 80 ms`, `movementStopTimeoutMs = 150 ms`.
 * **Calibration:** `pulsesPerPercentUp = 574.1f`, `pulsesPerPercentDown = 575.0f`.
-* **Direction & Homing:** Physical `Up`/`Down` direction is derived independently from IMU deck angle delta ($\pm 0.18^\circ$ stationary, $\pm 0.35^\circ$ under vibration). Quick Start homes to 0.0%; incline is persisted on stop, and a manual `Re-home Incline` action is provided.
+* **Direction, Homing & Stationary IMU Fusion:** Physical `Up`/`Down` direction is derived independently from IMU deck angle delta ($\pm 0.18^\circ$ stationary, $\pm 0.35^\circ$ under vibration); stale command direction hints expire after $3.0\text{ s}$ stationary. `READY` auto-homing requires a level deck ($-3.5^\circ$ to $+1.5^\circ$) so power-cycles at non-zero incline cannot corrupt `zeroAngleDeg`. When stationary and calm ($\text{var} \le 0.02\text{ deg}^2$ for $1.5\text{ s}$), ZUPT IMU tilt fusion (`restorePosition`) recovers trusted incline if pulse trust is lost or drifts $\ge 1.2\%$.
 
 ### 3.3 IMU & Runner Presence (`ImuInterface`, `RunnerDynamics`)
 
@@ -250,5 +250,8 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
 
 ## 7. TODO / Pending Physical Validation
 
-* **IMU vs. Physical Incline Validation (`InclineVerifier`):** Measure `imu.relativeAngleDeg` and `incline.estimatedInclinePct` against actual T610 display incline at `0%`, `5%`, and `10%` (plus optional `2% -> 7%` check to separate bottom mechanical backlash at `0%` from `InclineSensor` ISR pulse loss with high `rejectedPulseCount`). Validate/update the `ALGORITHMIC DEFAULT` thresholds in `lib/InclineVerifier/InclineVerifierConfig.h`.
-* **Incline `POSITION_LIMIT_REACHED` on return to `0%`:** Live diagnostics showed `incline.status = POSITION_LIMIT_REACHED` and `positionTrusted = false` after returning to `0%` and pausing (`acceptedPulseCount = 13988`, `rejectedPulseCount = 566860`). Verify root cause during next incline calibration pass.
+* **T610 `14.4%` E6 / Pulse Count Observation:** Physical keypad step to `15%` stopped with `E6` at `14.4%` (cleared by power-cycle homing). Also observed `movementPulseCount = 3449 / 3273 / 3056` across `0→5→10→14.4%` with high `rejectedPulseCount` while belt was `IN_USE`.
+
+> **Completed (2026-12-27):**
+> * **IMU vs. Physical Incline (`InclineVerifier`):** Physically validated on T610: `0.0%` (`-0.001°`), `5.0%` (`+3.084°` vs `2.862°`, `+0.221°`), `10.0%` (`+5.923°` vs `5.711°`, `+0.212°`), `14.4%` (`+8.408°` vs `8.194°`, `+0.214°`). Linearity `±0.005°` across `5.0–14.4%`. `InclineVerifierConfig` thresholds (`0.35°` / `0.90°`) confirmed.
+> * **Incline `POSITION_LIMIT_REACHED`, Level-Guarded `READY` Homing & Stationary IMU Fusion:** Expired stale `QuickStart` `DOWN` hints after `3.0 s` stationary, cleared direction on `confirmHomedAtZero()`, gated `READY` homing on level IMU angle (`-3.5°..+1.5°`), and added stationary ZUPT IMU tilt recovery (`1.5 s`, `var <= 0.02 deg²`).

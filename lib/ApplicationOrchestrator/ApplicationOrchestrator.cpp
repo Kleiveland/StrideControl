@@ -1,7 +1,9 @@
 #include "ApplicationOrchestrator.h"
 #include <Arduino.h>
+#include <cmath>
 #include "../BleManager/BleManager.h"
 #include "../HeartRateClient/HeartRateClient.h"
+#include "../DiagnosticsLog/DiagnosticsLog.h"
 
 namespace stridecontrol {
 
@@ -499,6 +501,7 @@ bool ApplicationOrchestrator::executePipelineStep(const ApplicationTickContext& 
                 : InclineDirection::Unknown;
             if (hintDir != InclineDirection::Unknown) {
                 activeCommandDirectionHint_ = hintDir;
+                activeCommandDirectionHintMs_ = context.nowMs;
                 inclineDirectionDisagreement_ = false;
                 newCommandHintArrived = true;
                 if (deps_.inclineSensor != nullptr &&
@@ -540,8 +543,17 @@ bool ApplicationOrchestrator::executePipelineStep(const ApplicationTickContext& 
                     }
                     if (imuDir != InclineDirection::Unknown) {
                         if (activeCommandDirectionHint_ != InclineDirection::Unknown) {
-                            // Authoritative command direction wins; record strong disagreement only.
                             inclineDirectionDisagreement_ = (imuDir != activeCommandDirectionHint_);
+                            // Guard against stale DOWN hint at 0% (e.g. QuickStart) when physical keypad drives UP
+                            if (activeCommandDirectionHint_ == InclineDirection::Down &&
+                                imuDir == InclineDirection::Up &&
+                                incNow.estimatedInclinePct <= 0.1f &&
+                                deltaDeg >= 0.45f) {
+                                activeCommandDirectionHint_ = InclineDirection::Unknown;
+                                imuDetectedInclineDir_ = InclineDirection::Up;
+                                inclineDirectionDisagreement_ = false;
+                                deps_.inclineSensor->setExpectedDirection(InclineDirection::Up);
+                            }
                         } else if (imuDetectedInclineDir_ != imuDir) {
                             imuDetectedInclineDir_ = imuDir;
                             deps_.inclineSensor->setExpectedDirection(imuDir);
@@ -549,15 +561,66 @@ bool ApplicationOrchestrator::executePipelineStep(const ApplicationTickContext& 
                     }
                 }
             }
-        } else if (imuInclineMoveTracking_) {
-            imuInclineMoveTracking_ = false;
-            imuInclineMoveStartValid_ = false;
-            imuDetectedInclineDir_ = InclineDirection::Unknown;
-            inclineDirectionDisagreement_ = false;
-            if (!newCommandHintArrived) {
+        } else {
+            if (imuInclineMoveTracking_) {
+                imuInclineMoveTracking_ = false;
+                imuInclineMoveStartValid_ = false;
+                imuDetectedInclineDir_ = InclineDirection::Unknown;
+                inclineDirectionDisagreement_ = false;
+                if (!newCommandHintArrived) {
+                    activeCommandDirectionHint_ = InclineDirection::Unknown;
+                    deps_.inclineSensor->setExpectedDirection(InclineDirection::Unknown);
+                }
+            } else if (!newCommandHintArrived &&
+                       activeCommandDirectionHint_ != InclineDirection::Unknown &&
+                       static_cast<uint32_t>(context.nowMs - activeCommandDirectionHintMs_) >= 3000U) {
+                // Expire unconsumed command hint after 3.0s stationary (e.g. QuickStart when already at 0%)
                 activeCommandDirectionHint_ = InclineDirection::Unknown;
                 deps_.inclineSensor->setExpectedDirection(InclineDirection::Unknown);
             }
+        }
+
+        // Stationary IMU Incline Recovery Fusion (ZUPT / gravity-vector tilt correction):
+        // When motor is stationary and IMU is calm (low vibration) with a valid flat zero reference,
+        // recover trusted incline position if pulses lost trust or drifted >= 1.2%.
+        const bool motorStationary =
+            !incNow.moving &&
+            !incNow.signalPresent &&
+            incNow.status != InclineStatus::QualifyingMovement;
+        const bool imuCalmAndCalibrated =
+            imuNow.dataValid &&
+            imuNow.deckAngleValid &&
+            imuNow.angleVarianceDeg2 <= 0.02f &&
+            imuNow.zeroAngleDeg >= -3.5f &&
+            imuNow.zeroAngleDeg <= 1.5f;
+
+        if (motorStationary && imuCalmAndCalibrated && !newCommandHintArrived) {
+            constexpr float kDegToRad = 0.01745329252f;
+            float imuPct = std::tan(imuNow.relativeDeckAngleDeg * kDegToRad) * 100.0f;
+            if (!std::isfinite(imuPct) || imuPct < 0.0f) imuPct = 0.0f;
+            if (imuPct > 15.0f) imuPct = 15.0f;
+            imuPct = std::round(imuPct * 10.0f) / 10.0f;
+
+            const bool needsRecovery =
+                !incNow.positionTrusted ||
+                (std::fabs(imuPct - incNow.estimatedInclinePct) >= 1.2f);
+            if (needsRecovery) {
+                if (!imuFusionSettleActive_) {
+                    imuFusionSettleActive_ = true;
+                    imuFusionSettleStartMs_ = context.nowMs;
+                } else if (static_cast<uint32_t>(context.nowMs - imuFusionSettleStartMs_) >= 1500U) {
+                    if (deps_.inclineSensor->restorePosition(imuPct, true)) {
+                        stridecontrol::DiagnosticsLog::instance().addEntryf(
+                            "[InclineFusion] Stationary IMU recovery: est=%.1f%% -> imu=%.1f%% (rel=%.2f deg, var=%.4f)",
+                            incNow.estimatedInclinePct, imuPct, imuNow.relativeDeckAngleDeg, imuNow.angleVarianceDeg2);
+                    }
+                    imuFusionSettleActive_ = false;
+                }
+            } else {
+                imuFusionSettleActive_ = false;
+            }
+        } else {
+            imuFusionSettleActive_ = false;
         }
     }
 

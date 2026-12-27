@@ -588,10 +588,9 @@ bool InclineSensor::confirmHomedAtZero() {
   if (impl_->modelGeneration == modelSnap.modelGeneration && !impl_->moving) {
     impl_->baselineInclinePct = 0.0f;
     impl_->baselineAcceptedPulseCount = isrSnap.acceptedPulseCount;
-    impl_->baselineDirection = currentExpDir;
-    if (currentExpDir != InclineDirection::Unknown) {
-      impl_->lastKnownDirection = currentExpDir;
-    }
+    impl_->baselineDirection = InclineDirection::Unknown;
+    impl_->expectedDirection = InclineDirection::Unknown;
+    impl_->lastKnownDirection = InclineDirection::Unknown;
     impl_->homed = true;
     impl_->positionTrusted = true;
     impl_->positionLimitLatched = false;

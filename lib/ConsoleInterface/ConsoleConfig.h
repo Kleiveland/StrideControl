@@ -40,7 +40,7 @@ struct ConsoleTiming {
   uint16_t firstDigitHoldMs = 120;
   uint16_t digitPauseMs = 50;
   uint16_t firstDigitPauseMs = 50;
-  uint16_t instantHoldMs = 50;
+  uint16_t instantHoldMs = 90;
   uint16_t postInstantPauseMs = 100;
   uint16_t preEnterPauseMs = 50;
   uint16_t enterHoldMs = 82;

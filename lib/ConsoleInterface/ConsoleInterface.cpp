@@ -98,6 +98,7 @@ struct ConsoleInterface::Impl {
   BuzzerEvent eventRing[BUZZER_EVENT_CAPACITY]{};
   uint16_t eventHead = 0;
   std::atomic<uint32_t> eventSequence{0};
+  std::atomic<uint32_t> buzzerStartCount{0};
   std::atomic<uint32_t> droppedEdges{0};
   static Impl* isrOwner;
 
@@ -106,6 +107,9 @@ struct ConsoleInterface::Impl {
     const uint32_t now = micros();
     const uint32_t pin = static_cast<uint32_t>(config.pins.buzzerIn);
     const bool activeLow = (pin < 32 ? ((GPIO.in >> pin) & 1U) : ((GPIO.in1.val >> (pin - 32)) & 1U)) == 0;
+    if (activeLow) {
+      buzzerStartCount.fetch_add(1U, std::memory_order_relaxed);
+    }
     portENTER_CRITICAL_ISR(&edgeMux);
     const uint16_t next = (edgeHead + 1) % BUZZER_EDGE_CAPACITY;
     if (next == edgeTail) {
@@ -263,6 +267,7 @@ struct ConsoleInterface::Impl {
     if (button == ButtonId::Clear && config.clearMapping.verified && config.clearMapping.preloadPhase != 0xFF) {
       return config.clearMapping.preloadPhase;
     }
+    if (targetPhase(button) == PHASE_A) return IDLE;
     return 0xFF;
   }
 
@@ -363,16 +368,25 @@ struct ConsoleInterface::Impl {
     if (!waitFreshPhase(tracker, start, 40, last)) return ConsoleOutcome::PhaseTimeout;
     
     const uint32_t seqBefore = eventSequence.load();
+    const uint32_t buzzerStartsBefore = buzzerStartCount.load(std::memory_order_relaxed);
     const uint32_t droppedBefore = droppedEdges.load();
     const uint32_t pressStartUs = micros();
     const uint32_t pressStartMs = millis();
+    const uint16_t maxHoldMs = static_cast<uint16_t>(std::min<uint32_t>(180U, static_cast<uint32_t>(holdMs) + 60U));
     bool releasePending = false;
 
     while (!abortRequested.load()) {
       const uint8_t validBefore = tracker.valid;
       const bool changed = updateTracker(tracker);
       if (millis() - tracker.lastValidChangeMs > config.timing.phaseWatchdogMs) return ConsoleOutcome::WatchdogTimeout;
-      if (millis() - pressStartMs >= holdMs) releasePending = true;
+      const uint32_t heldMs = millis() - pressStartMs;
+      const bool buzzerStarted = (buzzerStartCount.load(std::memory_order_relaxed) != buzzerStartsBefore);
+      // Closed-loop buzzer-aware hold:
+      // - Release once buzzer ACK has started (after minimum 35ms debounce)
+      // - Or extend up to maxHoldMs (<= 180ms, well below 500ms repeat) if buzzer hasn't started yet
+      if ((buzzerStarted && heldMs >= 35U) || heldMs >= maxHoldMs) {
+        releasePending = true;
+      }
       if (releasePending && changed && validBefore == target && tracker.valid != target) break;
       if (isValidPhase(tracker.valid)) driveO2(o2Response(tracker.valid, micros() - tracker.validStartUs, button), last);
     }

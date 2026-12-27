@@ -7,12 +7,15 @@ namespace stridecontrol {
 struct InclineVerifierConfig {
     // Angular Error Thresholds [Degrees]
     float maxAllowedVerificationErrorDeg = 0.35f;
-    ///< Classification: ALGORITHMIC DEFAULT, NOT PHYSICALLY VALIDATED
-    ///< Permissible angular discrepancy (~0.6% grade) before entering Diverging
+    ///< Classification: PHYSICALLY VALIDATED on T610 (2026-12-27)
+    ///< Measured IMU relativeAngleDeg vs atan(pct/100):
+    ///<   0.0%: -0.001 deg (err -0.001) | 5.0%: +3.084 vs 2.862 (err +0.221)
+    ///<  10.0%: +5.923 vs 5.711 (err +0.212) | 14.4%: +8.408 vs 8.194 (err +0.214)
+    ///< Linear to +-0.005 deg across 5.0-14.4%; 0.35 deg gives clean margin.
 
     float mismatchThresholdDeg = 0.90f;
-    ///< Classification: ALGORITHMIC DEFAULT, NOT PHYSICALLY VALIDATED
-    ///< Critical angular discrepancy (~1.5% grade) for confirmed Mismatch
+    ///< Classification: PHYSICALLY VALIDATED on T610 (2026-12-27)
+    ///< ~4x max observed error (0.22 deg) before confirming Mismatch
 
     // Target Tracking Tolerance [% Grade]
     float targetTrackingTolerancePct = 0.25f;

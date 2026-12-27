@@ -162,9 +162,12 @@ private:
     float imuInclineMoveStartDeg_ = 0.0f;
     InclineDirection imuDetectedInclineDir_ = InclineDirection::Unknown;
     InclineDirection activeCommandDirectionHint_ = InclineDirection::Unknown;
+    uint32_t activeCommandDirectionHintMs_ = 0;
     uint32_t lastAppliedDirectionHintSeq_ = 0;
     bool hasAppliedDirectionHintSeq_ = false;
     bool inclineDirectionDisagreement_ = false;
+    bool imuFusionSettleActive_ = false;
+    uint32_t imuFusionSettleStartMs_ = 0;
 
     ApplicationOrchestratorDependencies deps_{};
     ApplicationSnapshot publishedSnapshot_{};

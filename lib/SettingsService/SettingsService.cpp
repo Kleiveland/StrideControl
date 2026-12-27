@@ -197,7 +197,7 @@ SpeedConfig SettingsService::getSpeedConfig() {
             cfg.maxAchievableSpeedKmh = prefs.getFloat("spd_max", 25.0f);
             cfg.maxAchievableSpeedVerified = prefs.getBool("spd_max_v", false);
             cfg.commandMapValid = prefs.getBool("spd_map_v", false);
-            cfg.sensorCalibrationFactor = prefs.getFloat("spd_cal_f", 1.0f);
+            cfg.sensorCalibrationFactor = prefs.getFloat("spd_cal_f", 1.03231f);
             cfg.kmhPerHz = prefs.getFloat("spd_khz", 1.1148f);
             cfg.pointCount = prefs.getUChar("spd_pts", 0);
             if (cfg.pointCount > kMaxSpeedCalibrationPoints) {

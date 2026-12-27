@@ -232,6 +232,10 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
 
     // Safe automatic 0% homing when treadmill is READY and incline motor has been stationary for 2.0 s.
     // Respects Test A/C: never fires during active sessions, pending commands, or interrupted descents.
+    // IMU level guard prevents falsely zeroing a tilted deck (e.g. after E6/power-cycle at 14.4%).
+    const bool imuLevelForZeroHome =
+        !snapshot.imu.deckAngleValid ||
+        (snapshot.imu.filteredDeckAngleDeg >= -3.5f && snapshot.imu.filteredDeckAngleDeg <= 1.5f);
     const bool readyHomingEligible =
         snapshot.csafe.initialized &&
         snapshot.csafe.online &&
@@ -241,6 +245,7 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         !snapshot.incline.moving &&
         !snapshot.incline.signalPresent &&
         snapshot.incline.status != InclineStatus::QualifyingMovement &&
+        imuLevelForZeroHome &&
         !session_.isActive() &&
         !controller_.isBusy() &&
         !dispatcher_.getStagedTargets().pendingIncline &&

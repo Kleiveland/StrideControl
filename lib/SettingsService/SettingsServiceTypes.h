@@ -31,7 +31,7 @@ struct SpeedConfig {
     bool commandMapValid = false;
     float maxAchievableSpeedKmh = 25.0f;
     bool maxAchievableSpeedVerified = false;
-    float sensorCalibrationFactor = 1.0f;
+    float sensorCalibrationFactor = 1.03231f;
     float kmhPerHz = 1.1148f;
 };
 
