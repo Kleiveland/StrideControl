@@ -49,6 +49,7 @@ public:
 
     // Stop hierarchy handlers
     void registerPhysicalStop(uint32_t nowMs);
+    bool dismissContinuationWindow();
     void registerEmergencyStop(uint32_t nowMs);
     void registerEmergencyStopCleared();
 
@@ -188,6 +189,11 @@ private:
     bool beltHasStoppedSinceSuspend_ = false;
     bool csafeLeftInUseSinceSuspend_ = false;
     bool beltSeenMovingSinceStart_ = false;
+    bool autoSuspendedOnLowSpeed_ = false;
+    bool quickStartCountdownGuardActive_ = false;
+    uint32_t quickStartCountdownGuardStartMs_ = 0;
+    CsafeMachineState lastCsafeQualifiedState_ = CsafeMachineState::Unknown;
+    static constexpr uint32_t kQuickStartCountdownGuardMs = 4500;
     uint8_t desiredGuiUserId_ = 0;
     bool desiredGuiIsManual_ = false;
     static constexpr uint32_t kFreeRunDurationSeconds = 36000; // 10 hours - effectively indefinite

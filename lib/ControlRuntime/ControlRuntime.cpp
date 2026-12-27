@@ -514,7 +514,13 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                 }
             } else if (btnEvent.button == ButtonId::QuickStart) {
                 // Physical QuickStart is handled by treadmill hardware independently.
-                // On T610, QuickStart drives incline toward 0% (Down). Publish direction hint only.
+                // On T610, QuickStart always restarts at 1.0 km/h and drives incline toward 0% (Down).
+                // Sync controller's physical speed baseline to 1.0 km/h so resumed interval targets
+                // (e.g. SetSpeed 4.0 after double-stop) never short-circuit to 0 relay pulses.
+                if (snapshot.speed.speedKmh < 0.5f ||
+                    (csafeValid && snapshot.csafe.qualifiedState == CsafeMachineState::Ready)) {
+                    controller_.observePhysicalSpeedAdjustment(1.0f, eventTs);
+                }
                 controller_.publishInclineDirectionHint(
                     static_cast<uint8_t>(InclineDirection::Down),
                     InclineDirectionHintSource::PhysicalQuickStart,
@@ -892,7 +898,9 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 break;
             case ControlCommandType::Resume:
                 inclineTracker_.abort(cmdNowMs);
-                if (!session_.isActive() && !rampTestTracker_.active()) {
+                if (session_.getSnapshot().continuationWindowActive) {
+                    session_.dismissContinuationWindow();
+                } else if (!session_.isActive() && !rampTestTracker_.active()) {
                     controller_.submitSpeedTarget(1.0f, cmdNowMs);
                 }
                 break;

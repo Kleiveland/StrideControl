@@ -86,6 +86,10 @@ bool WorkoutSession::begin(const WorkoutSessionConfig& config) {
     beltHasStoppedSinceSuspend_ = false;
     csafeLeftInUseSinceSuspend_ = false;
     beltSeenMovingSinceStart_ = false;
+    autoSuspendedOnLowSpeed_ = false;
+    quickStartCountdownGuardActive_ = false;
+    quickStartCountdownGuardStartMs_ = 0;
+    lastCsafeQualifiedState_ = CsafeMachineState::Unknown;
     desiredGuiUserId_ = 0;
     desiredGuiIsManual_ = false;
     sessionGeneration_ = 0;
@@ -123,6 +127,10 @@ void WorkoutSession::end() {
     beltHasStoppedSinceSuspend_ = false;
     csafeLeftInUseSinceSuspend_ = false;
     beltSeenMovingSinceStart_ = false;
+    autoSuspendedOnLowSpeed_ = false;
+    quickStartCountdownGuardActive_ = false;
+    quickStartCountdownGuardStartMs_ = 0;
+    lastCsafeQualifiedState_ = CsafeMachineState::Unknown;
     desiredGuiUserId_ = 0;
     desiredGuiIsManual_ = false;
 }
@@ -205,6 +213,10 @@ bool WorkoutSession::armWorkout(const ExpandedWorkout* workout, uint32_t nowMs, 
     beltHasStoppedSinceSuspend_ = false;
     csafeLeftInUseSinceSuspend_ = false;
     beltSeenMovingSinceStart_ = false;
+    autoSuspendedOnLowSpeed_ = false;
+    quickStartCountdownGuardActive_ = false;
+    quickStartCountdownGuardStartMs_ = 0;
+    lastCsafeQualifiedState_ = CsafeMachineState::Unknown;
 
     pendingShiftPrompt_ = false;
     netWorkSpeedDeltaKmh_ = 0.0f;
@@ -344,6 +356,10 @@ bool WorkoutSession::startFreeRun(uint32_t nowMs, uint8_t userId) {
     beltHasStoppedSinceSuspend_ = false;
     csafeLeftInUseSinceSuspend_ = false;
     beltSeenMovingSinceStart_ = false;
+    autoSuspendedOnLowSpeed_ = false;
+    quickStartCountdownGuardActive_ = false;
+    quickStartCountdownGuardStartMs_ = 0;
+    lastCsafeQualifiedState_ = CsafeMachineState::Unknown;
 
     snapshot_.armedUserId = userId;
     snapshot_.sessionGeneration = sessionGeneration_;
@@ -689,6 +705,22 @@ void WorkoutSession::registerPhysicalStop(uint32_t nowMs) {
     }
 }
 
+bool WorkoutSession::dismissContinuationWindow() {
+    if (!initialized_ || !snapshot_.continuationWindowActive) {
+        return false;
+    }
+    continuationWindowStartedMs_ = 0;
+    snapshot_.continuationWindowActive = false;
+    snapshot_.continuationWindowRemainingMs = 0;
+    // Match 1x Stop state in GUI and stop count, while keeping restartReissuePending_
+    // so the next physical Quick Start still reissues the step's target speed/incline.
+    if (physicalStopCount_ >= 2) {
+        physicalStopCount_ = 1;
+        snapshot_.physicalStopCount = 1;
+    }
+    return true;
+}
+
 void WorkoutSession::registerEmergencyStop(uint32_t nowMs) {
     isEmergencyStopped_ = true;
     wasEmergencyStopped_ = true;
@@ -822,9 +854,48 @@ void WorkoutSession::update(
                                 applicationSnapshot.speed.signalPresent &&
                                 applicationSnapshot.speed.status != SpeedSensorStatus::HardwareError &&
                                 applicationSnapshot.speed.status != SpeedSensorStatus::Uninitialized;
+    const CsafeMachineState csafeState = csafeValid
+        ? applicationSnapshot.csafe.qualifiedState
+        : CsafeMachineState::Unknown;
+
+    // Guard against T610's 3-2-1 Quick Start countdown when the belt is still coasting
+    // from a recent stop: residual signalPresent/beltMoving would otherwise fire startTrigger
+    // immediately after IN_USE and inject commands directly into the 3-2-1 countdown beeps.
+    if (!csafeValid ||
+        csafeState == CsafeMachineState::Ready ||
+        csafeState == CsafeMachineState::Paused) {
+        quickStartCountdownGuardActive_ = false;
+        quickStartCountdownGuardStartMs_ = 0;
+    } else if (csafeState == CsafeMachineState::Starting) {
+        if (lastCsafeQualifiedState_ != CsafeMachineState::Starting) {
+            if (beltMoving || signalDetected) {
+                quickStartCountdownGuardActive_ = true;
+                quickStartCountdownGuardStartMs_ = nowMs;
+            } else {
+                quickStartCountdownGuardActive_ = false;
+                quickStartCountdownGuardStartMs_ = 0;
+            }
+        }
+    } else if (csafeState == CsafeMachineState::InUse &&
+               lastCsafeQualifiedState_ == CsafeMachineState::Ready) {
+        if (beltMoving || signalDetected) {
+            quickStartCountdownGuardActive_ = true;
+            quickStartCountdownGuardStartMs_ = nowMs;
+        }
+    }
+    lastCsafeQualifiedState_ = csafeState;
+
+    if (quickStartCountdownGuardActive_ &&
+        static_cast<uint32_t>(nowMs - quickStartCountdownGuardStartMs_) >= kQuickStartCountdownGuardMs) {
+        quickStartCountdownGuardActive_ = false;
+        quickStartCountdownGuardStartMs_ = 0;
+    }
+
     // Start/resume trigger: CSAFE IN_USE + first real tachometer pulse (past T610's 3-2-1 countdown,
     // without waiting 10-11 s for 3 full intervals of measurementValid).
-    const bool startTrigger = csafeInUse && (beltMoving || signalDetected);
+    const bool startTrigger = !quickStartCountdownGuardActive_ &&
+                              csafeInUse &&
+                              (beltMoving || signalDetected);
 
     const double currentRunnerDist = applicationSnapshot.runner.validatedDistanceKm;
     double distDelta = 0.0;
@@ -861,15 +932,21 @@ void WorkoutSession::update(
         return;
     }
 
-    // 2. Suspended state -> Resume on CSAFE IN_USE + first belt pulse (after leaving IN_USE)
+    // 2. Suspended state -> Resume on CSAFE IN_USE + first belt pulse (after leaving IN_USE),
+    //    or immediately on qualified beltMoving if auto-suspended due to low speed while IN_USE.
     if (snapshot_.state == WorkoutSessionState::Suspended) {
         if (!beltMoving) {
             beltHasStoppedSinceSuspend_ = true;
         }
         if (!csafeInUse) {
             csafeLeftInUseSinceSuspend_ = true;
+            autoSuspendedOnLowSpeed_ = false;
         }
-        if (startTrigger && csafeLeftInUseSinceSuspend_ && !isEmergencyStopped_) {
+        const bool canResume = !isEmergencyStopped_ && (
+            (startTrigger && csafeLeftInUseSinceSuspend_) ||
+            (autoSuspendedOnLowSpeed_ && !quickStartCountdownGuardActive_ && csafeInUse && beltMoving)
+        );
+        if (canResume) {
             const bool switchFreeRunUser =
                 desiredGuiIsManual_ &&
                 snapshot_.workoutId == kFreeRunWorkoutId &&
@@ -883,6 +960,7 @@ void WorkoutSession::update(
                 snapshot_.physicalStopCount = 0;
                 snapshot_.continuationWindowActive = false;
                 snapshot_.continuationWindowRemainingMs = 0;
+                autoSuspendedOnLowSpeed_ = false;
                 resume(nowMs);
             }
         }
@@ -934,6 +1012,7 @@ void WorkoutSession::update(
                 if ((nowMs - lowSpeedStartMs_) >= suspendDebounceMs) {
                     lowSpeedDebounceActive_ = false;
                     suspend(nowMs);
+                    autoSuspendedOnLowSpeed_ = true;
                     return;
                 }
             }
@@ -1108,6 +1187,7 @@ bool WorkoutSession::suspend(uint32_t nowMs) {
     beltHasStoppedSinceSuspend_ = false;
     csafeLeftInUseSinceSuspend_ = false;
     beltSeenMovingSinceStart_ = false;
+    autoSuspendedOnLowSpeed_ = false;
     lastUpdateTimestampMs_ = nowMs;
     lowSpeedDebounceActive_ = false;
     clearPendingCommandIntent();
@@ -1124,6 +1204,7 @@ bool WorkoutSession::resume(uint32_t nowMs) {
     lastUpdateTimestampMs_ = nowMs; // Freezes out paused time
     lowSpeedDebounceActive_ = false;
     beltSeenMovingSinceStart_ = false;
+    autoSuspendedOnLowSpeed_ = false;
 
     if (snapshot_.currentStep.role == StepRole::WORK) {
         // Extend this drag's target duration by the estimated time needed to ramp back up to

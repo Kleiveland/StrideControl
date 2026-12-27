@@ -105,7 +105,9 @@ public:
         report.hasActiveUser = telem.sessionSnapshot.hasActiveUser;
         report.currentRole = telem.sessionSnapshot.currentRole;
         report.hasUpcomingDragStep = telem.sessionSnapshot.hasUpcomingDragStep;
-        report.stepTargetSpeedKmh = telem.sessionSnapshot.hasSpeedTarget ? telem.sessionSnapshot.currentStep.targetSpeedKmh : 0.0f;
+        report.stepTargetSpeedKmh = (telem.sessionSnapshot.currentStep.speedMode == stridecontrol::SpeedMode::FIXED)
+            ? telem.sessionSnapshot.currentStep.targetSpeedKmh
+            : 0.0f;
         report.stepSetIncline = telem.sessionSnapshot.currentStep.setIncline;
         report.avgHeartRateBpm = telem.sessionSnapshot.avgHeartRateBpm;
         report.maxHeartRateBpm = telem.sessionSnapshot.maxHeartRateBpm;
@@ -231,6 +233,8 @@ public:
         report.targetInclinePct = sessSnap.hasInclineTarget ? static_cast<float>(sessSnap.targetInclinePct) : staged.inclinePct;
         report.hasSpeedTarget = sessSnap.hasSpeedTarget;
         report.hasInclineTarget = sessSnap.hasInclineTarget;
+        report.speedAdjustState = systemManager_.getControlRuntime().getSpeedManualAdjustState(snap.timestampMs);
+        report.inclineAdjustState = systemManager_.getControlRuntime().getInclineManualAdjustState(snap.timestampMs);
         {
             float reqSpd = 0.0f, reqInc = 0.0f; bool reqSpdActive = false, reqIncActive = false;
             systemManager_.getControlRuntime().getRequestedTargets(reqSpd, reqSpdActive, reqInc, reqIncActive);
@@ -271,7 +275,9 @@ public:
         report.hasActiveUser = sessSnap.hasActiveUser;
         report.currentRole = sessSnap.currentRole;
         report.hasUpcomingDragStep = sessSnap.hasUpcomingDragStep;
-        report.stepTargetSpeedKmh = sessSnap.hasSpeedTarget ? sessSnap.currentStep.targetSpeedKmh : 0.0f;
+        report.stepTargetSpeedKmh = (sessSnap.currentStep.speedMode == stridecontrol::SpeedMode::FIXED)
+            ? sessSnap.currentStep.targetSpeedKmh
+            : 0.0f;
         report.stepSetIncline = sessSnap.currentStep.setIncline;
         report.avgHeartRateBpm = sessSnap.avgHeartRateBpm;
         report.maxHeartRateBpm = sessSnap.maxHeartRateBpm;

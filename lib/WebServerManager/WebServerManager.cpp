@@ -440,6 +440,8 @@ void WebServerManager::registerRoutes() {
         doc["targetInclinePct"] = report.targetInclinePct;
         doc["hasSpeedTarget"] = report.hasSpeedTarget;
         doc["hasInclineTarget"] = report.hasInclineTarget;
+        doc["speedAdjustState"] = (report.speedAdjustState != nullptr) ? report.speedAdjustState : "idle";
+        doc["inclineAdjustState"] = (report.inclineAdjustState != nullptr) ? report.inclineAdjustState : "idle";
         doc["droppedEvents"] = report.droppedEventsCount;
 
         // Physical macro-button observation (Proposal B)

@@ -30,6 +30,8 @@ struct TelemetryReport {
     float targetInclinePct = 0.0f;
     bool hasSpeedTarget = false;
     bool hasInclineTarget = false;
+    const char* speedAdjustState = "idle";
+    const char* inclineAdjustState = "idle";
     float runnerSpeedKmh = 0.0f;
     float runnerCadenceSpm = 0.0f;
     bool runnerCadenceValid = false;

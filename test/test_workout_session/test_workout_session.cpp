@@ -1591,6 +1591,61 @@ void test_task3_shift_prompt_clears_when_returned_to_planned() {
     TEST_ASSERT_FALSE(session.getSnapshot().speedAdjustmentPromptActive);
 }
 
+void test_coasting_quickstart_waits_for_countdown_guard() {
+    WorkoutSession session;
+    session.begin();
+    ExpandedWorkout ew = createTestExpandedWorkout();
+    session.armWorkout(&ew, 1000);
+
+    // Start running
+    session.update(makeAppSnapshot(4.0f, 0.0, true, CsafeMachineState::InUse), 1000);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
+
+    // 2x Stop while belt is still coasting
+    session.registerPhysicalStop(2000);
+    session.update(makeAppSnapshot(2.0f, 0.0, true, CsafeMachineState::Paused), 2100);
+    session.registerPhysicalStop(2500);
+    session.update(makeAppSnapshot(1.5f, 0.0, true, CsafeMachineState::Ready), 2600);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Suspended, session.getSnapshot().state);
+
+    // Quick Start pressed while residual coast-down speed is still present -> STARTING arms 4.5s guard
+    session.update(makeAppSnapshot(1.0f, 0.0, true, CsafeMachineState::Starting), 3000);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Suspended, session.getSnapshot().state);
+
+    // IN_USE during 3-2-1 countdown must NOT resume yet
+    session.update(makeAppSnapshot(1.0f, 0.0, true, CsafeMachineState::InUse), 4000);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Suspended, session.getSnapshot().state);
+    session.update(makeAppSnapshot(1.0f, 0.0, true, CsafeMachineState::InUse), 7499);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Suspended, session.getSnapshot().state);
+
+    // After 4500ms guard expires, session resumes and reissues target
+    session.update(makeAppSnapshot(1.0f, 0.0, true, CsafeMachineState::InUse), 7500);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
+    TEST_ASSERT_TRUE(session.getPendingCommandIntent().hasSpeedTarget);
+    TEST_ASSERT_TRUE(session.getPendingCommandIntent().forceReissue);
+}
+
+void test_auto_suspend_low_speed_resumes_without_leaving_inuse() {
+    WorkoutSession session;
+    session.begin();
+    ExpandedWorkout ew = createTestExpandedWorkout();
+    session.armWorkout(&ew, 1000);
+
+    // Running with valid speed >= 0.5 km/h
+    session.update(makeAppSnapshot(4.0f, 0.0, true, CsafeMachineState::InUse), 1000);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
+
+    // Belt speed drops to 0 while CSAFE stays IN_USE -> auto-suspend after 1000ms debounce
+    session.update(makeAppSnapshot(0.0f, 0.0, true, CsafeMachineState::InUse), 2000);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
+    session.update(makeAppSnapshot(0.0f, 0.0, true, CsafeMachineState::InUse), 3100);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Suspended, session.getSnapshot().state);
+
+    // Belt resumes moving >= 0.5 km/h without ever leaving IN_USE -> must resume cleanly
+    session.update(makeAppSnapshot(1.2f, 0.0, true, CsafeMachineState::InUse), 4000);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
+}
+
 void run_all_workout_session_tests() {
     UNITY_BEGIN();
     RUN_TEST(test_session_reject_null_or_empty);
@@ -1643,6 +1698,8 @@ void run_all_workout_session_tests() {
     RUN_TEST(test_task3_freerun_resume_and_no_overwrite_of_structured_workout);
     RUN_TEST(test_task3_continuation_window_uint32_wraparound);
     RUN_TEST(test_task3_shift_prompt_clears_when_returned_to_planned);
+    RUN_TEST(test_coasting_quickstart_waits_for_countdown_guard);
+    RUN_TEST(test_auto_suspend_low_speed_resumes_without_leaving_inuse);
     UNITY_END();
 }
 

@@ -180,6 +180,7 @@ public:
 
     static constexpr uint32_t kHoldThresholdMs = 650;           // Speed hold threshold (~650 ms)
     static constexpr uint32_t kInclineHoldThresholdMs = 500;    // Incline hold threshold (~500 ms repeat start)
+    static constexpr uint32_t kHoldUiFeedbackMs = 280;          // Early UI feedback while holding (> normal tap)
     static constexpr uint32_t kSameButtonRefractoryMs = 80;     // Debounce gap for split O1/O2 presses (30-58 ms observed)
     static constexpr uint32_t kInclineChatterGapMs = 100;       // Only tight <100 ms gaps count as hold-chatter (taps are >=120 ms)
     static constexpr uint32_t kMaxHoldDurationMs = 15000;       // Watchdog if Released is lost
@@ -202,6 +203,28 @@ public:
     bool isInclineManualAdjusting() const {
         return inclineHold_.phase == ManualAdjustPhase::Holding ||
                inclineHold_.phase == ManualAdjustPhase::Settling;
+    }
+    const char* getSpeedManualAdjustState(uint32_t nowMs) const {
+        if (speedHold_.phase == ManualAdjustPhase::Holding ||
+            (speedHold_.phase == ManualAdjustPhase::Pressed &&
+             static_cast<uint32_t>(nowMs - speedHold_.pressedMs) >= kHoldUiFeedbackMs)) {
+            return speedHold_.isPlus ? "holding_up" : "holding_down";
+        }
+        if (speedHold_.phase == ManualAdjustPhase::Settling) {
+            return "settling";
+        }
+        return "idle";
+    }
+    const char* getInclineManualAdjustState(uint32_t nowMs) const {
+        if (inclineHold_.phase == ManualAdjustPhase::Holding ||
+            (inclineHold_.phase == ManualAdjustPhase::Pressed &&
+             static_cast<uint32_t>(nowMs - inclineHold_.pressedMs) >= kHoldUiFeedbackMs)) {
+            return inclineHold_.isPlus ? "holding_up" : "holding_down";
+        }
+        if (inclineHold_.phase == ManualAdjustPhase::Settling) {
+            return "settling";
+        }
+        return "idle";
     }
 
     // Timing and task constants

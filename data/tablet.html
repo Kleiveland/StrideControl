@@ -45,6 +45,7 @@ input{font:inherit;color:inherit}
 .rowk .n{font-weight:700;letter-spacing:-.01em;line-height:1}
 .rowk .u{font-size:24px;color:var(--mut)}
 .rowk .s{font-size:22px;color:var(--mut)}
+.rowk .s.adj{color:var(--red)!important;font-weight:700}
 @keyframes blk{0%,49%{color:var(--red)}50%,100%{color:inherit}}
 .ph{stroke:var(--ink)}.bl{fill:var(--ink);stroke:#fff;stroke-width:1}.sl{stroke:var(--ink)}
 .erow .a i{outline:1px solid #fff}
@@ -2318,6 +2319,13 @@ function beltRunning() {
   return ms === 'IN_USE' || ms === 'STARTING';
 }
 
+function manualAdjustText(st, noun) {
+  if (st === 'holding_up') return '\u25B2 Justerer ' + noun;
+  if (st === 'holding_down') return '\u25BC Justerer ' + noun;
+  if (st === 'settling') return 'Justerer ' + noun + '\u2026';
+  return '';
+}
+
 function liveSpeedDisplay(spd, isPaused) {
   if (isPaused || !isFiniteNumber(spd)) {
     return { text: state.showPace ? '–:––' : '--', unit: speedUnitLabel(), autoKmh: false };
@@ -2380,8 +2388,11 @@ function updMan() {
     (T.hasSpeedTarget === true || sess.hasSpeedTarget === true) &&
     isFiniteNumber(T.targetSpeedKmh) &&
     T.targetSpeedKmh >= 0.5;
-  const dispSpd = hasTgtS ? T.targetSpeedKmh : spd;
+  const manAdjTextS = belt ? manualAdjustText(T.speedAdjustState, 'fart') : '';
+  const manAdjS = !!manAdjTextS;
+  const dispSpd = hasTgtS && !manAdjS ? T.targetSpeedKmh : spd;
   const adjS =
+    !manAdjS &&
     belt &&
     hasTgtS &&
     isFiniteNumber(spd) &&
@@ -2391,19 +2402,25 @@ function updMan() {
   setText('m-fu', mSpdDisp.unit);
   byId('m-fart').classList.toggle('chg', !!adjS);
   updatePresenceDot('m-pdot', T, spd);
+  byId('m-fsub').classList.toggle('adj', manAdjS);
   setText(
     'm-fsub',
-    adjS
-      ? 'Målt ' + formatSpeed(spd) + ' ' + speedUnitLabel()
-      : !mSpdDisp.autoKmh && isFiniteNumber(dispSpd) && dispSpd >= 0.5 && !ready
-        ? formatSpeedAlternate(dispSpd)
-        : ''
+    manAdjS
+      ? manAdjTextS
+      : adjS
+        ? 'Målt ' + formatSpeed(spd) + ' ' + speedUnitLabel()
+        : !mSpdDisp.autoKmh && isFiniteNumber(dispSpd) && dispSpd >= 0.5 && !ready
+          ? formatSpeedAlternate(dispSpd)
+          : ''
   );
   const hasTgtI =
     (T.hasInclineTarget === true || sess.hasInclineTarget === true) &&
     isFiniteNumber(T.targetInclinePct);
-  const dispInc = hasTgtI ? T.targetInclinePct : inc;
+  const manAdjTextI = belt ? manualAdjustText(T.inclineAdjustState, 'stigning') : '';
+  const manAdjI = !!manAdjTextI;
+  const dispInc = hasTgtI && !manAdjI ? T.targetInclinePct : inc;
   const adjI =
+    !manAdjI &&
     belt &&
     hasTgtI &&
     isFiniteNumber(inc) &&
@@ -2412,7 +2429,8 @@ function updMan() {
     Math.abs(T.targetInclinePct - inc) > 0.1;
   setText('m-inc', isFiniteNumber(dispInc) ? formatIntOrDecimal(Math.round(dispInc * 10) / 10) : '--');
   byId('m-inc').classList.toggle('chg', !!adjI);
-  setText('m-isub', adjI ? 'Målt ' + formatIntOrDecimal(Math.round(inc * 10) / 10) + ' %' : '');
+  byId('m-isub').classList.toggle('adj', manAdjI);
+  setText('m-isub', manAdjI ? manAdjTextI : adjI ? 'Målt ' + formatIntOrDecimal(Math.round(inc * 10) / 10) + ' %' : '');
   const hr = live && T.heartRate && T.heartRate.valid && T.heartRate.bpm > 0 ? String(T.heartRate.bpm) : '--';
   const hrLive = !!(T.heartRate && (T.heartRate.connected === true || T.heartRate.valid === true));
   const showHr = live && (sess.heartRateEverValid === true || hrLive);
@@ -2932,8 +2950,11 @@ function updRun(force) {
     (T.hasSpeedTarget === true || sess.hasSpeedTarget === true) &&
     isFiniteNumber(T.targetSpeedKmh) &&
     T.targetSpeedKmh >= 0.5;
-  const dispSpd = hasTgtS ? T.targetSpeedKmh : spd;
+  const manAdjTextS = !paused ? manualAdjustText(T.speedAdjustState, 'fart') : '';
+  const manAdjS = !!manAdjTextS;
+  const dispSpd = hasTgtS && !manAdjS ? T.targetSpeedKmh : spd;
   const adjS =
+    !manAdjS &&
     hasTgtS &&
     isFiniteNumber(spd) &&
     Math.abs(T.targetSpeedKmh - spd) > 0.5 &&
@@ -2943,20 +2964,26 @@ function updRun(force) {
   setText('r-fu', rSpdDisp.unit);
   byId('r-fart').classList.toggle('chg', !!adjS);
   updatePresenceDot('r-pdot', T, paused ? 0 : spd);
+  byId('r-fsub').classList.toggle('adj', manAdjS);
   setText(
     'r-fsub',
-    adjS
-      ? 'Målt ' + formatSpeed(spd) + ' ' + speedUnitLabel()
-      : !rSpdDisp.autoKmh && isFiniteNumber(dispSpd) && dispSpd >= 0.5 && !paused
-        ? formatSpeedAlternate(dispSpd)
-        : ''
+    manAdjS
+      ? manAdjTextS
+      : adjS
+        ? 'Målt ' + formatSpeed(spd) + ' ' + speedUnitLabel()
+        : !rSpdDisp.autoKmh && isFiniteNumber(dispSpd) && dispSpd >= 0.5 && !paused
+          ? formatSpeedAlternate(dispSpd)
+          : ''
   );
   const hasTgtI =
     live &&
     (T.hasInclineTarget === true || sess.hasInclineTarget === true) &&
     isFiniteNumber(T.targetInclinePct);
-  const dispInc = hasTgtI ? T.targetInclinePct : inc;
+  const manAdjTextI = !paused ? manualAdjustText(T.inclineAdjustState, 'stigning') : '';
+  const manAdjI = !!manAdjTextI;
+  const dispInc = hasTgtI && !manAdjI ? T.targetInclinePct : inc;
   const adjI =
+    !manAdjI &&
     hasTgtI &&
     isFiniteNumber(inc) &&
     T.incline &&
@@ -2965,7 +2992,8 @@ function updRun(force) {
     !paused;
   setText('r-inc', isFiniteNumber(dispInc) ? formatIntOrDecimal(Math.round(dispInc * 10) / 10) : '--');
   byId('r-inc').classList.toggle('chg', !!adjI);
-  setText('r-isub', adjI ? 'Målt ' + formatIntOrDecimal(Math.round(inc * 10) / 10) + ' %' : '');
+  byId('r-isub').classList.toggle('adj', manAdjI);
+  setText('r-isub', manAdjI ? manAdjTextI : adjI ? 'Målt ' + formatIntOrDecimal(Math.round(inc * 10) / 10) + ' %' : '');
   setVisible('r-pr', live && (sess.heartRateEverValid === true || !!(T.heartRate && (T.heartRate.connected === true || T.heartRate.valid === true))), 'flex');
   setText('r-puls', live && T.heartRate && T.heartRate.valid && T.heartRate.bpm > 0 ? String(T.heartRate.bpm) : '--');
   const climb = sess.totalElevationMeters;
