@@ -125,7 +125,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 | Post-CLR pause | $300\text{ ms}$ | Sync / IDLE / Phase WD | $30 / 30 / 35\text{ ms}$ |
 | `X4` switch hold / pause | $80 / 80\text{ ms}$ | `O2`/MUTE / `O2`-to-`X4` | $50\ \mu\text{s}$ / $150\text{ ms}$ |
 
-* **Buzzer ACK:** Requires a newer sequence with `event.startUs >= pressStartUs` and a single normal segment (`NORMAL_SINGLE`).
+* **Buzzer ACK & Closed-Loop Hold:** Requires a newer sequence with `event.startUs >= pressStartUs` and a single normal segment (`NORMAL_SINGLE`). `PHASE_A` buttons (`InstantIncline`, `1, 4, 5, 7, 8`) preload during `IDLE` from scan cycle #1 (`instantHoldMs = 90 ms`). `pressOwned()` releases once the buzzer ISR sees tone start (after ≥35 ms debounce) or caps at `holdMs + 60 ms` (≤180 ms, well below 500 ms repeat).
 * **Retry Policy:** Only an unambiguous `NO_RESPONSE` permits one direct retry. `NORMAL_LONG` ($> 110\text{ ms}$), `MERGED_MULTI`, `DISTINCT_MULTI`, `EDGE_LOSS`, or `INVALID` trigger **CLR recovery**: stop sequence $\rightarrow$ send `CLR` once $\rightarrow$ verify `NORMAL_SINGLE` ($\approx 100.7\text{ ms}$) $\rightarrow$ restart full sequence. If CLR fails, abort and return `CLEAR_FAILED`. Never send `Enter` after an unverified sequence.
 
 ### 2.5 Command Execution Paths
@@ -155,7 +155,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 
 * **Hardware:** Deck-mounted `LSM6DSOX` (I2C `0x6A`, `WHO_AM_I = 0x6C`) via `LTC4311` over shielded Cat6. Direct register readout (`0x1E`, `0x22..0x2D`) is used instead of FIFO. `begin()` retries up to 3x ($50\text{ ms}$ spacing).
 * **Axis Mapping:** `longitudinal = +X`, `lateral = +Z`, `vertical = +Y`. Deck angle: $\text{atan2}(-\text{longG}, \text{vertG})$.
-* **Runner Presence:** `RunnerDynamics` classifies `RunningOnBelt`, `OnSideRails`, and `NotPresent`. Tuned thresholds: `minimumImpactThresholdG = 0.012 g`, `noiseMultiplier = 2.5`, `maximumStepIntervalMs = 2200 ms`, `activeRunnerTimeoutMs = 2600 ms`, `sideRailResumeTimeoutMs = 6000 ms`, `maximumActiveStepVariationPct = 35%`. When on side rails, FTMS/RSC speed is forced to zero and validated distance pauses.
+* **Runner Presence:** `RunnerDynamics` classifies `RunningOnBelt`, `OnSideRails`, and `NotPresent`. Uses a 15 Hz 1st-order low-pass filter (`lowPassCutoffHz = 15.0f`) against motor/roller noise and an activity-gated noise floor (freezes upward adaptation while `Active`/`Candidate` so deck resonance cannot blind step detection at 16+ km/h). Tuned thresholds: `minimumImpactThresholdG = 0.012 g`, `noiseMultiplier = 2.5`, `maximumStepIntervalMs = 2200 ms`, `activeRunnerTimeoutMs = 2600 ms`, `sideRailResumeTimeoutMs = 6000 ms`, `maximumActiveStepVariationPct = 35%`. When on side rails, FTMS/RSC speed is forced to zero and validated distance pauses.
 
 ### 3.4 Speed Calibration & Automatic Learning (`SpeedCalibration`)
 
@@ -181,7 +181,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 
 ### 4.3 Bluetooth FTMS & RSC (`BleManager`)
 
-* **Stack:** NimBLE-Arduino on Core 0 (dual-role HR central + FTMS/RSC peripheral servers, $4\text{ Hz}$ / $250\text{ ms}$ target cadence).
+* **Stack:** NimBLE-Arduino on Core 0 (dual-role HR central + FTMS/RSC peripheral servers, $4\text{ Hz}$ / $250\text{ ms}$ target cadence). `HeartRateClient` re-subscribes `0x2A37` CCCD (`0x2902`) on `onAuthenticationComplete` (`BLE_GAP_EVENT_ENC_CHANGE`) because Polar Verity Sense v3+ initiates SMP encryption ~1.5 s after connect and resets unencrypted subscriptions.
 * **Units:** FTMS speed $0.01\text{ km/h}$, incline $0.1\%$; RSC speed $1/256\text{ m/s}$. Advertised max speed uses calibrated maximum achievable speed.
 * **Data Sources:** Speed, cadence, walking/running state, and distance $\leftarrow$ `RunnerDynamics`; Incline/ramp angle $\leftarrow$ `InclineSensor`; Heart rate (only when valid) $\leftarrow$ `HeartRateClient`. Optional fields without an authoritative source are omitted.
 
@@ -253,5 +253,5 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
 * **T610 `14.4%` E6 / Pulse Count Observation:** Physical keypad step to `15%` stopped with `E6` at `14.4%` (cleared by power-cycle homing). Also observed `movementPulseCount = 3449 / 3273 / 3056` across `0→5→10→14.4%` with high `rejectedPulseCount` while belt was `IN_USE`.
 
 > **Completed (2026-12-27):**
-> * **IMU vs. Physical Incline (`InclineVerifier`):** Physically validated on T610: `0.0%` (`-0.001°`), `5.0%` (`+3.084°` vs `2.862°`, `+0.221°`), `10.0%` (`+5.923°` vs `5.711°`, `+0.212°`), `14.4%` (`+8.408°` vs `8.194°`, `+0.214°`). Linearity `±0.005°` across `5.0–14.4%`. `InclineVerifierConfig` thresholds (`0.35°` / `0.90°`) confirmed.
-> * **Incline `POSITION_LIMIT_REACHED`, Level-Guarded `READY` Homing & Stationary IMU Fusion:** Expired stale `QuickStart` `DOWN` hints after `3.0 s` stationary, cleared direction on `confirmHomedAtZero()`, gated `READY` homing on level IMU angle (`-3.5°..+1.5°`), and added stationary ZUPT IMU tilt recovery (`1.5 s`, `var <= 0.02 deg²`).
+> * **IMU vs. Physical Incline (`InclineVerifier`):** Physically validated on T610: `0.0%` (`-0.001°`), `5.0%` (`+3.084°` vs `2.862°`, `+0.221°`), `10.0%` (`+5.923°` vs `5.711°`, `+0.212°`), `14.4%` (`+8.408°` vs `8.194°`, `+0.214°`), and `15.0%` (`+8.565°` vs `8.531°`, `+0.034°`, no `E6`). `InclineVerifierConfig` thresholds (`0.35°` / `0.90°`) confirmed.
+> * **Incline `POSITION_LIMIT_REACHED`, Level-Guarded `READY` Homing & Stationary IMU Fusion:** Expired stale `QuickStart` `DOWN` hints after `3.0 s` stationary, cleared direction on `confirmHomedAtZero()`, gated `READY` homing on level IMU angle (`-3.5°..+1.5°`), and added stationary ZUPT IMU tilt recovery (`1.5 s`, `var <= 0.02 deg²`). Verified live: `[InclineFusion]` auto-corrected `15.0% → 14.1%` at physical `14.0%`, and `15.0%` settled cleanly with `positionTrusted = true`.
