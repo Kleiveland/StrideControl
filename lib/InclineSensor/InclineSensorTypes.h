@@ -4,8 +4,8 @@
 namespace stridecontrol {
 
 struct InclineCalibration {
-  float pulsesPerPercentUp = 574.1f;
-  float pulsesPerPercentDown = 575.0f;
+  float pulsesPerPercentUp = 649.2f;
+  float pulsesPerPercentDown = 657.8f;
 };
 
 enum class InclineDirection : uint8_t {

@@ -148,7 +148,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 
 * **Signal:** Pin 11 ($4.68\text{ V}$ idle, $\approx 394\text{ Hz}$ moving).
 * **Filtering:** `CHANGE` ISR requiring both HIGH and LOW half-periods $\ge 200\ \mu\text{s}$ (with latched `lastLowValid`). Qualification: `movementStartWindowMs = 80 ms`, `movementStopTimeoutMs = 150 ms`.
-* **Calibration:** `pulsesPerPercentUp = 574.1f`, `pulsesPerPercentDown = 575.0f`.
+* **Calibration:** `pulsesPerPercentUp = 649.2f` (measured `0→15% = 9738` pulses), `pulsesPerPercentDown = 657.8f` (measured `15→0% = 9867` pulses).
 * **Direction, Homing & Stationary IMU Fusion:** Physical `Up`/`Down` direction is derived independently from IMU deck angle delta ($\pm 0.18^\circ$ stationary, $\pm 0.35^\circ$ under vibration); stale command direction hints expire after $3.0\text{ s}$ stationary. `READY` auto-homing requires a level deck ($-3.5^\circ$ to $+1.5^\circ$) so power-cycles at non-zero incline cannot corrupt `zeroAngleDeg`. When stationary and calm ($\text{var} \le 0.02\text{ deg}^2$ for $1.5\text{ s}$), ZUPT IMU tilt fusion (`restorePosition`) recovers trusted incline if pulse trust is lost or drifts $\ge 1.2\%$.
 
 ### 3.3 IMU & Runner Presence (`ImuInterface`, `RunnerDynamics`)

@@ -591,6 +591,7 @@ bool ApplicationOrchestrator::executePipelineStep(const ApplicationTickContext& 
             imuNow.dataValid &&
             imuNow.deckAngleValid &&
             imuNow.angleVarianceDeg2 <= 0.02f &&
+            imuNow.zeroAngleDeg != 0.0f &&
             imuNow.zeroAngleDeg >= -3.5f &&
             imuNow.zeroAngleDeg <= 1.5f;
 
