@@ -3340,11 +3340,9 @@ function histImage() {
   if (!e) return;
   const CW = 1080,
     CH = 1350,
-    M = 64,
-    UW = CW - M * 2,
     c = document.createElement('canvas'),
     g = c.getContext('2d'),
-    F = '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+    F = 'Roboto,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif';
   c.width = CW;
   c.height = CH;
 
@@ -3358,27 +3356,26 @@ function histImage() {
     const s0 = Math.max(0, Math.round(sec || 0));
     return Math.floor(s0 / 60) + ':' + pad2(s0 % 60);
   };
-  const MONTHS = ['januar', 'februar', 'mars', 'april', 'mai', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'desember'];
-  const fmtDate = (ts) => {
-    const d = new Date(ts || Date.now());
-    return d.getDate() + '. ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear();
-  };
-  const roundRectPath = (x, y, w, h, r) => {
-    const rr = Math.min(r, w / 2, h / 2);
-    g.beginPath();
-    g.moveTo(x + rr, y);
-    g.arcTo(x + w, y, x + w, y + h, rr);
-    g.arcTo(x + w, y + h, x, y + h, rr);
-    g.arcTo(x, y + h, x, y, rr);
-    g.arcTo(x, y, x + w, y, rr);
-    g.closePath();
+  const wAvg = (arr, fn) => {
+    let sum = 0, wt = 0;
+    arr.forEach((x) => {
+      const v = fn(x);
+      if (v != null && Number.isFinite(v)) {
+        const w = Math.max(1, x.sec || 0);
+        sum += v * w;
+        wt += w;
+      }
+    });
+    return wt > 0 ? sum / wt : null;
   };
 
-  // Solid Intervals.icu-inspired zone palette
-  const COL_Z1 = '#3E95F7';   // Warmup / Cooldown / Manual
-  const COL_Z2 = '#57C466';   // Rest / Series pause
-  const COL_Z5 = '#F4432C';   // Drag / Work
-  const COL_HR = '#FFFFFF';   // Pure white HR line
+  // Solid zone palette (matches new Strava share card design)
+  const COL_Z1 = '#3E95F7'; // Warmup / Cooldown / Manual
+  const COL_Z2 = '#57C466'; // Rest / Pause / Transport
+  const COL_Z5 = '#F4432C'; // Drag / Work
+  const COL_HR = '#FFFFFF'; // Pure white HR curve
+  const COL_SUB = '#D0D0D8';
+  const COL_GRID = '#2A2A30';
 
   const s = e.summary || {},
     rawLaps = Array.isArray(e.laps) ? e.laps : [],
@@ -3387,6 +3384,7 @@ function histImage() {
   const hasHr = hrPts.length >= 2 || s.avgHr > 0;
   const hasDrags = rawLaps.some((l) => l && l[1] === 'd');
   const isManual = e.mode === 'manual' || rawLaps.length <= 1 || !hasDrags;
+  const showBars = !isManual;
 
   // Build timed laps
   let tCursor = 0;
@@ -3409,6 +3407,16 @@ function histImage() {
     };
   });
   const totalSec = Math.max(s.s || 0, tCursor, smp.length ? smp[smp.length - 1][0] : 0, 1);
+
+  // Sample-based HR lookup for a time window [t0, t1]
+  const hrStatsForRange = (t0, t1) => {
+    const pts = hrPts.filter((q) => q[0] >= t0 && q[0] <= t1).map((q) => q[2]);
+    if (!pts.length) return { avg: null, max: null };
+    return {
+      avg: Math.round(pts.reduce((a, b) => a + b, 0) / pts.length),
+      max: Math.round(Math.max.apply(null, pts)),
+    };
+  };
 
   const formatDragBlock = (drags, rests) => {
     const n = drags.length;
@@ -3437,15 +3445,14 @@ function histImage() {
     return { fullLabel: n + ' × ' + shortLabel, shortLabel };
   };
 
-  let title = e.workoutName || 'Økt';
-  const kpis = []; // [{ val, unit, label, sub }]
-  const timelineSegs = [];
+  // Group blocks for intervals / combo workouts
+  const rawBlocks = [];
+  let dragBlocks = [];
+  let allDrags = [];
   let thirdsRow = null;
-  const showBars = !isManual;
 
   if (!isManual) {
     const hasGi = laps.some((l) => l.k === 'd' && l.gi != null && l.gi >= 0);
-    const rawBlocks = [];
     let curDrag = null;
     const flushDrag = () => { if (curDrag) { rawBlocks.push(curDrag); curDrag = null; } };
     const isSimilarDrag = (a, b) => {
@@ -3502,185 +3509,172 @@ function histImage() {
     }
     flushDrag();
 
-    const dragBlocks = rawBlocks.filter((b) => b.type === 'drags');
-    const allDrags = laps.filter((l) => l.k === 'd');
-    const dragSpeeds = allDrags.filter((l) => l.v != null && l.v > 0);
-    const avgDragV = dragSpeeds.length
-      ? dragSpeeds.reduce((a, l) => a + l.v * Math.max(1, l.sec), 0) / dragSpeeds.reduce((a, l) => a + Math.max(1, l.sec), 0)
-      : s.avgKmh || 0;
-    const totalDragSec = allDrags.reduce((a, l) => a + l.sec, 0);
-    const dragIncs = allDrags.filter((l) => l.inc != null);
-    const avgDragInc = dragIncs.length
-      ? dragIncs.reduce((a, l) => a + l.inc * Math.max(1, l.sec), 0) / dragIncs.reduce((a, l) => a + Math.max(1, l.sec), 0)
-      : 0;
-
     rawBlocks.forEach((b) => {
-      if (b.type === 'warmup') timelineSegs.push({ t0: b.t0, t1: b.t1, label: 'Oppvarming', color: COL_Z1 });
-      else if (b.type === 'cooldown') timelineSegs.push({ t0: b.t0, t1: b.t1, label: 'Nedjogg', color: COL_Z1 });
-      else if (b.type === 'transport') {
-        const tv = b.laps.filter((l) => l.v != null && l.v > 0);
-        const av = tv.length ? tv.reduce((a, l) => a + l.v, 0) / tv.length : null;
-        timelineSegs.push({ t0: b.t0, t1: b.t1, label: av ? fmt1(av).replace(',0', '') + ' km/t' : 'Pause', color: COL_Z2 });
-      } else if (b.type === 'drags') {
+      if (b.type === 'drags') {
         const lbl = formatDragBlock(b.drags, b.rests);
+        b.fullLabel = lbl.fullLabel;
         b.shortLabel = lbl.shortLabel;
-        timelineSegs.push({ t0: b.t0, t1: b.t1, label: lbl.fullLabel, color: COL_Z5 });
+      } else if (b.type === 'transport') {
+        const av = wAvg(b.laps, (l) => (l.v > 0 ? l.v : null));
+        b.fullLabel = av ? fmt1(av).replace(',0', '') + ' km/t' : 'Pause';
       }
     });
 
-    if (dragBlocks.length >= 2) {
-      dragBlocks.slice(0, 2).forEach((b) => {
-        const ds = b.drags.filter((l) => l.v != null && l.v > 0);
-        const av = ds.length ? ds.reduce((a, l) => a + l.v * Math.max(1, l.sec), 0) / ds.reduce((a, l) => a + Math.max(1, l.sec), 0) : 0;
-        const bi = b.drags.filter((l) => l.inc != null);
-        const ai = bi.length ? bi.reduce((a, l) => a + l.inc * Math.max(1, l.sec), 0) / bi.reduce((a, l) => a + Math.max(1, l.sec), 0) : 0;
-        kpis.push({ val: fmt1(av), unit: 'km/t', label: 'Snittfart · ' + b.shortLabel, sub: fmtPace(av) + (ai >= 0.5 ? ' · ' + fmt1(ai) + ' %' : '') });
+    dragBlocks = rawBlocks.filter((b) => b.type === 'drags');
+    allDrags = laps.filter((l) => l.k === 'd');
+
+    if (dragBlocks.length <= 1 && allDrags.length >= 15) {
+      const n = allDrags.length, t1 = Math.floor(n / 3), t2 = Math.floor((n * 2) / 3);
+      thirdsRow = [[0, t1], [t1, t2], [t2, n]].map(([a, b]) => {
+        const sl = allDrags.slice(a, b);
+        const av = wAvg(sl, (l) => (l.v > 0 ? l.v : null)) || 0;
+        const hrs = sl.filter((l) => l.hr != null && l.hr > 0).map((l) => l.hr);
+        const ahr = hrs.length ? Math.round(hrs.reduce((acc, v) => acc + v, 0) / hrs.length) : null;
+        return { label: 'Drag ' + (a + 1) + '–' + b, val: fmt1(av), hr: ahr ? 'ca. ' + ahr + ' bpm' : '' };
       });
-    } else if (avgDragInc >= 2.0) {
-      kpis.push({ val: fmt1(avgDragV), unit: 'km/t', label: 'Snittfart på drag', sub: fmtPace(avgDragV) + ' · ' + fmt1(avgDragInc) + ' %' });
-      kpis.push({ val: fmtMS(totalDragSec), unit: '', label: 'Samlet dragtid', sub: s.climbM >= 100 ? Math.round(s.climbM) + ' m stigning' : allDrags.length + ' drag' });
-    } else {
-      kpis.push({ val: fmt1(avgDragV), unit: 'km/t', label: 'Snittfart på drag', sub: fmtPace(avgDragV) + (avgDragInc >= 0.5 ? ' · ' + fmt1(avgDragInc) + ' %' : '') });
-      kpis.push({ val: fmtMS(totalDragSec), unit: '', label: 'Samlet dragtid', sub: allDrags.length + ' drag' });
-      if (allDrags.length >= 15) {
-        const n = allDrags.length, t1 = Math.floor(n / 3), t2 = Math.floor((n * 2) / 3);
-        thirdsRow = [[0, t1], [t1, t2], [t2, n]].map(([a, b]) => {
-          const sl = allDrags.slice(a, b);
-          const sv = sl.filter((l) => l.v != null && l.v > 0);
-          const av = sv.length ? sv.reduce((acc, l) => acc + l.v, 0) / sv.length : 0;
-          const hrs = sl.filter((l) => l.hr != null && l.hr > 0).map((l) => l.hr);
-          const ahr = hrs.length ? Math.round(hrs.reduce((acc, v) => acc + v, 0) / hrs.length) : null;
-          return { label: (a + 1) + '–' + b + ':', val: fmt1(av), hr: ahr ? ahr + ' bpm' : '' };
-        });
-      }
-    }
-  } else {
-    const beltSmp = smp.filter((q) => Array.isArray(q) && (q[1] || 0) >= 40);
-    const avgV = s.avgKmh > 0.3 ? s.avgKmh : beltSmp.length ? beltSmp.reduce((a, q) => a + q[1] / 10, 0) / beltSmp.length : 0;
-    const maxV = s.maxKmh > 0.3 ? s.maxKmh : beltSmp.length ? Math.max.apply(null, beltSmp.map((q) => q[1] / 10)) : 0;
-    const nSl = Math.max(1, Math.floor(beltSmp.length * 0.15));
-    const startV = beltSmp.length ? beltSmp.slice(0, nSl).reduce((a, q) => a + q[1] / 10, 0) / nSl : avgV;
-    const endV = beltSmp.length ? beltSmp.slice(-nSl).reduce((a, q) => a + q[1] / 10, 0) / nSl : avgV;
-    const avgIncPct = laps.length && laps[0].inc != null ? laps[0].inc : s.km > 0.2 && s.climbM > 0 ? s.climbM / (s.km * 10) : 0;
-    const isHill = avgIncPct >= 2.0;
-    const isProgressive = !isHill && endV - startV >= 1.0;
-    const isSteady = !isHill && !isProgressive && maxV - Math.min(startV, endV) < 1.5;
-    if (!e.workoutName || e.workoutName === 'Manuell') {
-      title = '';
-    }
-    if (isProgressive) {
-      kpis.push({ val: fmt1(startV) + ' → ' + fmt1(endV), unit: 'km/t', label: 'Fartsutvikling', sub: 'Snitt ' + fmt1(avgV) + ' km/t · ' + fmtPace(avgV) });
-      kpis.push({ val: kmTxt(s.km), unit: 'km', label: 'Distanse', sub: s.climbM >= 100 ? Math.round(s.climbM) + ' m stigning' : '' });
-    } else {
-      kpis.push({ val: fmt1(avgV), unit: 'km/t', label: 'Snittfart', sub: fmtPace(avgV) + (avgIncPct >= 0.5 ? ' · ' + fmt1(avgIncPct) + ' %' : '') });
-      kpis.push({ val: fmt1(maxV), unit: 'km/t', label: 'Maksfart', sub: s.climbM >= 100 ? Math.round(s.climbM) + ' m stigning' : '' });
     }
   }
 
-  // Cumulative elevation profile (ONLY shown when total elevation >= 100 m!)
-  const elevPts = [];
-  let cumElev = 0;
-  const hasSmpInc = smp.some((q) => Array.isArray(q) && q.length >= 6 && Number.isFinite(q[5]) && q[5] > 0);
-  if (hasSmpInc) {
-    let prevD = smp[0] ? (smp[0][3] || 0) : 0;
-    smp.forEach((q, idx) => {
-      if (!Array.isArray(q)) return;
-      const curD = q[3] || prevD;
-      const incPct = q.length >= 6 && Number.isFinite(q[5]) ? Math.max(0, q[5] / 10) : 0;
-      if (idx > 0 && curD > prevD && incPct > 0) cumElev += (curD - prevD) * (incPct / 100);
-      prevD = curD;
-      elevPts.push([q[0], cumElev]);
-    });
-  } else if (showBars && laps.some((l) => l.inc != null && l.inc > 0)) {
-    elevPts.push([0, 0]);
-    laps.forEach((l) => {
-      const dm = l.distM != null ? l.distM : ((l.v || 0) / 3.6) * l.sec;
-      const incPct = l.inc != null ? Math.max(0, l.inc) : 0;
-      if (dm > 0 && incPct > 0) cumElev += dm * (incPct / 100);
-      elevPts.push([l.t1, cumElev]);
-    });
-  }
-  const elevDisplayM = Math.round(s.climbM > 0 ? s.climbM : cumElev);
-  const showElevChart = elevDisplayM >= 100 && elevPts.length >= 2 && cumElev > 1;
+  const isCombo = showBars && dragBlocks.length >= 2;
 
-  // ===== DRAW CARD (1080 x 1350) =====
+  // Helper to draw giant value + inline unit (120px / 34px, autoscaled if wide)
+  const drawBigVal = (x, y, val, unit, maxW) => {
+    let valSize = 120;
+    const unitSize = 34;
+    g.textAlign = 'left';
+    g.font = '700 ' + unitSize + 'px ' + F;
+    const uw = unit ? g.measureText(unit).width + 10 : 0;
+    g.font = '800 ' + valSize + 'px ' + F;
+    while (maxW && g.measureText(val).width + uw > maxW && valSize > 68) {
+      valSize -= 4;
+      g.font = '800 ' + valSize + 'px ' + F;
+    }
+    g.fillStyle = '#FFFFFF';
+    g.fillText(val, x, y);
+    if (unit) {
+      const vw = g.measureText(val).width;
+      g.font = '700 ' + unitSize + 'px ' + F;
+      g.fillText(unit, x + vw + 10, y);
+    }
+  };
+
+  // ===== DRAW CARD (1080 × 1350) =====
   g.fillStyle = '#0B0B0D';
   g.fillRect(0, 0, CW, CH);
 
-  // 1. Centered white Sportsmaster wordmark
-  const wmPath = byId('wordmark-path');
-  if (wmPath) {
-    g.save();
-    const lw = 340, ls = lw / 1206;
-    g.translate((CW - lw) / 2, 54);
-    g.scale(ls, ls);
-    g.translate(-395, -524);
+  // 1. Top KPI block (no title / date / top logo)
+  if (isCombo) {
+    // Combo workout (e.g. 4 × 4 min + 10 × 400 m)
     g.fillStyle = '#FFFFFF';
-    g.fill(new Path2D(wmPath.getAttribute('d')), 'evenodd');
-    g.restore();
-  }
+    g.font = '700 34px ' + F;
+    g.textAlign = 'left';
+    g.fillText('Snitt på drag', 64, 92);
 
-  // 2. Title + Date (for manual runs without custom title, omit title cleanly so user names it on Strava)
-  g.fillStyle = COL_Z5;
-  g.fillRect(M, 150, 60, 5);
-  let kpiY = 388, chartT = 532;
-  g.textAlign = 'left';
-  if (title) {
-    let titleSize = 68;
-    g.font = '700 ' + titleSize + 'px ' + F;
-    while (g.measureText(title).width > UW && titleSize > 40) {
-      titleSize -= 4;
-      g.font = '700 ' + titleSize + 'px ' + F;
-    }
+    dragBlocks.slice(0, 2).forEach((b, idx) => {
+      const vx = idx === 0 ? 54 : 642;
+      const lx = idx === 0 ? 64 : 652;
+      const av = wAvg(b.drags, (l) => (l.v > 0 ? l.v : null)) || 0;
+      const bi = wAvg(b.drags, (l) => l.inc);
+      const hrAvgRaw = wAvg(b.drags, (l) => (l.hr > 0 ? l.hr : null));
+      const hrMaxRaw = b.drags.reduce((m, l) => Math.max(m, l.maxHr || 0), 0);
+      const hs = hrStatsForRange(b.t0, b.t1);
+      const bAvgHr = hrAvgRaw ? Math.round(hrAvgRaw) : hs.avg;
+      const bMaxHr = hrMaxRaw > 0 ? Math.round(hrMaxRaw) : hs.max;
+
+      drawBigVal(vx, 208, fmt1(av), 'km/t', idx === 0 ? 550 : 410);
+      g.fillStyle = '#FFFFFF';
+      g.font = '700 34px ' + F;
+      g.fillText(b.fullLabel, lx, 262);
+      g.fillStyle = COL_SUB;
+      g.font = '400 34px ' + F;
+      if (hasHr && bAvgHr > 0) {
+        g.fillText('Puls ' + bAvgHr + (bMaxHr ? ', maks ' + bMaxHr : ''), lx, 308);
+      } else if (bi != null && bi >= 0.5) {
+        g.fillText(fmt1(bi) + ' % stigning', lx, 308);
+      } else {
+        g.fillText(fmtPace(av), lx, 308);
+      }
+    });
+  } else if (showBars) {
+    // Standard or short interval workout (e.g. 20 × 45/15, 4 × 6 min)
+    const avgDragV = wAvg(allDrags, (l) => (l.v > 0 ? l.v : null)) || s.avgKmh || 0;
+    const avgDragInc = wAvg(allDrags, (l) => l.inc) || 0;
+    const totalDragSec = allDrags.reduce((a, l) => a + l.sec, 0);
+    const dragHrRaw = wAvg(allDrags, (l) => (l.hr > 0 ? l.hr : null));
+    const dragHrAvg = dragHrRaw ? Math.round(dragHrRaw) : (s.avgHr || 0);
+    const maxHrVal = s.maxHr || (hrPts.length ? Math.round(Math.max.apply(null, hrPts.map((q) => q[2]))) : 0);
+
     g.fillStyle = '#FFFFFF';
-    g.fillText(title, M, 224);
-    g.fillStyle = '#8E8E93';
-    g.font = '400 25px ' + F;
-    g.fillText(fmtDate(e.startedAt), M, 264);
+    g.font = '700 34px ' + F;
+    g.textAlign = 'left';
+    g.fillText('Snitt på drag', 64, 92);
+
+    drawBigVal(54, 208, fmt1(avgDragV), 'km/t', 550);
+    g.fillStyle = COL_SUB;
+    g.font = '400 34px ' + F;
+    if (avgDragInc >= 0.5) {
+      g.fillText(fmt1(avgDragInc) + ' % stigning', 64, 262);
+    } else {
+      g.fillText(fmtPace(avgDragV), 64, 262);
+    }
+
+    if (hasHr && dragHrAvg > 0) {
+      drawBigVal(642, 208, String(dragHrAvg), 'bpm', 410);
+      if (maxHrVal > 0) {
+        g.fillStyle = COL_SUB;
+        g.font = '400 34px ' + F;
+        g.fillText('Maks ' + maxHrVal, 652, 262);
+      }
+    } else {
+      drawBigVal(642, 208, fmtMS(totalDragSec), '', 410);
+      g.fillStyle = COL_SUB;
+      g.font = '400 34px ' + F;
+      g.fillText(allDrags.length + ' drag', 652, 262);
+    }
   } else {
-    g.fillStyle = '#8E8E93';
-    g.font = '400 26px ' + F;
-    g.fillText(fmtDate(e.startedAt), M, 196);
-    kpiY = 324;
-    chartT = 468;
+    // Manual / continuous run (Langtur)
+    const beltSmp = smp.filter((q) => Array.isArray(q) && (q[1] || 0) >= 40);
+    const avgV = s.avgKmh > 0.3 ? s.avgKmh : beltSmp.length ? beltSmp.reduce((a, q) => a + q[1] / 10, 0) / beltSmp.length : 0;
+    const maxV = s.maxKmh > 0.3 ? s.maxKmh : beltSmp.length ? Math.max.apply(null, beltSmp.map((q) => q[1] / 10)) : 0;
+    const avgIncPct = laps.length && laps[0].inc != null ? laps[0].inc : s.km > 0.2 && s.climbM > 0 ? s.climbM / (s.km * 10) : 0;
+    const avgHrVal = s.avgHr || (hrPts.length ? Math.round(hrPts.reduce((a, q) => a + q[2], 0) / hrPts.length) : 0);
+    const maxHrVal = s.maxHr || (hrPts.length ? Math.round(Math.max.apply(null, hrPts.map((q) => q[2]))) : 0);
+
+    drawBigVal(54, 150, fmt1(maxV), 'km/t', 550);
+    g.textAlign = 'left';
+    g.fillStyle = '#FFFFFF';
+    g.font = '600 32px ' + F;
+    g.fillText('Toppfart', 64, 202);
+    g.fillStyle = COL_SUB;
+    g.font = '400 34px ' + F;
+    g.fillText(avgIncPct >= 0.5 ? fmt1(avgIncPct) + ' % stigning' : 'Snitt ' + fmt1(avgV) + ' km/t', 64, 248);
+
+    if (hasHr && avgHrVal > 0) {
+      drawBigVal(642, 150, String(avgHrVal), 'bpm', 410);
+      g.fillStyle = '#FFFFFF';
+      g.font = '600 32px ' + F;
+      g.fillText('Snittpuls', 652, 202);
+      if (maxHrVal > 0) {
+        g.fillStyle = COL_SUB;
+        g.font = '400 34px ' + F;
+        g.fillText('Maks ' + maxHrVal, 652, 248);
+      }
+    } else {
+      drawBigVal(642, 150, kmTxt(s.km), 'km', 410);
+      g.fillStyle = '#FFFFFF';
+      g.font = '600 32px ' + F;
+      g.fillText('Distanse', 652, 202);
+      g.fillStyle = COL_SUB;
+      g.font = '400 34px ' + F;
+      g.fillText(fmtMS(totalSec), 652, 248);
+    }
   }
 
-  // 3. KPIs with pace + incline context subline
-  const colW = UW / Math.max(1, kpis.length);
-  kpis.forEach((k, i) => {
-    const x = M + i * colW;
-    let valSize = 86;
-    const unitSize = 30;
-    g.font = '700 ' + valSize + 'px ' + F;
-    const unitW = k.unit ? (g.font = '700 ' + unitSize + 'px ' + F, g.measureText(' ' + k.unit).width) : 0;
-    g.font = '700 ' + valSize + 'px ' + F;
-    while (g.measureText(k.val).width + unitW > colW - 24 && valSize > 48) {
-      valSize -= 4;
-      g.font = '700 ' + valSize + 'px ' + F;
-    }
-    g.fillStyle = '#FFFFFF';
-    g.fillText(k.val, x, kpiY);
-    if (k.unit) {
-      const vw = g.measureText(k.val).width;
-      g.font = '700 ' + unitSize + 'px ' + F;
-      g.fillStyle = '#C7C7CC';
-      g.fillText(k.unit, x + vw + 10, kpiY);
-    }
-    g.fillStyle = '#E5E5EA';
-    g.font = '500 24px ' + F;
-    g.fillText(k.label, x, kpiY + 36);
-    if (k.sub) {
-      g.fillStyle = '#8E8E93';
-      g.font = '500 22px ' + F;
-      g.fillText(k.sub, x, kpiY + 68);
-    }
-  });
-
-  // 4. Chart geometry (compress main chart cleanly when elevation sub-chart or thirds row is present)
-  const chartL = M + 48,
-    chartR = CW - M - (hasHr ? 56 : 8),
-    elevSlotH = showElevChart ? 124 : 0,
-    chartB = (thirdsRow ? 912 : 1084) - elevSlotH,
+  // 2. Chart area (exact geometry from design boards)
+  const chartL = 112,
+    chartR = 960,
+    chartT = 516,
+    chartB = thirdsRow ? 890 : 1070,
     chartW = chartR - chartL,
     chartH = chartB - chartT;
 
@@ -3688,252 +3682,184 @@ function histImage() {
     ? laps.filter((l) => l.v != null && l.v > 0.5).map((l) => l.v)
     : smp.filter((q) => (q[1] || 0) >= 40).map((q) => q[1] / 10);
   if (!spdVals.length) smp.forEach((q) => { if ((q[1] || 0) >= 10) spdVals.push(q[1] / 10); });
-  let yLo = spdVals.length ? Math.max(0, Math.floor((Math.min.apply(null, spdVals) - 1) / 2) * 2) : 6;
-  let yHi = spdVals.length ? Math.ceil(Math.max.apply(null, spdVals) / 2) * 2 : 18;
-  if (yHi - yLo < 6) yLo = Math.max(0, yHi - 6);
-  if (yHi - yLo < 6) yHi = yLo + 6;
-  const spdStep = yHi - yLo > 12 ? 4 : 2;
-
-  let hrLo = 100, hrHi = 200;
-  if (hasHr && hrPts.length) {
-    const hs = hrPts.map((q) => q[2]);
-    hrLo = Math.max(60, Math.floor((Math.min.apply(null, hs) - 10) / 20) * 20);
-    hrHi = Math.min(240, Math.ceil((Math.max.apply(null, hs) + 26) / 20) * 20);
-    if (hrHi - hrLo < 60) hrHi = hrLo + 60;
-  }
+  const maxSpd = spdVals.length ? Math.max.apply(null, spdVals) : 16;
+  const yPlotHi = Math.max(12, maxSpd);
+  const pxPer4 = chartH / (yPlotHi / 4);
 
   const X = (t) => chartL + clamp(t / totalSec, 0, 1) * chartW;
-  const YS = (v) => chartB - clamp((v - yLo) / (yHi - yLo), 0, 1) * chartH;
-  const YH = (h) => chartB - clamp((h - hrLo) / (hrHi - hrLo), 0, 1) * chartH;
+  const YS = (v) => chartB - (clamp(v, 0, yPlotHi) / yPlotHi) * chartH;
+  const YH = (h) => chartB - ((h - 80) / 40) * pxPer4;
 
-  // Axis top headers + discrete corner labels (Møllefart ONLY shown in blue on manual runs)
-  g.font = '600 19px ' + F;
-  g.fillStyle = '#8E8E93';
-  g.textAlign = 'right';
-  g.fillText('km/t', chartL - 10, chartT - 16);
-  if (!showBars) {
-    g.textAlign = 'left';
-    g.fillStyle = COL_Z1;
-    g.fillRect(chartL + 2, chartT - 28, 12, 12);
-    g.fillStyle = '#E5E5EA';
-    g.fillText('Møllefart', chartL + 20, chartT - 16);
-  }
+  // Axis top headers
+  g.font = '400 34px ' + F;
+  g.fillStyle = COL_SUB;
+  g.textAlign = 'left';
+  g.fillText('km/t', 64, 484);
   if (hasHr) {
+    g.fillStyle = '#FFFFFF';
     g.textAlign = 'right';
-    g.fillStyle = COL_HR;
-    g.fillText('Puls', chartR - 2, chartT - 16);
-    const pw = g.measureText('Puls').width;
-    g.fillRect(chartR - pw - 24, chartT - 24, 16, 3);
-    g.textAlign = 'left';
-    g.fillStyle = '#8E8E93';
-    g.fillText('bpm', chartR + 10, chartT - 16);
+    g.fillText('Puls (bpm)', 1016, 484);
   }
 
-  // Gridlines & round ticks
-  g.strokeStyle = '#1E1E22';
-  g.lineWidth = 1.5;
-  g.font = '500 20px ' + F;
-  g.fillStyle = '#8E8E93';
-  for (let v = yLo; v <= yHi; v += spdStep) {
-    const y = YS(v);
+  // Horizontal gridlines & left speed ticks (0, 4, 8, 12, 16...)
+  g.strokeStyle = COL_GRID;
+  g.lineWidth = 1;
+  g.font = '400 34px ' + F;
+  g.fillStyle = COL_SUB;
+  for (let v = 0; v <= yPlotHi + 0.01; v += 4) {
+    const y = Math.round(YS(v));
     g.beginPath(); g.moveTo(chartL, y); g.lineTo(chartR, y); g.stroke();
     g.textAlign = 'right';
-    g.fillText(String(v), chartL - 10, y + 7);
+    g.fillText(String(v), 98, y + 10);
   }
+
+  // Right HR ticks (80, 120, 160, 200...) aligned to same grid steps
   if (hasHr) {
     g.textAlign = 'left';
-    for (let h = hrLo; h <= hrHi; h += 20) {
-      g.fillText(String(h), chartR + 10, YH(h) + 7);
+    const maxHrTick = hrPts.length && Math.max.apply(null, hrPts.map((q) => q[2])) > 205 ? 240 : 200;
+    for (let h = 80; h <= maxHrTick; h += 40) {
+      const y = YH(h);
+      if (y < chartT - 8) break;
+      g.fillText(String(h), 974, Math.round(y) + 10);
     }
   }
-  g.strokeStyle = '#2E2E34';
-  g.beginPath(); g.moveTo(chartL, chartB); g.lineTo(chartR, chartB); g.stroke();
 
-  // Solid zone-colored bars OR clear blue manual speed curve
+  // 3. Solid zone-colored bars OR translucent blue area chart (manual)
   if (showBars) {
+    // Non-drag bars first (warmup/cooldown blue, rest/transport green)
     laps.forEach((l) => {
       if (l.k === 'd' || l.sec <= 0 || l.v == null) return;
       const x1 = X(l.t0), x2 = X(l.t1), yTop = YS(l.v);
       g.fillStyle = l.k === 'r' ? COL_Z2 : COL_Z1;
       g.fillRect(x1, yTop, Math.max(1.5, x2 - x1), Math.max(2, chartB - yTop));
     });
+    // Drag bars on top (solid red)
     laps.forEach((l) => {
       if (l.k !== 'd' || l.sec <= 0 || l.v == null) return;
-      const x1 = X(l.t0), x2 = X(l.t1), rw = x2 - x1, ins = rw >= 8 ? 0.8 : rw >= 4 ? 0.4 : 0;
-      const bx = x1 + ins, bw = Math.max(2, rw - ins * 2), yTop = YS(l.v);
+      const x1 = X(l.t0), x2 = X(l.t1), yTop = YS(l.v);
       g.fillStyle = COL_Z5;
-      g.fillRect(bx, yTop, bw, Math.max(2, chartB - yTop));
+      g.fillRect(x1, yTop, Math.max(1.5, x2 - x1), Math.max(2, chartB - yTop));
     });
   } else {
     const fp = smp.filter((q) => (q[1] || 0) >= 40).map((q) => [X(q[0]), YS(q[1] / 10)]);
     const pts = fp.length >= 2 ? fp : smp.filter((q) => (q[1] || 0) > 0).map((q) => [X(q[0]), YS(q[1] / 10)]);
     if (pts.length >= 2) {
-      const grad = g.createLinearGradient(0, chartT, 0, chartB);
-      grad.addColorStop(0, 'rgba(62, 149, 247, 0.30)');
-      grad.addColorStop(1, 'rgba(62, 149, 247, 0.04)');
       g.beginPath();
-      g.moveTo(pts[0][0], chartB);
+      g.moveTo(chartL, chartB);
       pts.forEach((p) => g.lineTo(p[0], p[1]));
-      g.lineTo(pts[pts.length - 1][0], chartB);
+      g.lineTo(chartR, chartB);
       g.closePath();
-      g.fillStyle = grad;
+      g.fillStyle = 'rgba(62, 149, 247, 0.35)';
       g.fill();
-      g.strokeStyle = COL_Z1;
-      g.lineWidth = 3.5;
-      g.lineJoin = 'round';
       g.beginPath();
       pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
+      g.strokeStyle = COL_Z1;
+      g.lineWidth = 4;
+      g.lineJoin = 'round';
       g.stroke();
     }
   }
 
-  // Razor-sharp pure white HR line on top (with subtle dark under-stroke for contrast over solid colors)
+  // 4. White HR polyline (4 px) on top
   if (hasHr && hrPts.length >= 2) {
+    g.save();
+    g.beginPath();
+    g.rect(chartL, chartT - 10, chartW, chartH + 14);
+    g.clip();
+    g.beginPath();
+    hrPts.forEach((q, i) => (i ? g.lineTo(X(q[0]), YH(q[2])) : g.moveTo(X(q[0]), YH(q[2]))));
+    g.strokeStyle = COL_HR;
+    g.lineWidth = 4;
     g.lineJoin = 'round';
     g.lineCap = 'round';
-    g.strokeStyle = 'rgba(11, 11, 13, 0.48)';
-    g.lineWidth = 5.5;
-    g.beginPath();
-    hrPts.forEach((q, i) => (i ? g.lineTo(X(q[0]), YH(q[2])) : g.moveTo(X(q[0]), YH(q[2]))));
     g.stroke();
-    g.strokeStyle = COL_HR;
-    g.lineWidth = 2.8;
-    g.beginPath();
-    hrPts.forEach((q, i) => (i ? g.lineTo(X(q[0]), YH(q[2])) : g.moveTo(X(q[0]), YH(q[2]))));
-    g.stroke();
+    g.restore();
   }
 
-  // 5. Phase bar (4px) aligned with chartL..chartR + timestamps on joints
-  const barY = chartB + 14, barH = 4;
-  let afterPhaseY = barY + 34;
-  if (timelineSegs.length) {
-    g.save();
-    roundRectPath(chartL, barY, chartW, barH, 2);
-    g.clip();
-    timelineSegs.forEach((seg, i) => {
-      const x1 = X(seg.t0), x2 = X(seg.t1);
-      g.fillStyle = seg.color;
-      g.fillRect(x1, barY, Math.max(2, x2 - x1), barH);
-      if (i > 0) { g.fillStyle = '#0B0B0D'; g.fillRect(x1 - 1, barY, 2, barH); }
-    });
-    g.restore();
-
+  // 5. X-axis timestamps
+  const xLblY = chartB + 50;
+  g.fillStyle = COL_SUB;
+  g.font = '400 34px ' + F;
+  if (showBars && rawBlocks.length) {
     const rawT = [0];
-    timelineSegs.forEach((seg) => { if (seg.t0 > 0) rawT.push(seg.t0); if (seg.t1 > 0 && seg.t1 < totalSec) rawT.push(seg.t1); });
+    rawBlocks.forEach((b) => {
+      if (b.t0 > 0 && b.t0 < totalSec) rawT.push(b.t0);
+      if (b.t1 > 0 && b.t1 < totalSec) rawT.push(b.t1);
+    });
     rawT.push(totalSec);
     const uniqT = Array.from(new Set(rawT.map((t) => Math.round(t)))).sort((a, b) => a - b);
-    g.fillStyle = '#8E8E93';
-    g.font = '500 19px ' + F;
     let lastX = -1e9;
     uniqT.forEach((t, idx) => {
       const px = X(t), isFirst = idx === 0, isLast = idx === uniqT.length - 1;
-      if (!isLast && X(totalSec) - px < 72) return;
-      if (!isLast && px - lastX < 72) return;
+      if (!isLast && chartR - px < 102) return;
+      if (!isLast && !isFirst && px - lastX < 102) return;
       g.textAlign = isFirst ? 'left' : isLast ? 'right' : 'center';
-      g.fillText(fmtMS(t), px, barY + 28);
+      g.fillText(fmtMS(t), px, xLblY);
       lastX = px;
     });
-
-    const lblY = barY + 60;
-    g.font = '500 21px ' + F;
-    g.textAlign = 'center';
-    timelineSegs.forEach((seg) => {
-      const cx = (X(seg.t0) + X(seg.t1)) / 2;
-      if (X(seg.t1) - X(seg.t0) >= 70) {
-        g.fillStyle = seg.color === COL_Z5 ? '#FFFFFF' : '#8E8E93';
-        g.fillText(seg.label, cx, lblY);
-      }
-    });
-    afterPhaseY = lblY + 22;
   } else {
-    g.fillStyle = '#8E8E93'; g.font = '500 19px ' + F;
     for (let i = 0; i <= 4; i++) {
       const t = (totalSec * i) / 4;
       g.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
-      g.fillText(fmtMS(t), X(t), chartB + 32);
+      g.fillText(fmtMS(t), X(t), xLblY);
     }
-    afterPhaseY = chartB + 52;
   }
 
-  // 6. Dedicated low elevation sub-chart (white, ONLY when total elevation >= 100 m; total placed ABOVE chart)
-  if (showElevChart) {
-    const eT = afterPhaseY + 34,
-      eH = 72,
-      eB = eT + eH;
-    const YE = (m) => eB - clamp(m / cumElev, 0, 1) * (eH - 4);
-    g.fillStyle = '#8E8E93';
-    g.font = '500 17px ' + F;
-    g.textAlign = 'left';
-    g.fillText('Høyde', chartL, eT - 10);
-    g.textAlign = 'right';
+  // 6. Optional combo block labels (e.g. "4 × 4 min", "12 km/t", "10 × 400 m")
+  if (isCombo) {
     g.fillStyle = '#FFFFFF';
-    g.font = '600 18px ' + F;
-    g.fillText(elevDisplayM + ' m', chartR, eT - 10);
-
-    g.strokeStyle = '#1E1E22'; g.lineWidth = 1;
-    g.beginPath(); g.moveTo(chartL, eT); g.lineTo(chartR, eT); g.moveTo(chartL, eB); g.lineTo(chartR, eB); g.stroke();
-
-    g.beginPath();
-    g.moveTo(X(elevPts[0][0]), eB);
-    elevPts.forEach((p) => g.lineTo(X(p[0]), YE(p[1])));
-    g.lineTo(X(elevPts[elevPts.length - 1][0]), eB);
-    g.closePath();
-    g.fillStyle = 'rgba(255, 255, 255, 0.14)';
-    g.fill();
-    g.beginPath();
-    elevPts.forEach((p, i) => (i ? g.lineTo(X(p[0]), YE(p[1])) : g.moveTo(X(p[0]), YE(p[1]))));
-    g.strokeStyle = '#FFFFFF';
-    g.lineWidth = 2;
-    g.lineJoin = 'round';
-    g.stroke();
-
-    afterPhaseY = eB + 16;
-  }
-
-  // 7. Progression block with avg HR per third (>= 15 drags)
-  if (thirdsRow) {
-    const rDivY = afterPhaseY + 10;
-    g.strokeStyle = '#1E1E22'; g.lineWidth = 1.5;
-    g.beginPath(); g.moveTo(M, rDivY); g.lineTo(CW - M, rDivY); g.stroke();
-
-    const hdrY = rDivY + 34;
-    g.fillStyle = COL_Z5; g.fillRect(M, hdrY - 11, 42, 5);
-    g.fillStyle = '#FFFFFF'; g.font = '700 22px ' + F; g.textAlign = 'left';
-    g.fillText('PROGRESJON · km/t', M + 56, hdrY - 2);
-
-    const tColW = UW / 3, tTopY = hdrY + 38;
-    thirdsRow.forEach((tr, i) => {
-      const cx = M + tColW * (i + 0.5);
-      g.textAlign = 'center';
-      g.fillStyle = '#8E8E93'; g.font = '500 23px ' + F;
-      g.fillText(tr.label, cx, tTopY);
-      g.fillStyle = '#FFFFFF'; g.font = '700 54px ' + F;
-      g.fillText(tr.val, cx, tTopY + 54);
-      if (tr.hr) {
-        g.fillStyle = '#8E8E93'; g.font = '500 21px ' + F;
-        g.fillText(tr.hr, cx, tTopY + 84);
-      }
-      if (i > 0) {
-        const dx = M + tColW * i;
-        g.strokeStyle = '#26262C'; g.lineWidth = 1.5;
-        g.beginPath(); g.moveTo(dx, tTopY - 14); g.lineTo(dx, tTopY + 80); g.stroke();
+    g.font = '600 34px ' + F;
+    g.textAlign = 'center';
+    rawBlocks.forEach((b) => {
+      if (b.type === 'warmup' || b.type === 'cooldown') return;
+      const x1 = X(b.t0), x2 = X(b.t1);
+      if (x2 - x1 >= 90 && b.fullLabel) {
+        g.fillText(b.fullLabel, (x1 + x2) / 2, 1178);
       }
     });
   }
 
-  // 8. Tight single-line footer: 34:45 · 6,85 km · 59 m · 151 / 174 bpm
-  const footDivY = CH - 82;
-  g.strokeStyle = '#1E1E22'; g.lineWidth = 1.5;
-  g.beginPath(); g.moveTo(M, footDivY); g.lineTo(CW - M, footDivY); g.stroke();
+  // 7. Optional 3-column progression splits (short intervals >= 15 drags)
+  if (thirdsRow) {
+    g.strokeStyle = COL_GRID;
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(64, 980); g.lineTo(1016, 980); g.stroke();
 
-  const fp = [fmtMS(totalSec)];
-  if (s.km > 0) fp.push(s.km.toFixed(2).replace('.', ',') + ' km');
-  if (elevDisplayM > 0) fp.push(elevDisplayM + ' m');
-  if (hasHr && s.avgHr > 0) fp.push(s.avgHr + ' / ' + (s.maxHr || '–') + ' bpm');
-  g.fillStyle = '#C7C7CC';
-  g.font = '500 25px ' + F;
-  g.textAlign = 'center';
-  g.fillText(fp.join('   ·   '), CW / 2, CH - 32);
+    const cols = [64, 381, 699];
+    thirdsRow.forEach((tr, i) => {
+      const x = cols[i];
+      g.textAlign = 'left';
+      g.fillStyle = COL_SUB;
+      g.font = '400 34px ' + F;
+      g.fillText(tr.label, x, 1034);
+
+      g.fillStyle = '#FFFFFF';
+      g.font = '700 60px ' + F;
+      g.fillText(tr.val, x, 1108);
+      const vw = g.measureText(tr.val).width;
+      g.font = '700 28px ' + F;
+      g.fillText('km/t', x + vw + 8, 1108);
+
+      if (tr.hr) {
+        g.fillStyle = COL_SUB;
+        g.font = '400 34px ' + F;
+        g.fillText(tr.hr, x, 1162);
+      }
+    });
+  }
+
+  // 8. Bottom centered white Sportsmaster logo (never StrideControl)
+  const wmPath = byId('wordmark-path');
+  if (wmPath) {
+    g.save();
+    const lw = 480, ls = lw / 1206;
+    g.translate(300, 1234);
+    g.scale(ls, ls);
+    g.translate(-395, -524);
+    g.fillStyle = '#FFFFFF';
+    g.fill(new Path2D(wmPath.getAttribute('d')), 'evenodd');
+    g.restore();
+  }
 
   c.toBlob((bl) => {
     const f = new File([bl], 'sportsmaster-t610-' + new Date(e.startedAt || Date.now()).toISOString().slice(0, 10) + '.png', { type: 'image/png' });
