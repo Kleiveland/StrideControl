@@ -47,6 +47,9 @@ input{font:inherit;color:inherit}
 .rowk .s{font-size:22px;color:var(--mut)}
 .rowk .s.adj{color:var(--red)!important;font-weight:700}
 @keyframes blk{0%,49%{color:var(--red)}50%,100%{color:inherit}}
+@keyframes blkBdr{0%,49%{opacity:1}50%,100%{opacity:0}}
+#s-run.drag-soon::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 18px var(--red);pointer-events:none;z-index:55;animation:blkBdr 1s step-end infinite}
+#s-run.drag-soon #r-cnt{animation:blk 1s step-end infinite}
 .ph{stroke:var(--ink)}.bl{fill:var(--ink);stroke:#fff;stroke-width:1}.sl{stroke:var(--ink)}
 .erow .a i{outline:1px solid #fff}
 .stale .rowk .n,.stale .rowk .u,.stale .hero b,.stale .hero i{opacity:.45}
@@ -1803,6 +1806,12 @@ function anchor(key, ms, dir, id) {
   } // reell endring (+30 sek, kutt, nytt steg)
   c.t += d * 0.3; // lite avvik: glid mykt
 }
+function syncDragSoon(remMs) {
+  const el = byId('s-run');
+  if (!el) return;
+  const on = !!(state.dragSoonEligible && isFiniteNumber(remMs) && remMs > 0 && remMs <= 5000);
+  el.classList.toggle('drag-soon', on);
+}
 function showClocks() {
   if (state.screen === 'man') {
     const m = clockMs('man');
@@ -1816,6 +1825,7 @@ function showClocks() {
         const r = Math.ceil(m / 1000) + state.futSec;
         setText('r-left', r >= 3600 ? formatClock(r * 1000) : formatMinutesSeconds(r * 1000));
       }
+      if (!cont) syncDragSoon(m);
     }
     const pm = clockMs('prm');
     if (pm !== null) setText('p-sec', String(Math.ceil(pm / 1000)));
@@ -2860,6 +2870,8 @@ function updRun(force) {
   // hero
   const stepRem = live ? sess.stepRemainingMs : null;
   if (cont) {
+    state.dragSoonEligible = false;
+    syncDragSoon(null);
     anchor('cont', sess.continuationWindowRemainingMs || 0, 'down', 'c');
     setText('r-cnt', formatMinutesSeconds(Math.ceil((clockMs('cont') || 0) / 1000) * 1000));
     setText('r-cs', 'Valg utløper om');
@@ -2868,6 +2880,9 @@ function updRun(force) {
     const m0 = clockMs('step');
     setText('r-cnt', isFiniteNumber(m0) ? formatMinutesSeconds(Math.ceil(m0 / 1000) * 1000) : '--:--');
     setText('r-cs', aborted ? 'Økta kan ikke fortsettes' : '');
+    state.dragSoonEligible =
+      live && !paused && !cont && !aborted && (role === 'REST' || role === 'WARMUP') && !!(next && next.k === 'd');
+    syncDragSoon(m0);
   }
   const hint = live && st === 'Suspended' && !cont && !resuming;
   byId('r-qs').style.display = hint ? 'flex' : 'none';
