@@ -3456,8 +3456,8 @@ function renderDoneCanvas(o) {
     const maxInc = allDrags.length ? Math.max.apply(null, allDrags.map((l) => l.inc || 0)) : 0;
     const avgInc = allDrags.reduce((a, l) => a + (l.inc || 0) * Math.max(1, l.sec), 0) / Math.max(1, allDrags.reduce((a, l) => a + Math.max(1, l.sec), 0));
     rawBlocks.forEach((b) => {
-      if (b.type === 'warmup') timelineSegs.push({ t0: b.t0, t1: b.t1, label: 'Oppvarming', color: '#3E95F7' });
-      else if (b.type === 'cooldown') timelineSegs.push({ t0: b.t0, t1: b.t1, label: 'Nedjogg', color: '#3E95F7' });
+      if (b.type === 'warmup') timelineSegs.push({ t0: b.t0, t1: b.t1, label: 'Oppvarming', color: '#FF9F0A' });
+      else if (b.type === 'cooldown') timelineSegs.push({ t0: b.t0, t1: b.t1, label: 'Nedjogg', color: '#32ADE6' });
       else if (b.type === 'transport') {
         const tv = b.laps[0].v;
         timelineSegs.push({ t0: b.t0, t1: b.t1, label: tv ? fmt1(tv).replace(',0', '') + ' km/t' : 'Pause', color: '#57C466' });
@@ -3503,7 +3503,7 @@ function renderDoneCanvas(o) {
         const t0 = k * th, t1 = (k + 1) * th;
         const sl = beltSmp.filter((q) => q.t >= t0 && q.t <= t1);
         const tv = sl.length ? sl.reduce((a, q) => a + q.v, 0) / sl.length : av;
-        timelineSegs.push({ t0, t1, label: Math.round(t0 / 60) + '–' + Math.round(t1 / 60) + ' min · ' + fmt1(tv), color: '#3E95F7' });
+        timelineSegs.push({ t0, t1, label: Math.round(t0 / 60) + '–' + Math.round(t1 / 60) + ' min · ' + fmt1(tv), color: '#32ADE6' });
       }
     } else {
       const hasMaxInKpi = dynStat2 && dynStat2.label === 'Maksfart';
@@ -3615,7 +3615,7 @@ function renderDoneCanvas(o) {
   const showElevChart = elevDisplayM >= 100 && elevPts.length >= 2 && cumElev > 1;
 
   // Chart (solid Intervals.icu zone palette + pure white HR + dedicated low white elevation sub-chart >= 100 m)
-  const COL_Z1 = '#3E95F7', COL_Z2 = '#57C466', COL_Z5 = '#EF3340', COL_HR = '#FFFFFF';
+  const COL_W = '#FF9F0A', COL_C = '#32ADE6', COL_Z2 = '#57C466', COL_Z5 = '#EF3340', COL_HR = '#FFFFFF';
   const chartL = M + 44, chartR = CW - M - (hasHr ? 52 : 8), chartT = 304;
   const elevSlotH = showElevChart ? 96 : 0;
   const chartB = (timelineSegs.length ? 684 : 716) - elevSlotH;
@@ -3644,7 +3644,7 @@ function renderDoneCanvas(o) {
   g.fillText('km/t', chartL - 10, chartT - 12);
   if (isManual) {
     g.textAlign = 'left';
-    g.fillStyle = COL_Z1; g.fillRect(chartL + 2, chartT - 22, 11, 11);
+    g.fillStyle = COL_C; g.fillRect(chartL + 2, chartT - 22, 11, 11);
     g.fillStyle = '#E5E5EA'; g.fillText('Møllefart', chartL + 18, chartT - 12);
   }
   if (hasHr) {
@@ -3670,7 +3670,7 @@ function renderDoneCanvas(o) {
   if (!isManual) {
     laps.forEach((l) => {
       if (l.k === 'd' || l.sec <= 0 || l.v == null) return;
-      g.fillStyle = l.k === 'r' ? COL_Z2 : COL_Z1;
+      g.fillStyle = l.k === 'r' ? COL_Z2 : l.k === 'w' ? COL_W : COL_C;
       g.fillRect(X(l.t0), YS(l.v), Math.max(1.5, X(l.t1) - X(l.t0)), Math.max(2, chartB - YS(l.v)));
     });
     laps.forEach((l) => {
@@ -3684,13 +3684,13 @@ function renderDoneCanvas(o) {
     const pts = fp.length >= 2 ? fp : smp.filter((q) => q.v > 0).map((q) => [X(q.t), YS(q.v)]);
     if (pts.length >= 2) {
       const grad = g.createLinearGradient(0, chartT, 0, chartB);
-      grad.addColorStop(0, 'rgba(62, 149, 247, 0.28)');
-      grad.addColorStop(1, 'rgba(62, 149, 247, 0.04)');
+      grad.addColorStop(0, 'rgba(50, 173, 230, 0.28)');
+      grad.addColorStop(1, 'rgba(50, 173, 230, 0.04)');
       g.beginPath(); g.moveTo(pts[0][0], chartB);
       pts.forEach((p) => g.lineTo(p[0], p[1]));
       g.lineTo(pts[pts.length - 1][0], chartB); g.closePath();
       g.fillStyle = grad; g.fill();
-      g.strokeStyle = COL_Z1; g.lineWidth = 3.2; g.lineJoin = 'round';
+      g.strokeStyle = COL_C; g.lineWidth = 3.2; g.lineJoin = 'round';
       g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke();
     }
   }

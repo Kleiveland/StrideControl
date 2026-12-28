@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#ffffff">
 <title>Sportsmaster T610 · Økter</title>
 <style>
-:root{color-scheme:light;--tint:#171717;--tint2:#f1f1f2;--tint3:rgba(0,0,0,.16);--red:#ef3340;--green:#23834b;--amb:#8a5b00;--bg:#f7f7f8;--card:#fff;--sep:#dedee1;--sep2:#ededee;--lab:#171717;--lab2:#68686f;--lab3:#a0a0a6;--fill:#f1f1f3;--fill2:#e4e4e7;--dw:#FF9F0A;--dd:#FF3B30;--dr:#34C759;--dc:#32ADE6;--shadow:none;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",Roboto,system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--radius:0}
+:root{color-scheme:light;--tint:#171717;--tint2:#f1f1f2;--tint3:rgba(0,0,0,.16);--red:#ef3340;--green:#23834b;--amb:#8a5b00;--bg:#f7f7f8;--card:#fff;--sep:#dedee1;--sep2:#ededee;--lab:#171717;--lab2:#68686f;--lab3:#a0a0a6;--fill:#f1f1f3;--fill2:#e4e4e7;--dw:#FF9F0A;--dd:#EF3340;--dr:#57C466;--dc:#32ADE6;--shadow:none;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",Roboto,system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--radius:0}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;background:var(--bg);overflow:hidden}
 body{font:400 17px/1.3 var(--font);color:var(--lab);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:100%;letter-spacing:-.01em}
@@ -2805,7 +2805,7 @@ function renderHistDetail() {
   if (s.climbM >= 100) kpis.push({ l: 'Høydemeter', v: String(Math.round(s.climbM)), u: 'm' });
 
   // SVG chart matching solid Intervals.icu palette + pure white HR + low white elevation sub-chart (>= 100 m)
-  const COL_Z1 = '#3E95F7', COL_Z2 = '#57C466', COL_Z5 = '#EF3340', COL_HR = '#FFFFFF';
+  const COL_W = '#FF9F0A', COL_C = '#32ADE6', COL_Z2 = '#57C466', COL_Z5 = '#EF3340', COL_HR = '#FFFFFF';
   const isPc = PC(), W2 = isPc ? 840 : 346;
   const mainH = isPc ? 240 : 186, elevGap = hasElev ? 30 : 0, elevH = hasElev ? (isPc ? 48 : 38) : 0;
   const H2 = mainH + elevGap + elevH;
@@ -2833,7 +2833,7 @@ function renderHistDetail() {
   let svg = '';
   svg += '<text x="' + (L - 6) + '" y="12" text-anchor="end" fill="#8E8E93" font-size="10" font-weight="600">km/t</text>';
   if (isManual) {
-    svg += '<rect x="' + (L + 2) + '" y="4" width="8" height="8" fill="' + COL_Z1 + '"/>';
+    svg += '<rect x="' + (L + 2) + '" y="4" width="8" height="8" fill="' + COL_C + '"/>';
     svg += '<text x="' + (L + 14) + '" y="12" text-anchor="start" fill="#E5E5EA" font-size="10" font-weight="600">Møllefart</text>';
   }
   if (hasHr) {
@@ -2854,7 +2854,7 @@ function renderHistDetail() {
   if (!isManual) {
     laps.forEach((l) => {
       if (l.k === 'd' || !l.sec || !l.v) return;
-      svg += '<rect x="' + X(l.t0).toFixed(1) + '" y="' + YS(l.v).toFixed(1) + '" width="' + Math.max(1, X(l.t1) - X(l.t0)).toFixed(1) + '" height="' + Math.max(1, B - YS(l.v)).toFixed(1) + '" fill="' + (l.k === 'r' ? COL_Z2 : COL_Z1) + '"/>';
+      svg += '<rect x="' + X(l.t0).toFixed(1) + '" y="' + YS(l.v).toFixed(1) + '" width="' + Math.max(1, X(l.t1) - X(l.t0)).toFixed(1) + '" height="' + Math.max(1, B - YS(l.v)).toFixed(1) + '" fill="' + (l.k === 'r' ? COL_Z2 : l.k === 'w' ? COL_W : COL_C) + '"/>';
     });
     laps.forEach((l) => {
       if (l.k !== 'd' || !l.sec || !l.v) return;
@@ -2866,8 +2866,8 @@ function renderHistDetail() {
     const ptsArr = fp.length >= 2 ? fp : smp.filter((q) => (q[1] || 0) > 0).map((q) => [X(q[0]), YS(q[1] / 10)]);
     if (ptsArr.length >= 2) {
       const pts = ptsArr.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
-      svg += '<polygon points="' + ptsArr[0][0].toFixed(1) + ',' + B + ' ' + pts + ' ' + ptsArr[ptsArr.length - 1][0].toFixed(1) + ',' + B + '" fill="rgba(62,149,247,0.18)"/>';
-      svg += '<polyline points="' + pts + '" fill="none" stroke="' + COL_Z1 + '" stroke-width="2.2" stroke-linejoin="round"/>';
+      svg += '<polygon points="' + ptsArr[0][0].toFixed(1) + ',' + B + ' ' + pts + ' ' + ptsArr[ptsArr.length - 1][0].toFixed(1) + ',' + B + '" fill="rgba(50,173,230,0.18)"/>';
+      svg += '<polyline points="' + pts + '" fill="none" stroke="' + COL_C + '" stroke-width="2.2" stroke-linejoin="round"/>';
     }
   }
   if (hasHr && hrPts.length >= 2) {
@@ -3369,10 +3369,11 @@ function histImage() {
     return wt > 0 ? sum / wt : null;
   };
 
-  // Solid zone palette (matches new Strava share card design)
-  const COL_Z1 = '#3E95F7'; // Warmup / Cooldown / Manual
-  const COL_Z2 = '#57C466'; // Rest / Pause / Transport
-  const COL_Z5 = '#EF3340'; // Drag / Work (matches --red)
+  // Unified zone palette (matches interval builder + share cards)
+  const COL_W = '#FF9F0A';  // Warmup (orange from interval builder)
+  const COL_C = '#32ADE6';  // Cooldown / Manual (blue from interval builder)
+  const COL_Z2 = '#57C466'; // Rest / Pause / Transport (green from share cards)
+  const COL_Z5 = '#EF3340'; // Drag / Work (red from share cards / --red)
   const COL_HR = '#FFFFFF'; // Pure white HR curve
   const COL_SUB = '#D0D0D8';
   const COL_GRID = '#2A2A30';
@@ -3732,7 +3733,7 @@ function histImage() {
     laps.forEach((l) => {
       if (l.k === 'd' || l.sec <= 0 || l.v == null) return;
       const x1 = X(l.t0), x2 = X(l.t1), yTop = YS(l.v);
-      g.fillStyle = l.k === 'r' ? COL_Z2 : COL_Z1;
+      g.fillStyle = l.k === 'r' ? COL_Z2 : l.k === 'w' ? COL_W : COL_C;
       g.fillRect(x1, yTop, Math.max(1.5, x2 - x1), Math.max(2, chartB - yTop));
     });
     // Drag bars on top (solid red)
@@ -3751,11 +3752,11 @@ function histImage() {
       pts.forEach((p) => g.lineTo(p[0], p[1]));
       g.lineTo(chartR, chartB);
       g.closePath();
-      g.fillStyle = 'rgba(62, 149, 247, 0.35)';
+      g.fillStyle = 'rgba(50, 173, 230, 0.35)';
       g.fill();
       g.beginPath();
       pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
-      g.strokeStyle = COL_Z1;
+      g.strokeStyle = COL_C;
       g.lineWidth = 4;
       g.lineJoin = 'round';
       g.stroke();
