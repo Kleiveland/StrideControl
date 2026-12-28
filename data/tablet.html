@@ -2158,6 +2158,7 @@ function record(d) {
     hr: d.heartRate && d.heartRate.valid ? d.heartRate.bpm : 0,
     d: s.totalValidatedDistanceKm || 0,
     r: rSpd,
+    inc: d.incline && isFiniteNumber(d.incline.pct) ? d.incline.pct : 0,
     step: s.stepIndex || 0,
     se: s.stepElapsedMs || 0,
   });
@@ -3203,6 +3204,8 @@ function histPost(o) {
       r1x(l.v),
       l.hr ? Math.round(l.hr) : null,
       l.max ? Math.round(l.max) : null,
+      Math.round((l.inc || 0) * 10),
+      l.gi != null ? l.gi : -1,
     ]),
     samples: o.smp.slice(0, 150).map(toSampleTuple),
   };
@@ -3259,8 +3262,10 @@ function renderDone() {
       const name =
         x.k === 'w' ? 'Oppvarming' : x.k === 'c' ? 'Nedjogg' : x.k === 'd' ? 'Drag ' + ++nD : 'Hvile ' + ++nR;
       const hrs = part.filter((q) => q.hr > 0).map((q) => q.hr),
+        incs = part.filter((q) => isFiniteNumber(q.inc)).map((q) => q.inc),
         av = part.length ? part.reduce((a, q) => a + q.v, 0) / part.length : null,
-        dd = part.length ? part[part.length - 1].d - part[0].d : null;
+        dd = part.length ? part[part.length - 1].d - part[0].d : null,
+        avgInc = incs.length ? incs.reduce((a, b) => a + b, 0) / incs.length : isFiniteNumber(x.inc) ? x.inc : 0;
       laps.push({
         name,
         k: x.k,
@@ -3269,9 +3274,12 @@ function renderDone() {
         v: av,
         hr: hrs.length ? hrs.reduce((a, b) => a + b, 0) / hrs.length : null,
         max: hrs.length ? Math.max.apply(null, hrs) : null,
+        inc: avgInc,
+        gi: x.gi != null ? x.gi : -1,
       });
     });
-  } else
+  } else {
+    const incs = smp.filter((q) => isFiniteNumber(q.inc)).map((q) => q.inc);
     laps.push({
       name: 'Løp',
       k: 'w',
@@ -3280,7 +3288,10 @@ function renderDone() {
       v: durMs ? distKm / (durMs / 3600000) : null,
       hr: isFiniteNumber(sess.avgHeartRateBpm) && sess.avgHeartRateBpm > 0 ? sess.avgHeartRateBpm : null,
       max: isFiniteNumber(sess.maxHeartRateBpm) && sess.maxHeartRateBpm > 0 ? sess.maxHeartRateBpm : null,
+      inc: incs.length ? incs.reduce((a, b) => a + b, 0) / incs.length : 0,
+      gi: -1,
     });
+  }
   const dragLaps = laps.filter((l) => l.k === 'd' && l.v),
     fast = dragLaps.length
       ? Math.max.apply(
