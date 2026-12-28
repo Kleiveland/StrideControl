@@ -3462,10 +3462,6 @@ void WebServerManager::registerRoutes() {
 
     // GET /api/v1/backup/export
     server_.on("/api/v1/backup/export", HTTP_GET, [](AsyncWebServerRequest* request) {
-        AsyncResponseStream* stream = request->beginResponseStream("application/json");
-        stream->addHeader("Access-Control-Allow-Origin", "*");
-        stream->addHeader("Cache-Control", "no-cache");
-
         String scope = "complete";
         if (request->hasParam("scope") && request->getParam("scope")->value() == "machine") {
             scope = "machine";
@@ -3622,8 +3618,27 @@ void WebServerManager::registerRoutes() {
             }
         }
 
-        serializeJson(doc, *stream);
-        request->send(stream);
+        // Write to LittleFS temp file and serve via AsyncFileResponse to avoid AsyncResponseStream
+        // buffer truncation on large (>5.5 KB) complete backup payloads.
+        const char* exportPath = "/backup_export.tmp";
+        File outFile = LittleFS.open(exportPath, "w");
+        if (!outFile) {
+            request->send(500, "application/json", "{\"error\":\"Failed to open backup export file\"}");
+            return;
+        }
+        const size_t written = serializeJson(doc, outFile);
+        outFile.flush();
+        outFile.close();
+        if (written == 0) {
+            LittleFS.remove(exportPath);
+            request->send(500, "application/json", "{\"error\":\"Failed to serialize backup export\"}");
+            return;
+        }
+
+        AsyncWebServerResponse* resp = request->beginResponse(LittleFS, exportPath, "application/json");
+        resp->addHeader("Access-Control-Allow-Origin", "*");
+        resp->addHeader("Cache-Control", "no-cache");
+        request->send(resp);
     });
 
 
