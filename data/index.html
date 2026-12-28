@@ -287,7 +287,7 @@ details.tips li{margin-bottom:2px}
   .row .m{font-size:16px;margin-top:6px}
   .mobile-apphead{display:block;background:#fff;border-bottom:1px solid var(--sep);z-index:31;flex:none}
   .mobile-wordmark{height:44px;display:flex;align-items:center;justify-content:center;padding-top:5px}
-  .mobile-wordmark svg{display:block;width:172px;height:28px}
+  .mobile-wordmark img{display:block;width:172px;height:auto;filter:brightness(0)}
   .mobile-tabs{height:53px;display:grid;grid-template-columns:1fr 1fr;padding:0 47px;gap:56px}
   .mobile-tabs button{position:relative;border:0;background:transparent;color:var(--lab2);font-size:17px;font-weight:500}
   .mobile-tabs button.on{color:#111;font-weight:700}
@@ -437,13 +437,13 @@ details.tips li{margin-bottom:2px}
 .hcard .hd-btn{background:#fff;color:#0B0B0D;border:0;border-radius:4px;padding:10px 18px;font:700 14px/1 inherit;cursor:pointer;white-space:nowrap}
 .hcard .hd-btn.sec{background:#1E1E24;color:#fff;border:1px solid #383842}
 .hcard .hd-kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:14px 16px;margin-top:18px;padding-top:16px;border-top:1px solid #222228}
-@media (min-width:900px){.hcard .hd-kpis{grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px 20px}}
+@media (min-width:900px){.hcard .hd-kpis{display:flex;flex-wrap:nowrap;justify-content:space-between;align-items:flex-start;gap:20px}}
 .hcard .hd-kpi{display:flex;flex-direction:column;gap:4px}
-@media (min-width:900px){.hcard .hd-kpi{border-left:1px solid #222228;padding-left:18px}.hcard .hd-kpi:first-child{border-left:0;padding-left:0}}
-.hcard .hd-kpi .kl{font-size:11px;font-weight:700;letter-spacing:.08em;color:#8E8E93;text-transform:uppercase}
+@media (min-width:900px){.hcard .hd-kpi{border-left:1px solid #222228;padding-left:20px;min-width:0}.hcard .hd-kpi:first-child{border-left:0;padding-left:0}}
+.hcard .hd-kpi .kl{font-size:11px;font-weight:700;letter-spacing:.08em;color:#8E8E93;text-transform:uppercase;white-space:nowrap}
 .hcard .hd-kpi.hr .kl{color:#F8283B}
-.hcard .hd-kpi .kv{font-size:28px;font-weight:700;line-height:1.05;color:#fff}
-@media (min-width:900px){.hcard .hd-kpi .kv{font-size:34px}}
+.hcard .hd-kpi .kv{font-size:26px;font-weight:700;line-height:1.05;color:#fff;white-space:nowrap}
+@media (min-width:900px){.hcard .hd-kpi .kv{font-size:32px}}
 .hcard .hd-kpi .kv i{font-style:normal;font-size:14px;font-weight:600;color:#A0A0A8;margin-left:4px}
 .hcard .hd-kpi.hr .kv i{color:#F8283B}
 .hcard .hd-chart{margin-top:18px}
@@ -469,7 +469,7 @@ details.tips li{margin-bottom:2px}
     <select id="w-user" aria-label="Bruker"></select>
   </header>
   <header class="mobile-apphead mb-only">
-    <div class="mobile-wordmark"><svg viewBox="395 524 1206 145" role="img" aria-label="Sportsmaster" style="display:block;fill:#03000B"><path id="wordmark-path" d="m1600 559-1-1h-67l-1 1h-3l-1 1h-1l-1 1-3 1-6 6v1l-1 1v1l-2 3v2l-1 1v1l-1 1v1l-2 3v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-2 3v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-2 3v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-2 3v2l-1 1v3l1 1h21l3-3v-1l2-3v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l2-3v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l2-3v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l2-3v-2l1-1 1-3 2-2v-1l3-3h1l1-1h50l3-3v-1l1-1v-2l1-1v-2Zm-179 3-7 7-10 20v2l-3 4v2l-4 7v2l-6 11v2l-3 6v5l1 2 3 3 2 1h3l1 1h76l2-1 2-3v-2l2-4v-3h-65l-2-2 8-16 4-2h52l1-1h3l4-2 3-3h1l4-5 5-10v-2l5-9v-4l1-1-1-1v-2l-1-2-2-2-2-1h-2l-1-1h-62l-1 1h-5Zm8 28v-1l1-1v-1l2-2v-2l2-2v-1l1-1v-2l1-1v-1l4-4h1l1-1h34l2 2v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v2l-1 1v1l-3 3h-1l-1 1h-37Zm-97-32h-66l-1 1-6 1-5 3-5 6-10 20v2l-2 4 1 4 5 4h47l1 2-4 7v2l-3 6-5 4h-54l-2 2-4 8v2l2 1h66l1-1h5l8-4 4-4 1-3 2-2 1-4 4-7v-2l4-7v-2l1-1v-4l-2-4-3-2h-3l-1-1h-44l-1-1 4-7v-2l2-4 5-5h52l3-4v-2l2-3Zm-172 0-2 2-3 6v4h55l1 1v3l-1 1v2l-5 10-2 2h-50l-1 1h-3l-1 1h-2l-4 2-5 5v1l-2 2-3 6v2l-6 11v2l-2 3v4l1 1v2l3 3 2 1h2l1 1h71l2-1 2-2 1-3 3-4v-2l5-9v-2l5-9v-2l12-24v-2l3-6v-5l-1-1v-2l-4-4h-3l-1-1Zm38 46-1 1v1l-1 1v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-2 2h-1l-1 1h-35l-1-1v-1l1-1v-2l2-2v-1l1-1v-2l1-1v-1l2-2v-1l1-1v-1l3-3h30l1-1 1 1h4Zm-217 32 1 1h21l2-2 1-4 5-9v-2l18-37 3-9 3-4h23l2 2-28 61v3l2 1h19l2-1 23-48 6-16 2-2h22l2 2-1 4-27 57v3l2 1h19l4-3 12-25v-2l7-13v-2l8-15 3-9-1-4-2-3-6-3h-106l-4 1-4 3-6 11v2l-6 11v2l-12 25-3 9-6 11Zm19-77-1-1h-66l-1 1h-4l-7 4-4 4-1 3-2 2-2 4v2l-2 2-4 8v2l-2 4v3l1 2 5 4h48l1 2-2 2v2l-6 12-2 2h-2l-1 1h-55l-2 1-1 4-3 5v2l2 1h68l1-1h5l8-4 4-4 5-10v-2l4-7v-2l3-5v-8l-4-4h-2l-1-1h-46l-1-1 1-1v-2l6-12 2-2h2l1-1h52l3-4Zm-173-1h-61l-1 1h-3l-1 1h-2l-1 1h-1l-2 2h-1l-4 4v1l-2 2v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-2 3v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-2 3v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-2 3v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-2 3v2l-1 1v1l-2 3v2l-1 1v2h1l1 1h21l3-3v-1l2-3v-2l1-1v-1l1-1v-1l2-3v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l2-3v-2l1-1v-1l1-1v-1l2-3v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l2-3v-2l1-1v-1l4-4h46l2-2v-1l1-1v-2l1-1v-2l1-1Zm-182 4-7 7v1l-1 1v1l-1 1v1l-3 5v2l-1 1v1l-1 1v1l-1 1v1l-3 5v2l-2 2v2l-1 1v1l-3 5v2l-1 1v1l-1 1v1l-3 5v2l-1 1v2l-1 1v2l-1 1v3l1 1v2l4 4h1l1 1h4l1 1h63l1-1h4l1-1h3l1-1h1l3-3h1l2-2v-1l3-3v-1l2-2v-2l1-1v-1l1-1v-1l1-1v-1l3-5v-2l1-1v-1l1-1v-1l3-5v-2l1-1v-1l1-1v-1l1-1v-1l3-5v-2l2-2v-2l3-5v-2l1-1v-6l-1-1v-1l-4-4h-3l-1-1h-69l-1 1h-3l-1 1h-1l-1 1Zm61 11-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v2l-1 1v1l-1 1v1l-1 1v1l-2 2h-1l-2 2h-38l-1-1v-3l1-1v-1l1-1v-1l1-1v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l4-4h1l1-1h36Zm-84-12h-1l-2-2h-2l-1-1h-68l-1 1h-3l-1 1-5 2-5 5v1l-5 9v2l-1 1v1l-4 7v2l-6 11v2l-3 5v2l-7 13v2l-4 7v2l-2 2v2l-3 5v2l-1 1v1l-4 7v2l-4 7v4l1 1h22l2-2v-1l8-15v-2l6-11h50l1-1h6l1-1h2l4-3h1l5-5v-1l2-2v-1l2-3v-2l5-9v-2l5-9v-2l9-17v-2l1-1v-1l1-1v-2l1-1v-6l-1-1Zm-25 11v1l-1 1v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v2l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v1l-1 1v2l-1 1v1l-1 1v1l-1 1v2l-4 4h-1l-1 1h-36l-1-1 1-1v-1l1-1v-1l1-1v-1l1-1v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-2l1-1v-1l1-1v-1l1-1v-1l1-1v-1l1-1v-2l5-5h35Zm-75-14h-70l-1 1h-4l-7 4-6 7-3 6v2l-2 2-3 6v2l-2 3v7l2 3 5 2h46l1 1v2l-6 13-6 5h-65l-3 3v2l-3 6 3 2h76l1-1h5l7-3 5-4 1-3 2-2 1-4 7-14v-2l2-3v-6l-3-4-5-2h-46l-1-1v-2l6-12 5-4h56l2-2Zm878-34h-2l-1 1-1-1h-14l-1 1h-3l-2 2v1l-9 17v2l-1 1-3 7-2 2h-1l-1 1h-5l-1-1h-1l-1 1h-9l-1 1v1l-3 5-1 5h16l1 1v2l-6 11v2l-2 2v2l-6 11v2l-4 7v2l-5 9v2l-1 1v8l3 3h1l1 1h4l1 1h33l3-2v-2l3-5v-4h-22l-1-1v-3l11-21v-2l6-11v-2l5-9v-2l1-1v-1l1-1h25l3-4v-2l1-1 1-5h-22l-1-1v-1l2-2v-2l1-1v-1l9-17v-2l2-3v-3Zm-501 0h-21l-1 1h-1v1l-2 2v2l-2 2v1l-2 3v2l-8 15v2l-3 3-1-1h-1l-1 1h-9l-1-1h-1l-1 1h-8v1l-2 3v2l-2 3v3h21l1 1v2l-6 11v2l-6 11v2l-2 2v2l-3 5v2l-3 5v2l-1 1v1l-1 1v2l-1 1v8l3 4h1l1 1h3l1 1h34l1-1h1v-1l1-1v-2l1-1v-1l1-1v-2l1-1v-1l-1-1h-21l-2-2v-1l1-1v-2l9-17v-2l8-15v-2l3-5v-2l1-1v-1l3-3h24l3-5v-2l1-1v-2l1-1-1-1h-21l-1-1v-2l5-9v-2l8-15v-2l1-1Z" fill-rule="evenodd"/></svg></div>
+    <div class="mobile-wordmark"><img src="/sportsmaster.png" alt="Sportsmaster"></div>
     <nav class="mobile-tabs" id="mobile-tabs" aria-label="Appmodus"><button data-nav="list" class="on">Økter</button><button data-nav="hist">Historikk</button></nav>
   </header>
   <main id="main">
@@ -2805,7 +2805,7 @@ function renderHistDetail() {
   if (s.climbM >= 100) kpis.push({ l: 'Høydemeter', v: String(Math.round(s.climbM)), u: 'm' });
 
   // SVG chart matching solid Intervals.icu palette + pure white HR + low white elevation sub-chart (>= 100 m)
-  const COL_Z1 = '#3E95F7', COL_Z2 = '#57C466', COL_Z5 = '#F4432C', COL_HR = '#FFFFFF';
+  const COL_Z1 = '#3E95F7', COL_Z2 = '#57C466', COL_Z5 = '#EF3340', COL_HR = '#FFFFFF';
   const isPc = PC(), W2 = isPc ? 840 : 346;
   const mainH = isPc ? 240 : 186, elevGap = hasElev ? 30 : 0, elevH = hasElev ? (isPc ? 48 : 38) : 0;
   const H2 = mainH + elevGap + elevH;
@@ -3372,7 +3372,7 @@ function histImage() {
   // Solid zone palette (matches new Strava share card design)
   const COL_Z1 = '#3E95F7'; // Warmup / Cooldown / Manual
   const COL_Z2 = '#57C466'; // Rest / Pause / Transport
-  const COL_Z5 = '#F4432C'; // Drag / Work
+  const COL_Z5 = '#EF3340'; // Drag / Work (matches --red)
   const COL_HR = '#FFFFFF'; // Pure white HR curve
   const COL_SUB = '#D0D0D8';
   const COL_GRID = '#2A2A30';
@@ -3699,6 +3699,8 @@ function histImage() {
     g.fillStyle = '#FFFFFF';
     g.textAlign = 'right';
     g.fillText('Puls (bpm)', 1016, 484);
+    const pw = g.measureText('Puls (bpm)').width;
+    g.fillRect(1016 - pw - 26, 464, 16, 16);
   }
 
   // Horizontal gridlines & left speed ticks (0, 4, 8, 12, 16...)
@@ -3788,14 +3790,22 @@ function histImage() {
     });
     rawT.push(totalSec);
     const uniqT = Array.from(new Set(rawT.map((t) => Math.round(t)))).sort((a, b) => a - b);
-    let lastX = -1e9;
+    const lastLeft = chartR - g.measureText(fmtMS(totalSec)).width;
+    let prevRight = -1e9;
+    const minGap = 24;
     uniqT.forEach((t, idx) => {
+      const lbl = fmtMS(t);
+      const w = g.measureText(lbl).width;
       const px = X(t), isFirst = idx === 0, isLast = idx === uniqT.length - 1;
-      if (!isLast && chartR - px < 102) return;
-      if (!isLast && !isFirst && px - lastX < 102) return;
+      const left = isFirst ? px : isLast ? px - w : px - w / 2;
+      const right = left + w;
+      if (!isFirst && !isLast) {
+        if (left < prevRight + minGap) return;
+        if (right > lastLeft - minGap) return;
+      }
       g.textAlign = isFirst ? 'left' : isLast ? 'right' : 'center';
-      g.fillText(fmtMS(t), px, xLblY);
-      lastX = px;
+      g.fillText(lbl, px, xLblY);
+      prevRight = right;
     });
   } else {
     for (let i = 0; i <= 4; i++) {
@@ -3825,60 +3835,100 @@ function histImage() {
     g.lineWidth = 1;
     g.beginPath(); g.moveTo(64, 980); g.lineTo(1016, 980); g.stroke();
 
-    const cols = [64, 381, 699];
+    const aligns = ['left', 'center', 'right'];
+    const anchors = [64, CW / 2, 1016];
     thirdsRow.forEach((tr, i) => {
-      const x = cols[i];
-      g.textAlign = 'left';
+      const ax = anchors[i], al = aligns[i];
+      g.textAlign = al;
       g.fillStyle = COL_SUB;
       g.font = '400 34px ' + F;
-      g.fillText(tr.label, x, 1034);
+      g.fillText(tr.label, ax, 1034);
 
-      g.fillStyle = '#FFFFFF';
       g.font = '700 60px ' + F;
-      g.fillText(tr.val, x, 1108);
       const vw = g.measureText(tr.val).width;
       g.font = '700 28px ' + F;
-      g.fillText('km/t', x + vw + 8, 1108);
+      const uw = g.measureText('km/t').width;
+      const totalW = vw + 8 + uw;
+      const startX = al === 'left' ? ax : al === 'right' ? ax - totalW : ax - totalW / 2;
+
+      g.textAlign = 'left';
+      g.fillStyle = '#FFFFFF';
+      g.font = '700 60px ' + F;
+      g.fillText(tr.val, startX, 1108);
+      g.font = '700 28px ' + F;
+      g.fillText('km/t', startX + vw + 8, 1108);
 
       if (tr.hr) {
+        g.textAlign = al;
         g.fillStyle = COL_SUB;
         g.font = '400 34px ' + F;
-        g.fillText(tr.hr, x, 1162);
+        g.fillText(tr.hr, ax, 1162);
       }
     });
   }
 
-  // 8. Bottom centered white Sportsmaster logo (never StrideControl)
-  const wmPath = byId('wordmark-path');
-  if (wmPath) {
-    g.save();
-    const lw = 480, ls = lw / 1206;
-    g.translate(300, 1234);
-    g.scale(ls, ls);
-    g.translate(-395, -524);
-    g.fillStyle = '#FFFFFF';
-    g.fill(new Path2D(wmPath.getAttribute('d')), 'evenodd');
-    g.restore();
-  }
-
-  c.toBlob((bl) => {
-    const f = new File([bl], 'sportsmaster-t610-' + new Date(e.startedAt || Date.now()).toISOString().slice(0, 10) + '.png', { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [f] })) {
-      navigator.share({ files: [f] }).catch(() => {});
-    } else if (matchMedia('(pointer:coarse)').matches) {
-      byId('imgel').src = URL.createObjectURL(bl);
-      byId('imgov').classList.add('on');
+  // 8. Bottom centered crisp white Sportsmaster PNG logo (never StrideControl), with vector fallback
+  const finishExport = (logoImg) => {
+    if (logoImg && logoImg.naturalWidth > 0) {
+      g.save();
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(logoImg, 300, 1234, 480, 52);
+      g.restore();
     } else {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(bl);
-      a.download = f.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      const wmPath = byId('wordmark-path');
+      if (wmPath) {
+        g.save();
+        const lw = 480, ls = lw / 1206;
+        g.translate(300, 1234);
+        g.scale(ls, ls);
+        g.translate(-395, -524);
+        g.fillStyle = '#FFFFFF';
+        g.fill(new Path2D(wmPath.getAttribute('d')), 'evenodd');
+        g.restore();
+      }
     }
-  }, 'image/png');
+
+    c.toBlob((bl) => {
+      const f = new File([bl], 'sportsmaster-t610-' + new Date(e.startedAt || Date.now()).toISOString().slice(0, 10) + '.png', { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) {
+        navigator.share({ files: [f] }).catch(() => {});
+      } else if (matchMedia('(pointer:coarse)').matches) {
+        byId('imgel').src = URL.createObjectURL(bl);
+        byId('imgov').classList.add('on');
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(bl);
+        a.download = f.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      }
+    }, 'image/png');
+  };
+
+  const logoSrc = window.__smLogoSrc || '/sportsmaster.png';
+  if (!histImage._logo || histImage._logo._src !== logoSrc) {
+    const im = new Image();
+    im._src = logoSrc;
+    im.src = logoSrc;
+    histImage._logo = im;
+  }
+  const im = histImage._logo;
+  if (im.complete) {
+    finishExport(im.naturalWidth > 0 ? im : null);
+  } else {
+    im.addEventListener('load', () => finishExport(im), { once: true });
+    im.addEventListener('error', () => finishExport(null), { once: true });
+  }
 }
+try {
+  const _smPre = new Image();
+  _smPre._src = '/sportsmaster.png';
+  _smPre.src = '/sportsmaster.png';
+  histImage._logo = _smPre;
+} catch (_) {}
 
 const ACT = Object.assign({}, EDITOR_ACTIONS, {
   esel(el) {
