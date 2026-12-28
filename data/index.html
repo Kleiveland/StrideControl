@@ -2786,7 +2786,8 @@ function renderHistDetail() {
       elevPts.push([l.t1, cumE]);
     });
   }
-  const hasElev = elevPts.length >= 2 && cumE >= 15;
+  const elevDisplayM = Math.round(s.climbM > 0 ? s.climbM : cumE);
+  const hasElev = elevDisplayM >= 100 && elevPts.length >= 2 && cumE > 1;
 
   // KPI strip
   const kpis = [
@@ -2803,72 +2804,92 @@ function renderHistDetail() {
   }
   if (s.climbM >= 100) kpis.push({ l: 'Høydemeter', v: String(Math.round(s.climbM)), u: 'm' });
 
-  // SVG chart matching dark Strava/tablet style
-  const isPc = PC(), W2 = isPc ? 840 : 346, H2 = isPc ? 260 : 196;
-  const L = isPc ? 38 : 30, R = W2 - (hasHr ? (isPc ? 40 : 32) : 8), T0 = 10, B = H2 - 24;
+  // SVG chart matching solid Intervals.icu palette + pure white HR + low white elevation sub-chart (>= 100 m)
+  const COL_Z1 = '#3E95F7', COL_Z2 = '#57C466', COL_Z5 = '#F4432C', COL_HR = '#FFFFFF';
+  const isPc = PC(), W2 = isPc ? 840 : 346;
+  const mainH = isPc ? 240 : 186, elevGap = hasElev ? 30 : 0, elevH = hasElev ? (isPc ? 48 : 38) : 0;
+  const H2 = mainH + elevGap + elevH;
+  const L = isPc ? 38 : 30, R = W2 - (hasHr ? (isPc ? 40 : 32) : 8), T0 = 20, B = mainH - 22;
   const spdVals = !isManual
     ? laps.filter((l) => l.v != null && l.v > 0.5).map((l) => l.v)
     : smp.filter((q) => (q[1] || 0) >= 40).map((q) => q[1] / 10);
   if (!spdVals.length) smp.forEach((q) => { if ((q[1] || 0) >= 10) spdVals.push(q[1] / 10); });
-  let yLo = spdVals.length ? Math.max(0, Math.floor((Math.min.apply(null, spdVals) - 1.5) / 2) * 2) : 6;
-  let yHi = spdVals.length ? Math.ceil((Math.max.apply(null, spdVals) + 1.5) / 2) * 2 : 18;
+  let yLo = spdVals.length ? Math.max(0, Math.floor((Math.min.apply(null, spdVals) - 1) / 2) * 2) : 6;
+  let yHi = spdVals.length ? Math.ceil(Math.max.apply(null, spdVals) / 2) * 2 : 18;
+  if (yHi - yLo < 6) yLo = Math.max(0, yHi - 6);
   if (yHi - yLo < 6) yHi = yLo + 6;
   const stp = yHi - yLo > 12 ? 4 : 2;
-  let hrLo = 100, hrHi = 180;
+  let hrLo = 100, hrHi = 200;
   if (hasHr && hrPts.length) {
     const hs = hrPts.map((q) => q[2]);
-    hrLo = Math.max(60, Math.floor((Math.min.apply(null, hs) - 10) / 10) * 10);
-    hrHi = Math.min(220, Math.ceil((Math.max.apply(null, hs) + 8) / 10) * 10);
-    if (hrHi - hrLo < 40) hrHi = hrLo + 40;
+    hrLo = Math.max(60, Math.floor((Math.min.apply(null, hs) - 10) / 20) * 20);
+    hrHi = Math.min(240, Math.ceil((Math.max.apply(null, hs) + 26) / 20) * 20);
+    if (hrHi - hrLo < 60) hrHi = hrLo + 60;
   }
   const X = (t) => L + clamp(t / totalSec, 0, 1) * (R - L);
   const YS = (v) => B - clamp((v - yLo) / (yHi - yLo), 0, 1) * (B - T0);
   const YH = (h) => B - clamp((h - hrLo) / (hrHi - hrLo), 0, 1) * (B - T0);
 
   let svg = '';
-  const yTicks = [];
-  for (let v = yLo; v <= yHi; v += stp) yTicks.push(v);
-  yTicks.forEach((v) => {
-    const y = YS(v).toFixed(1);
-    svg += '<line x1="' + L + '" x2="' + R + '" y1="' + y + '" y2="' + y + '" stroke="#222228" stroke-width="1"/>';
-    svg += '<text x="' + (L - 6) + '" y="' + (YS(v) + 4).toFixed(1) + '" text-anchor="end" fill="#8E8E93" font-size="11">' + v + '</text>';
-  });
-  if (hasHr) {
-    const nT = Math.max(2, yTicks.length - 1);
-    for (let i = 0; i <= nT; i++) {
-      const f = i / nT;
-      svg += '<text x="' + (R + 6) + '" y="' + (B - f * (B - T0) + 4).toFixed(1) + '" text-anchor="start" fill="#8E8E93" font-size="11">' + Math.round(hrLo + f * (hrHi - hrLo)) + '</text>';
-    }
+  svg += '<text x="' + (L - 6) + '" y="12" text-anchor="end" fill="#8E8E93" font-size="10" font-weight="600">km/t</text>';
+  if (isManual) {
+    svg += '<rect x="' + (L + 2) + '" y="4" width="8" height="8" fill="' + COL_Z1 + '"/>';
+    svg += '<text x="' + (L + 14) + '" y="12" text-anchor="start" fill="#E5E5EA" font-size="10" font-weight="600">Møllefart</text>';
   }
-  if (hasElev) {
-    const YE = (m) => B - clamp(m / cumE, 0, 1) * ((B - T0) * 0.56);
-    const pts = elevPts.map((p) => X(p[0]).toFixed(1) + ',' + YE(p[1]).toFixed(1)).join(' ');
-    svg += '<polygon points="' + X(elevPts[0][0]).toFixed(1) + ',' + B + ' ' + pts + ' ' + X(elevPts[elevPts.length - 1][0]).toFixed(1) + ',' + B + '" fill="rgba(255,255,255,0.09)"/>';
-    svg += '<polyline points="' + pts + '" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="1.2"/>';
+  if (hasHr) {
+    svg += '<line x1="' + (R - 36) + '" x2="' + (R - 26) + '" y1="9" y2="9" stroke="' + COL_HR + '" stroke-width="2"/>';
+    svg += '<text x="' + (R - 2) + '" y="12" text-anchor="end" fill="' + COL_HR + '" font-size="10" font-weight="600">Puls</text>';
+    svg += '<text x="' + (R + 6) + '" y="12" text-anchor="start" fill="#8E8E93" font-size="10" font-weight="600">bpm</text>';
+  }
+  for (let v = yLo; v <= yHi; v += stp) {
+    const y = YS(v).toFixed(1);
+    svg += '<line x1="' + L + '" x2="' + R + '" y1="' + y + '" y2="' + y + '" stroke="#1E1E22" stroke-width="1"/>';
+    svg += '<text x="' + (L - 6) + '" y="' + (YS(v) + 4).toFixed(1) + '" text-anchor="end" fill="#8E8E93" font-size="11">' + v + '</text>';
+  }
+  if (hasHr) {
+    for (let h = hrLo; h <= hrHi; h += 20) {
+      svg += '<text x="' + (R + 6) + '" y="' + (YH(h) + 4).toFixed(1) + '" text-anchor="start" fill="#8E8E93" font-size="11">' + h + '</text>';
+    }
   }
   if (!isManual) {
     laps.forEach((l) => {
       if (l.k === 'd' || !l.sec || !l.v) return;
-      svg += '<rect x="' + X(l.t0).toFixed(1) + '" y="' + YS(l.v).toFixed(1) + '" width="' + Math.max(1, X(l.t1) - X(l.t0)).toFixed(1) + '" height="' + Math.max(1, B - YS(l.v)).toFixed(1) + '" fill="#2C2C32"/>';
+      svg += '<rect x="' + X(l.t0).toFixed(1) + '" y="' + YS(l.v).toFixed(1) + '" width="' + Math.max(1, X(l.t1) - X(l.t0)).toFixed(1) + '" height="' + Math.max(1, B - YS(l.v)).toFixed(1) + '" fill="' + (l.k === 'r' ? COL_Z2 : COL_Z1) + '"/>';
     });
     laps.forEach((l) => {
       if (l.k !== 'd' || !l.sec || !l.v) return;
-      const rw = X(l.t1) - X(l.t0), ins = rw >= 6 ? 0.8 : rw >= 3 ? 0.4 : 0;
-      svg += '<rect x="' + (X(l.t0) + ins).toFixed(1) + '" y="' + YS(l.v).toFixed(1) + '" width="' + Math.max(1.5, rw - ins * 2).toFixed(1) + '" height="' + Math.max(1, B - YS(l.v)).toFixed(1) + '" fill="#FFFFFF"/>';
+      const rw = X(l.t1) - X(l.t0), ins = rw >= 6 ? 0.6 : rw >= 3 ? 0.3 : 0;
+      svg += '<rect x="' + (X(l.t0) + ins).toFixed(1) + '" y="' + YS(l.v).toFixed(1) + '" width="' + Math.max(1.5, rw - ins * 2).toFixed(1) + '" height="' + Math.max(1, B - YS(l.v)).toFixed(1) + '" fill="' + COL_Z5 + '"/>';
     });
   } else {
-    const fp = smp.filter((q) => (q[1] || 0) >= 40).map((q) => X(q[0]).toFixed(1) + ',' + YS(q[1] / 10).toFixed(1)).join(' ');
-    const pts = fp || smp.filter((q) => (q[1] || 0) > 0).map((q) => X(q[0]).toFixed(1) + ',' + YS(q[1] / 10).toFixed(1)).join(' ');
-    if (pts) svg += '<polyline points="' + pts + '" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linejoin="round"/>';
+    const fp = smp.filter((q) => (q[1] || 0) >= 40).map((q) => [X(q[0]), YS(q[1] / 10)]);
+    const ptsArr = fp.length >= 2 ? fp : smp.filter((q) => (q[1] || 0) > 0).map((q) => [X(q[0]), YS(q[1] / 10)]);
+    if (ptsArr.length >= 2) {
+      const pts = ptsArr.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+      svg += '<polygon points="' + ptsArr[0][0].toFixed(1) + ',' + B + ' ' + pts + ' ' + ptsArr[ptsArr.length - 1][0].toFixed(1) + ',' + B + '" fill="rgba(62,149,247,0.18)"/>';
+      svg += '<polyline points="' + pts + '" fill="none" stroke="' + COL_Z1 + '" stroke-width="2.2" stroke-linejoin="round"/>';
+    }
   }
   if (hasHr && hrPts.length >= 2) {
     const hpts = hrPts.map((q) => X(q[0]).toFixed(1) + ',' + YH(q[2]).toFixed(1)).join(' ');
-    svg += '<polyline points="' + hpts + '" fill="none" stroke="#F8283B" stroke-width="2.2" stroke-linejoin="round"/>';
+    svg += '<polyline points="' + hpts + '" fill="none" stroke="rgba(11,11,13,0.48)" stroke-width="3.6" stroke-linejoin="round"/>';
+    svg += '<polyline points="' + hpts + '" fill="none" stroke="' + COL_HR + '" stroke-width="1.9" stroke-linejoin="round"/>';
   }
-  svg += '<line x1="' + L + '" x2="' + R + '" y1="' + B + '" y2="' + B + '" stroke="#38383D" stroke-width="1"/>';
+  svg += '<line x1="' + L + '" x2="' + R + '" y1="' + B + '" y2="' + B + '" stroke="#2E2E34" stroke-width="1"/>';
   for (let i = 0; i <= 4; i++) {
     const t = (totalSec * i) / 4;
-    svg += '<text x="' + X(t).toFixed(1) + '" y="' + (H2 - 6) + '" text-anchor="' + (i === 0 ? 'start' : i === 4 ? 'end' : 'middle') + '" fill="#A0A0A8" font-size="11">' + fmtMS(t) + '</text>';
+    svg += '<text x="' + X(t).toFixed(1) + '" y="' + (mainH - 6) + '" text-anchor="' + (i === 0 ? 'start' : i === 4 ? 'end' : 'middle') + '" fill="#8E8E93" font-size="11">' + fmtMS(t) + '</text>';
+  }
+  if (hasElev) {
+    const eT = mainH + elevGap - 4, eB = eT + elevH - 4;
+    const YE = (m) => eB - clamp(m / cumE, 0, 1) * (elevH - 8);
+    const epts = elevPts.map((p) => X(p[0]).toFixed(1) + ',' + YE(p[1]).toFixed(1)).join(' ');
+    svg += '<text x="' + L + '" y="' + (eT - 5) + '" text-anchor="start" fill="#8E8E93" font-size="10" font-weight="500">Høyde</text>';
+    svg += '<text x="' + R + '" y="' + (eT - 5) + '" text-anchor="end" fill="#FFFFFF" font-size="11" font-weight="600">' + elevDisplayM + ' m</text>';
+    svg += '<line x1="' + L + '" x2="' + R + '" y1="' + eT + '" y2="' + eT + '" stroke="#1E1E22" stroke-width="1"/>';
+    svg += '<line x1="' + L + '" x2="' + R + '" y1="' + eB + '" y2="' + eB + '" stroke="#1E1E22" stroke-width="1"/>';
+    svg += '<polygon points="' + X(elevPts[0][0]).toFixed(1) + ',' + eB + ' ' + epts + ' ' + X(elevPts[elevPts.length - 1][0]).toFixed(1) + ',' + eB + '" fill="rgba(255,255,255,0.14)"/>';
+    svg += '<polyline points="' + epts + '" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>';
   }
 
   const showIncCol = laps.some((l) => l.inc >= 1.0);
@@ -2892,206 +2913,383 @@ function renderHistDetail() {
   setHtmlIfChanged(
     byId('h-det'),
     '<div class="hcard">' +
-      (!isPc ? '<div class="hd-top"><button data-act="hback">‹ Historikk</button><div class="hd-acts"><button data-act="htcx">Last ned økt</button><button class="pri" data-act="himg">Del bilde</button></div></div>' : '') +
+      (!isPc ? '<div class="hd-top"><button data-act="hback">‹ Historikk</button><div class="hd-acts"><button data-act="hfit">Last ned økt</button><button class="pri" data-act="himg">Del bilde</button></div></div>' : '') +
       '<div class="hd-pad">' +
         '<div class="hd-head"><div><div class="hd-bar"></div><h3 class="hd-title">' + escapeHtml(e.workoutName || 'Økt') + '</h3><div class="hd-date">' + fmtDate(e.startedAt) + '</div></div>' +
-        (isPc ? '<div class="hd-btns"><button class="hd-btn sec" data-act="htcx">Last ned økt</button><button class="hd-btn" data-act="himg">Del bilde</button></div>' : '') + '</div>' +
+        (isPc ? '<div class="hd-btns"><button class="hd-btn sec" data-act="hfit">Last ned økt</button><button class="hd-btn" data-act="himg">Del bilde</button></div>' : '') + '</div>' +
         '<div class="hd-kpis">' + kpis.map((k) => '<div class="hd-kpi' + (k.hr ? ' hr' : '') + '"><span class="kl">' + k.l + '</span><span class="kv">' + escapeHtml(k.v) + (k.u ? '<i>' + escapeHtml(k.u) + '</i>' : '') + '</span></div>').join('') + '</div>' +
-        '<div class="hd-chart"><svg viewBox="0 0 ' + W2 + ' ' + H2 + '">' + svg + '</svg>' +
-          '<div class="hd-leg"><span><i style="display:inline-block;width:' + (!isManual ? '10px;height:10px' : '16px;height:3px') + ';background:#fff"></i>Møllefart</span>' +
-          (hasHr ? '<span><i style="display:inline-block;width:16px;height:3px;background:#F8283B"></i>Puls</span>' : '') +
-          (hasElev ? '<span><i style="display:inline-block;width:12px;height:10px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.38)"></i>Høyde</span>' : '') +
-          '</div></div>' +
+        '<div class="hd-chart"><svg viewBox="0 0 ' + W2 + ' ' + H2 + '">' + svg + '</svg></div>' +
         bottomHtml +
       '</div></div>'
   );
 }
 
-function histExportTcx() {
+function histExportFit() {
   const e = W.he;
   if (!e) return;
   const s = e.summary || {},
     rawLaps = Array.isArray(e.laps) ? e.laps : [],
     smp = Array.isArray(e.samples) ? e.samples : [];
-  const startMs = Number(e.startedAt) || Date.now();
-  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const xEsc = (str) => String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const fmt1 = (v) => (Number.isFinite(v) ? v.toFixed(1).replace('.', ',') : '');
+  const FIT_EPOCH = 631065600;
+  const startUnixSec = Math.round((Number(e.startedAt) || Date.now()) / 1000);
+  const fitStartTs = Math.max(0, startUnixSec - FIT_EPOCH);
 
+  // Normalize laps so timestamps are strictly contiguous
   let tc = 0;
   const laps = rawLaps.length
     ? rawLaps.map((l) => {
-        const dur = Math.max(1, Number(l[2]) || 0), t0 = tc; tc += dur;
+        const dur = Math.max(1, Math.round(Number(l[2]) || 0)),
+          t0 = tc;
+        tc += dur;
         return {
-          name: String(l[0] || ''), k: String(l[1] || 'w'), sec: dur, t0, t1: tc,
-          distM: l[3] != null && Number.isFinite(l[3]) ? Number(l[3]) : null,
-          v: l[4] != null && Number.isFinite(l[4]) ? Number(l[4]) : null,
-          hr: l[5] != null && Number.isFinite(l[5]) ? Math.round(Number(l[5])) : null,
-          maxHr: l[6] != null && Number.isFinite(l[6]) ? Math.round(Number(l[6])) : null,
-          inc: l.length >= 8 && l[7] != null && Number.isFinite(l[7]) ? Number(l[7]) / 10 : 0,
-          gi: l.length >= 9 && l[8] != null && Number.isFinite(l[8]) ? Number(l[8]) : -1,
+          k: String(l[1] || 'w'),
+          sec: dur,
+          t0,
+          t1: tc,
+          distM: l[3] != null && Number.isFinite(l[3]) ? Math.max(0, Number(l[3])) : null,
+          v: l[4] != null && Number.isFinite(l[4]) ? Math.max(0, Number(l[4])) : 0,
+          inc: l.length >= 8 && l[7] != null && Number.isFinite(l[7]) ? Math.max(0, Number(l[7]) / 10) : 0,
         };
       })
-    : [{ name: 'Løp', k: 'w', sec: Math.max(1, s.s || 1), t0: 0, t1: Math.max(1, s.s || 1), distM: Math.round((s.km || 0) * 1000), v: s.avgKmh || 0, hr: s.avgHr || null, maxHr: s.maxHr || null, inc: 0, gi: -1 }];
-  const totalSec = Math.max(s.s || 0, tc, smp.length ? smp[smp.length - 1][0] : 0, 1);
+    : [
+        {
+          k: 'w',
+          sec: Math.max(1, Math.round(Number(s.s) || 1)),
+          t0: 0,
+          t1: Math.max(1, Math.round(Number(s.s) || 1)),
+          distM: s.km != null ? Math.round(Number(s.km) * 1000) : 0,
+          v: Number(s.avgKmh) || 0,
+          inc: 0,
+        },
+      ];
+  if (rawLaps.length <= 1 && s.s > laps[0].sec) {
+    laps[0].sec = Math.round(s.s);
+    laps[0].t1 = laps[0].sec;
+    tc = laps[0].sec;
+  }
+  const totalSec = Math.max(1, tc);
 
-  // Build dense (~5s) interpolated trackpoints with cumulative distance & altitude
-  const srcPts = smp.length
-    ? smp.map((q) => ({
-        t: Number(q[0]) || 0,
-        v: (Number(q[1]) || 0) / 10,
-        hr: Number(q[2]) || 0,
-        d: Number(q[3]) || 0,
-        inc: q.length >= 6 && Number.isFinite(q[5]) ? Math.max(0, Number(q[5]) / 10) : null,
-        cad: q.length >= 7 && Number.isFinite(q[6]) ? Math.max(0, Math.round(Number(q[6]))) : 0,
-      }))
-    : [{ t: 0, v: s.avgKmh || 0, hr: s.avgHr || 0, d: 0, inc: 0, cad: 0 }, { t: totalSec, v: s.avgKmh || 0, hr: s.avgHr || 0, d: Math.round((s.km || 0) * 1000), inc: 0, cad: 0 }];
-
-  const lapIncAt = (t) => {
-    const l = laps.find((x) => t >= x.t0 && t <= x.t1);
-    return l ? Math.max(0, l.inc || 0) : 0;
+  // Prepare sorted source samples
+  const lapAt = (t) => {
+    for (let i = 0; i < laps.length; i++) {
+      if (t >= laps[i].t0 && (i === laps.length - 1 ? t <= laps[i].t1 : t < laps[i].t1)) return laps[i];
+    }
+    return laps[laps.length - 1];
   };
-  const dense = [];
-  for (let i = 0; i < srcPts.length; i++) {
-    const a = srcPts[i];
-    dense.push({ ...a, inc: a.inc != null ? a.inc : lapIncAt(a.t) });
-    if (i + 1 < srcPts.length) {
-      const b = srcPts[i + 1];
-      const dt = b.t - a.t;
-      if (dt > 6) {
-        const steps = Math.ceil(dt / 5);
-        for (let k = 1; k < steps; k++) {
-          const f = k / steps;
-          const tt = a.t + dt * f;
-          dense.push({
-            t: tt,
-            v: a.v + (b.v - a.v) * f,
-            hr: a.hr > 0 && b.hr > 0 ? Math.round(a.hr + (b.hr - a.hr) * f) : (a.hr || b.hr),
-            d: a.d + (b.d - a.d) * f,
-            inc: a.inc != null && b.inc != null ? a.inc + (b.inc - a.inc) * f : lapIncAt(tt),
-            cad: a.cad > 0 && b.cad > 0 ? Math.round(a.cad + (b.cad - a.cad) * f) : (a.cad || b.cad),
-          });
-        }
-      }
-    }
-  }
-  // Compute cumulative altitude (normalized to summary.climbM if climbM > 0 and raw > 0)
-  let rawElev = 0;
-  dense.forEach((p, idx) => {
-    if (idx > 0 && p.d > dense[idx - 1].d && p.inc > 0) {
-      rawElev += (p.d - dense[idx - 1].d) * (p.inc / 100);
-    }
-    p.alt = rawElev;
-  });
-  const targetClimb = s.climbM > 0 ? Number(s.climbM) : rawElev;
-  if (targetClimb > 0) {
-    if (rawElev > 0.5) {
-      const sc = targetClimb / rawElev;
-      dense.forEach((p) => { p.alt *= sc; });
-    } else if (dense.length > 1) {
-      const maxD = Math.max(1, dense[dense.length - 1].d);
-      dense.forEach((p) => { p.alt = (p.d / maxD) * targetClimb; });
-    }
-  }
+  const srcPts = smp
+    .filter((q) => Array.isArray(q) && Number.isFinite(q[0]))
+    .map((q) => ({
+      t: Math.max(0, Number(q[0])),
+      v: Math.max(0, (Number(q[1]) || 0) / 10),
+      hr: Number(q[2]) > 0 ? Math.min(254, Math.round(Number(q[2]))) : 0,
+      d: Math.max(0, Number(q[3]) || 0),
+      inc: q.length >= 6 && Number.isFinite(q[5]) ? Math.max(0, Number(q[5]) / 10) : null,
+      cad: q.length >= 7 && Number.isFinite(q[6]) && Number(q[6]) > 0 ? Math.min(254, Math.round(Number(q[6]))) : 0,
+    }))
+    .sort((a, b) => a.t - b.t);
 
-  // Build structured Notes (interval recipe + Sportsmaster T610; manual -> only Sportsmaster T610)
-  const hasDrags = laps.some((l) => l.k === 'd');
-  const isManual = e.mode === 'manual' || laps.length <= 1 || !hasDrags;
-  let notes = 'Sportsmaster T610';
-  if (!isManual) {
-    const fmtDurShort = (sec) => (sec >= 60 && sec % 60 === 0 ? Math.round(sec / 60) + ' min' : Math.round(sec) + ' s');
-    const lines = [];
-    if (e.workoutName) lines.push(e.workoutName);
-    let i = 0;
-    while (i < laps.length) {
-      const l = laps[i];
-      if (l.k === 'w' || l.k === 'c') {
-        lines.push('');
-        lines.push('- ' + (l.k === 'w' ? 'Oppvarming' : 'Nedjogg') + ' ' + fmtDurShort(l.sec));
-        i++;
-      } else if (l.k === 'd') {
-        const gi = l.gi;
-        const drags = [l], rests = [];
-        let j = i + 1;
-        while (j < laps.length) {
-          const nxt = laps[j];
-          if (nxt.k === 'd' && ((gi >= 0 && nxt.gi === gi) || (gi < 0 && Math.abs(nxt.sec - l.sec) / Math.max(1, l.sec) <= 0.15))) {
-            drags.push(nxt); j++;
-          } else if (nxt.k === 'r' && j + 1 < laps.length && laps[j + 1].k === 'd' && ((gi >= 0 && laps[j + 1].gi === gi) || (gi < 0 && Math.abs(laps[j + 1].sec - l.sec) / Math.max(1, l.sec) <= 0.15))) {
-            rests.push(nxt); j++;
-          } else break;
-        }
-        const avgDV = drags.reduce((a, x) => a + (x.v || 0), 0) / drags.length;
-        const avgDInc = drags.reduce((a, x) => a + (x.inc || 0), 0) / drags.length;
-        const avgDSec = Math.round(drags.reduce((a, x) => a + x.sec, 0) / drags.length);
-        lines.push('');
-        if (drags.length > 1) lines.push(drags.length + '×');
-        lines.push('- Drag ' + fmtDurShort(avgDSec) + (avgDV > 0.5 ? ' · ' + fmt1(avgDV) + ' km/t' : '') + (avgDInc >= 1.0 ? ' · ' + fmt1(avgDInc).replace(',0', '') + ' %' : ''));
-        if (rests.length) {
-          const avgRV = rests.reduce((a, x) => a + (x.v || 0), 0) / rests.length;
-          const avgRSec = Math.round(rests.reduce((a, x) => a + x.sec, 0) / rests.length);
-          lines.push('- Hvile ' + fmtDurShort(avgRSec) + (avgRV > 0.5 ? ' · ' + fmt1(avgRV) + ' km/t' : ''));
-        }
-        i = j;
+  // Generate 1 Hz records from t = 0 .. totalSec (inclusive, never truncating final cooldown lap)
+  const records = [];
+  let srcIdx = 0;
+  let lastDist = 0;
+  for (let t = 0; t <= totalSec; t++) {
+    const curLap = lapAt(t);
+    while (srcIdx + 1 < srcPts.length && srcPts[srcIdx + 1].t <= t) srcIdx++;
+    let v = curLap.v,
+      hr = 0,
+      d = lastDist,
+      inc = curLap.inc,
+      cad = 0;
+    if (srcPts.length) {
+      const a = srcPts[srcIdx];
+      const b = srcIdx + 1 < srcPts.length ? srcPts[srcIdx + 1] : null;
+      if (b && b.t > a.t && t >= a.t && t <= b.t) {
+        const f = (t - a.t) / (b.t - a.t);
+        v = a.v + (b.v - a.v) * f;
+        hr = a.hr > 0 && b.hr > 0 ? Math.round(a.hr + (b.hr - a.hr) * f) : (a.hr || b.hr);
+        d = a.d + (b.d - a.d) * f;
+        inc = a.inc != null && b.inc != null ? a.inc + (b.inc - a.inc) * f : curLap.inc;
+        cad = a.cad > 0 && b.cad > 0 ? Math.round(a.cad + (b.cad - a.cad) * f) : (a.cad || b.cad);
+      } else if (t < a.t) {
+        v = a.v || curLap.v;
+        hr = a.hr;
+        d = a.t > 0 ? (a.d * t) / a.t : a.d;
+        inc = a.inc != null ? a.inc : curLap.inc;
+        cad = a.cad;
       } else {
-        if (l.sec >= 30) {
-          lines.push('');
-          lines.push('- Pause ' + fmtDurShort(l.sec) + (l.v > 0.5 ? ' · ' + fmt1(l.v) + ' km/t' : ''));
-        }
-        i++;
+        // Past last stored sample (e.g. final seconds of cooldown): continue smoothly at lap/last speed
+        const dtExtra = t - a.t;
+        v = curLap.v > 0 ? curLap.v : a.v;
+        hr = a.hr;
+        d = a.d + (v / 3.6) * dtExtra;
+        inc = a.inc != null ? a.inc : curLap.inc;
+        cad = a.cad;
       }
+    } else if (t > 0) {
+      d = lastDist + v / 3.6;
     }
-    lines.push('');
-    lines.push('Sportsmaster T610');
-    notes = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (d < lastDist) d = lastDist;
+    lastDist = d;
+    const mps = v / 3.6;
+    const spm = cad > 0 ? cad * 2 : 0;
+    const stepLenMm10 = mps > 0.1 && spm > 0 ? Math.min(65534, Math.round(((mps * 60) / spm) * 10000)) : 0xFFFF;
+    const grade100 = Number.isFinite(inc) ? Math.max(-32768, Math.min(32766, Math.round(inc * 100))) : 0x7FFF;
+    records.push({ t, v, hr, d, inc, cad, alt: 0, stepLenMm10, grade100 });
   }
 
-  // Assemble TCX XML
-  const xml = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">',
-    '  <Activities>',
-    '    <Activity Sport="Running">',
-    '      <Id>' + iso(startMs) + '</Id>',
-  ];
-
-  laps.forEach((l, li) => {
-    const pts = dense.filter((p) => p.t >= l.t0 && (li === laps.length - 1 ? p.t <= l.t1 + 1 : p.t < l.t1));
-    const lapDist = l.distM != null ? l.distM : (pts.length >= 2 ? Math.max(0, pts[pts.length - 1].d - pts[0].d) : Math.round(((l.v || 0) / 3.6) * l.sec));
-    const maxSpdMs = pts.length ? Math.max.apply(null, pts.map((p) => p.v / 3.6)) : ((l.v || 0) / 3.6);
-    xml.push('      <Lap StartTime="' + iso(startMs + l.t0 * 1000) + '">');
-    xml.push('        <TotalTimeSeconds>' + l.sec.toFixed(1) + '</TotalTimeSeconds>');
-    xml.push('        <DistanceMeters>' + lapDist.toFixed(1) + '</DistanceMeters>');
-    if (maxSpdMs > 0) xml.push('        <MaximumSpeed>' + maxSpdMs.toFixed(3) + '</MaximumSpeed>');
-    xml.push('        <Calories>0</Calories>');
-    if (l.hr > 0) xml.push('        <AverageHeartRateBpm><Value>' + l.hr + '</Value></AverageHeartRateBpm>');
-    if (l.maxHr > 0) xml.push('        <MaximumHeartRateBpm><Value>' + l.maxHr + '</Value></MaximumHeartRateBpm>');
-    xml.push('        <Intensity>' + (l.k === 'd' ? 'Active' : 'Resting') + '</Intensity>');
-    xml.push('        <TriggerMethod>Manual</TriggerMethod>');
-    if (pts.length) {
-      xml.push('        <Track>');
-      pts.forEach((p) => {
-        xml.push('          <Trackpoint>');
-        xml.push('            <Time>' + iso(startMs + p.t * 1000) + '</Time>');
-        xml.push('            <AltitudeMeters>' + (p.alt || 0).toFixed(2) + '</AltitudeMeters>');
-        xml.push('            <DistanceMeters>' + p.d.toFixed(1) + '</DistanceMeters>');
-        if (p.hr > 0) xml.push('            <HeartRateBpm><Value>' + Math.round(p.hr) + '</Value></HeartRateBpm>');
-        xml.push('            <Extensions><ns3:TPX><ns3:Speed>' + (p.v / 3.6).toFixed(3) + '</ns3:Speed>' + (p.cad > 0 ? '<ns3:RunCadence>' + p.cad + '</ns3:RunCadence>' : '') + '</ns3:TPX></Extensions>');
-        xml.push('          </Trackpoint>');
-      });
-      xml.push('        </Track>');
+  // Scale final distance gently to summary.km if summary.km is valid & close, otherwise keep record distance
+  const recMaxD = records.length ? records[records.length - 1].d : 0;
+  if (s.km > 0 && recMaxD > 0) {
+    const targetD = Number(s.km) * 1000;
+    if (Math.abs(targetD - recMaxD) / Math.max(1, targetD) <= 0.15) {
+      const ds = targetD / recMaxD;
+      records.forEach((r) => { r.d *= ds; });
     }
-    xml.push('      </Lap>');
+  }
+
+  // Cumulative altitude normalized to summary.climbM
+  let rawElev = 0;
+  for (let i = 1; i < records.length; i++) {
+    const dd = records[i].d - records[i - 1].d;
+    if (dd > 0 && records[i].inc > 0) rawElev += dd * (records[i].inc / 100);
+    records[i].alt = rawElev;
+  }
+  const targetAscent = s.climbM > 0 ? Number(s.climbM) : rawElev;
+  if (targetAscent > 0) {
+    if (rawElev > 0.5) {
+      const sc = targetAscent / rawElev;
+      records.forEach((r) => { r.alt *= sc; });
+    } else if (records.length > 1) {
+      const md = Math.max(1, records[records.length - 1].d);
+      records.forEach((r) => { r.alt = (r.d / md) * targetAscent; });
+    }
+  }
+
+  // Helper: compute exact stats from a slice of records
+  const sliceStats = (arr) => {
+    const d0 = arr.length ? arr[0].d : 0;
+    const d1 = arr.length ? arr[arr.length - 1].d : 0;
+    const distM = Math.max(0, d1 - d0);
+    const durS = arr.length >= 2 ? Math.max(1, arr[arr.length - 1].t - arr[0].t) : 1;
+    const avgSpdMs = distM / durS;
+    const maxSpdMs = arr.length ? Math.max.apply(null, arr.map((r) => r.v / 3.6)) : 0;
+    const hrs = arr.filter((r) => r.hr > 0).map((r) => r.hr);
+    const cads = arr.filter((r) => r.cad > 0).map((r) => r.cad);
+    const sls = arr.filter((r) => r.stepLenMm10 !== 0xFFFF).map((r) => r.stepLenMm10);
+    return {
+      distM,
+      avgSpdMs,
+      maxSpdMs: Math.max(avgSpdMs, maxSpdMs),
+      avgHr: hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : 0xFF,
+      maxHr: hrs.length ? Math.max.apply(null, hrs) : 0xFF,
+      avgCad: cads.length ? Math.round(cads.reduce((a, b) => a + b, 0) / cads.length) : 0xFF,
+      avgStepLen: sls.length ? Math.round(sls.reduce((a, b) => a + b, 0) / sls.length) : 0xFFFF,
+    };
+  };
+
+  // Minimal self-contained FIT 2.0 binary writer (Little Endian, nibble CRC-16)
+  const CRC_TBL = [0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401, 0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400];
+  const crc16 = (bytes, start, end) => {
+    let crc = 0;
+    for (let i = start; i < end; i++) {
+      const b = bytes[i];
+      let tmp = CRC_TBL[crc & 0xF];
+      crc = (crc >> 4) & 0x0FFF;
+      crc = crc ^ tmp ^ CRC_TBL[b & 0xF];
+      tmp = CRC_TBL[crc & 0xF];
+      crc = (crc >> 4) & 0x0FFF;
+      crc = crc ^ tmp ^ CRC_TBL[(b >> 4) & 0xF];
+    }
+    return crc & 0xFFFF;
+  };
+
+  const T_ENUM = 0x00, T_U8 = 0x02, T_STR = 0x07, T_S16 = 0x83, T_U16 = 0x84, T_U32 = 0x86;
+  const chunks = [];
+  let dataLen = 0;
+  const pushBytes = (arr) => { chunks.push(arr); dataLen += arr.length; };
+  const writeDef = (localId, globalMsg, fields) => {
+    const buf = new Uint8Array(6 + fields.length * 3);
+    const dv = new DataView(buf.buffer);
+    buf[0] = 0x40 | (localId & 0x0F); // definition header
+    buf[1] = 0; // reserved
+    buf[2] = 0; // architecture: little endian
+    dv.setUint16(3, globalMsg, true);
+    buf[5] = fields.length;
+    fields.forEach((f, i) => {
+      buf[6 + i * 3] = f[0];
+      buf[6 + i * 3 + 1] = f[1];
+      buf[6 + i * 3 + 2] = f[2];
+    });
+    pushBytes(buf);
+  };
+  const writeData = (localId, fields, vals) => {
+    let sz = 1;
+    fields.forEach((f) => { sz += f[1]; });
+    const buf = new Uint8Array(sz);
+    const dv = new DataView(buf.buffer);
+    buf[0] = localId & 0x0F;
+    let off = 1;
+    fields.forEach((f, i) => {
+      const len = f[1], type = f[2], val = vals[i];
+      if (type === T_U8 || type === T_ENUM) {
+        buf[off] = val == null ? 0xFF : (val & 0xFF);
+      } else if (type === T_S16) {
+        dv.setInt16(off, val == null ? 0x7FFF : val, true);
+      } else if (type === T_U16) {
+        dv.setUint16(off, val == null ? 0xFFFF : (val & 0xFFFF), true);
+      } else if (type === T_U32) {
+        dv.setUint32(off, val == null ? 0xFFFFFFFF : (val >>> 0), true);
+      } else if (type === T_STR) {
+        const enc = new TextEncoder().encode(String(val || ''));
+        for (let k = 0; k < len - 1 && k < enc.length; k++) buf[off + k] = enc[k];
+        buf[off + len - 1] = 0;
+      }
+      off += len;
+    });
+    pushBytes(buf);
+  };
+
+  // Field definitions (official FIT SDK message & field numbers)
+  const F_FILE_ID = [[0, 1, T_ENUM], [1, 2, T_U16], [2, 2, T_U16], [4, 4, T_U32], [8, 20, T_STR]];
+  const F_DEV_INFO = [[253, 4, T_U32], [0, 1, T_U8], [2, 2, T_U16], [4, 2, T_U16], [27, 20, T_STR]];
+  const F_WORKOUT = [[8, 32, T_STR]];
+  const F_EVENT = [[253, 4, T_U32], [0, 1, T_ENUM], [1, 1, T_ENUM], [4, 1, T_U8]];
+  const F_RECORD = [[253, 4, T_U32], [5, 4, T_U32], [73, 4, T_U32], [78, 4, T_U32], [9, 2, T_S16], [85, 2, T_U16], [3, 1, T_U8], [4, 1, T_U8]];
+  const F_LAP = [
+    [253, 4, T_U32], [2, 4, T_U32], [7, 4, T_U32], [8, 4, T_U32], [9, 4, T_U32],
+    [110, 4, T_U32], [111, 4, T_U32], [120, 2, T_U16], [15, 1, T_U8], [16, 1, T_U8], [17, 1, T_U8],
+    [23, 1, T_ENUM], [24, 1, T_ENUM], [25, 1, T_ENUM], [39, 1, T_ENUM],
+  ];
+  const F_SESSION = [
+    [253, 4, T_U32], [2, 4, T_U32], [5, 1, T_ENUM], [6, 1, T_ENUM],
+    [7, 4, T_U32], [8, 4, T_U32], [9, 4, T_U32], [22, 2, T_U16],
+    [124, 4, T_U32], [125, 4, T_U32], [134, 2, T_U16], [16, 1, T_U8], [17, 1, T_U8], [18, 1, T_U8],
+    [25, 2, T_U16], [26, 2, T_U16], [0, 1, T_ENUM], [1, 1, T_ENUM], [28, 1, T_ENUM],
+  ];
+  const F_ACTIVITY = [[253, 4, T_U32], [0, 4, T_U32], [1, 2, T_U16], [2, 1, T_ENUM], [3, 1, T_ENUM], [4, 1, T_ENUM]];
+
+  // 1. file_id (msg 0)
+  writeDef(0, 0, F_FILE_ID);
+  writeData(0, F_FILE_ID, [4, 255, 0, fitStartTs, 'Sportsmaster T610']);
+
+  // 2. device_info (msg 23)
+  writeDef(1, 23, F_DEV_INFO);
+  writeData(1, F_DEV_INFO, [fitStartTs, 0, 255, 0, 'Sportsmaster T610']);
+
+  // 3. workout (msg 26) — workout name
+  if (e.workoutName) {
+    writeDef(7, 26, F_WORKOUT);
+    writeData(7, F_WORKOUT, [String(e.workoutName)]);
+  }
+
+  // 4. event start (msg 21)
+  writeDef(2, 21, F_EVENT);
+  writeData(2, F_EVENT, [fitStartTs, 0, 0, 0]);
+
+  // 5. record (msg 20) — 1 Hz from 0 .. totalSec
+  writeDef(3, 20, F_RECORD);
+  records.forEach((r) => {
+    writeData(3, F_RECORD, [
+      fitStartTs + r.t,
+      Math.round(r.d * 100),
+      Math.round((r.v / 3.6) * 1000),
+      Math.round((r.alt + 500) * 5),
+      r.grade100,
+      r.stepLenMm10,
+      r.hr > 0 ? r.hr : 0xFF,
+      r.cad > 0 ? r.cad : 0xFF,
+    ]);
   });
 
-  xml.push('      <Notes>' + xEsc(notes) + '</Notes>');
-  xml.push('      <Creator xsi:type="Device_t"><Name>Sportsmaster T610</Name><UnitId>0</UnitId><ProductID>0</ProductID></Creator>');
-  xml.push('    </Activity>');
-  xml.push('  </Activities>');
-  xml.push('</TrainingCenterDatabase>');
+  // 6. lap (msg 19) — stats computed directly from records[l.t0 .. l.t1]
+  writeDef(4, 19, F_LAP);
+  const intensityMap = { d: 0, r: 1, w: 2, c: 3 };
+  const isDistanceDrag = (l) => {
+    if (l.k !== 'd' || !l.distM || l.distM < 150) return false;
+    // Time-based short intervals (<= 60s) or exact whole-minute durations are time-triggered
+    if (l.sec <= 60 || Math.abs(l.sec - Math.round(l.sec / 60) * 60) <= 3) return false;
+    for (const rd of [200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 1600, 2000, 3000]) {
+      if (Math.abs(l.distM - rd) / rd <= 0.06) return true;
+    }
+    return false;
+  };
+  laps.forEach((l, li) => {
+    const slice = records.slice(l.t0, Math.min(records.length, l.t1 + 1));
+    const st = sliceStats(slice);
+    const ms = Math.round(l.sec * 1000);
+    const trigger = li === laps.length - 1 ? 7 : isDistanceDrag(l) ? 1 : 2;
+    writeData(4, F_LAP, [
+      fitStartTs + l.t1,
+      fitStartTs + l.t0,
+      ms,
+      ms,
+      Math.round(st.distM * 100),
+      Math.round(st.avgSpdMs * 1000),
+      Math.round(st.maxSpdMs * 1000),
+      st.avgStepLen,
+      st.avgHr,
+      st.maxHr,
+      st.avgCad,
+      intensityMap[l.k] != null ? intensityMap[l.k] : 0,
+      trigger,
+      1, // running
+      1, // treadmill
+    ]);
+  });
 
-  const blob = new Blob([xml.join('\n')], { type: 'application/vnd.garmin.tcx+xml' });
-  const fname = 'sportsmaster-t610-' + new Date(startMs).toISOString().slice(0, 10) + '.tcx';
+  // 7. event stop_all (msg 21)
+  const fitEndTs = fitStartTs + totalSec;
+  writeData(2, F_EVENT, [fitEndTs, 0, 4, 0]);
+
+  // 8. session (msg 18) — stats computed directly from all records
+  const sessStats = sliceStats(records);
+  const totalMs = Math.round(totalSec * 1000);
+  const totalAscent = Math.max(0, Math.min(65534, Math.round(records.length ? records[records.length - 1].alt : 0)));
+  writeDef(5, 18, F_SESSION);
+  writeData(5, F_SESSION, [
+    fitEndTs,
+    fitStartTs,
+    1, // running
+    1, // treadmill
+    totalMs,
+    totalMs,
+    Math.round(sessStats.distM * 100),
+    totalAscent,
+    Math.round(sessStats.avgSpdMs * 1000),
+    Math.round(sessStats.maxSpdMs * 1000),
+    sessStats.avgStepLen,
+    sessStats.avgHr,
+    sessStats.maxHr,
+    sessStats.avgCad,
+    0,
+    laps.length,
+    9, // session event
+    1, // stop
+    0, // activity_end
+  ]);
+
+  // 8. activity (msg 34)
+  writeDef(6, 34, F_ACTIVITY);
+  writeData(6, F_ACTIVITY, [fitEndTs, totalMs, 1, 0, 26, 1]);
+
+  // Assemble full FIT buffer: 14B header + data + 2B CRC-16
+  const out = new Uint8Array(14 + dataLen + 2);
+  const hdv = new DataView(out.buffer);
+  out[0] = 14;
+  out[1] = 0x20;
+  hdv.setUint16(2, 2140, true);
+  hdv.setUint32(4, dataLen, true);
+  out[8] = 0x2E; out[9] = 0x46; out[10] = 0x49; out[11] = 0x54; // ".FIT"
+  hdv.setUint16(12, crc16(out, 0, 12), true);
+  let pos = 14;
+  for (let i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], pos);
+    pos += chunks[i].length;
+  }
+  hdv.setUint16(14 + dataLen, crc16(out, 14, 14 + dataLen), true);
+
+  const blob = new Blob([out], { type: 'application/octet-stream' });
+  const fname = 'sportsmaster-t610-' + new Date(startUnixSec * 1000).toISOString().slice(0, 10) + '.fit';
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = fname;
@@ -3151,6 +3349,11 @@ function histImage() {
   c.height = CH;
 
   const fmt1 = (v) => (Number.isFinite(v) ? v.toFixed(1).replace('.', ',') : '–');
+  const fmtPace = (kmh) => {
+    if (!Number.isFinite(kmh) || kmh < 0.5) return '';
+    const ps = Math.round(3600 / kmh);
+    return Math.floor(ps / 60) + ':' + pad2(ps % 60) + ' /km';
+  };
   const fmtMS = (sec) => {
     const s0 = Math.max(0, Math.round(sec || 0));
     return Math.floor(s0 / 60) + ':' + pad2(s0 % 60);
@@ -3171,15 +3374,21 @@ function histImage() {
     g.closePath();
   };
 
+  // Solid Intervals.icu-inspired zone palette
+  const COL_Z1 = '#3E95F7';   // Warmup / Cooldown / Manual
+  const COL_Z2 = '#57C466';   // Rest / Series pause
+  const COL_Z5 = '#F4432C';   // Drag / Work
+  const COL_HR = '#FFFFFF';   // Pure white HR line
+
   const s = e.summary || {},
     rawLaps = Array.isArray(e.laps) ? e.laps : [],
     smp = Array.isArray(e.samples) ? e.samples : [];
   const hrPts = smp.filter((q) => Array.isArray(q) && q[2] > 0);
-  const hasHr = hrPts.length >= 2 || (s.avgHr > 0);
+  const hasHr = hrPts.length >= 2 || s.avgHr > 0;
   const hasDrags = rawLaps.some((l) => l && l[1] === 'd');
   const isManual = e.mode === 'manual' || rawLaps.length <= 1 || !hasDrags;
 
-  // Build timed laps array
+  // Build timed laps
   let tCursor = 0;
   const laps = rawLaps.map((l) => {
     const dur = Math.max(0, Number(l[2]) || 0);
@@ -3201,13 +3410,15 @@ function histImage() {
   });
   const totalSec = Math.max(s.s || 0, tCursor, smp.length ? smp[smp.length - 1][0] : 0, 1);
 
-  // Helper: format drag block label (e.g. "4 × 4 min", "10 × 400 m", "30 × 45/15")
   const formatDragBlock = (drags, rests) => {
     const n = drags.length;
     const avgSec = drags.reduce((a, l) => a + l.sec, 0) / Math.max(1, n);
+    const avgRest = rests.length ? rests.reduce((a, l) => a + l.sec, 0) / rests.length : 0;
+    if (n >= 10 && avgSec <= 60 && avgRest > 0 && avgRest <= 30) {
+      return { fullLabel: n + ' × ' + Math.round(avgSec) + '/' + Math.round(avgRest), shortLabel: Math.round(avgSec) + ' s' };
+    }
     const dists = drags.filter((l) => l.distM != null && l.distM > 50).map((l) => l.distM);
     const avgDist = dists.length === n ? dists.reduce((a, b) => a + b, 0) / n : 0;
-    const avgRest = rests.length ? rests.reduce((a, l) => a + l.sec, 0) / rests.length : 0;
     const roundDists = [200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 1600, 2000, 3000];
     let matchedDist = null;
     if (avgDist > 0) {
@@ -3223,52 +3434,32 @@ function histImage() {
       : avgSec >= 60 && Math.abs(avgSec - Math.round(avgSec / 60) * 60) <= 6
         ? Math.round(avgSec / 60) + ' min'
         : Math.round(avgSec) + ' s';
-    let fullLabel = n + ' × ' + shortLabel;
-    if (n >= 10 && avgSec <= 60 && avgRest > 0 && avgRest <= 30) {
-      fullLabel = n + ' × ' + Math.round(avgSec) + '/' + Math.round(avgRest);
-    }
-    return { fullLabel, shortLabel };
+    return { fullLabel: n + ' × ' + shortLabel, shortLabel };
   };
 
-  // Analyze workout structure
   let title = e.workoutName || 'Økt';
-  let kpis = []; // [{ val, unit, label }]
-  let timelineSegs = []; // [{ t0, t1, label, color }]
-  let manualBottomStats = '';
-  let thirdsRow = null; // [{ label, val }]
-  let showBars = !isManual;
-  let incShownInKpi = false;
+  const kpis = []; // [{ val, unit, label, sub }]
+  const timelineSegs = [];
+  let thirdsRow = null;
+  const showBars = !isManual;
 
   if (!isManual) {
-    // Group laps into timeline blocks (warmup, drag blocks, transport, cooldown)
     const hasGi = laps.some((l) => l.k === 'd' && l.gi != null && l.gi >= 0);
     const rawBlocks = [];
     let curDrag = null;
-    const flushDrag = () => {
-      if (!curDrag) return;
-      // Pop trailing rest if it looks like a long transport between blocks
-      rawBlocks.push(curDrag);
-      curDrag = null;
-    };
+    const flushDrag = () => { if (curDrag) { rawBlocks.push(curDrag); curDrag = null; } };
     const isSimilarDrag = (a, b) => {
       if (hasGi && a.gi != null && b.gi != null && a.gi >= 0 && b.gi >= 0) return a.gi === b.gi;
       if (a.distM != null && b.distM != null && a.distM > 50 && b.distM > 50) {
-        const dd = Math.abs(a.distM - b.distM) / Math.max(a.distM, b.distM);
-        return dd <= 0.10;
+        return Math.abs(a.distM - b.distM) / Math.max(a.distM, b.distM) <= 0.10;
       }
-      const dt = Math.abs(a.sec - b.sec) / Math.max(1, Math.max(a.sec, b.sec));
-      return dt <= 0.10;
+      return Math.abs(a.sec - b.sec) / Math.max(1, Math.max(a.sec, b.sec)) <= 0.10;
     };
 
     for (let i = 0; i < laps.length; i++) {
       const l = laps[i];
       if (l.k === 'w' && rawBlocks.length === 0 && !curDrag) {
-        if (rawBlocks.length && rawBlocks[rawBlocks.length - 1].type === 'warmup') {
-          rawBlocks[rawBlocks.length - 1].t1 = l.t1;
-          rawBlocks[rawBlocks.length - 1].laps.push(l);
-        } else {
-          rawBlocks.push({ type: 'warmup', t0: l.t0, t1: l.t1, laps: [l] });
-        }
+        rawBlocks.push({ type: 'warmup', t0: l.t0, t1: l.t1, laps: [l] });
       } else if (l.k === 'c') {
         flushDrag();
         if (rawBlocks.length && rawBlocks[rawBlocks.length - 1].type === 'cooldown') {
@@ -3279,55 +3470,33 @@ function histImage() {
         }
       } else if (l.k === 'd') {
         if (curDrag && isSimilarDrag(curDrag.drags[0], l)) {
-          curDrag.drags.push(l);
-          curDrag.laps.push(l);
-          curDrag.t1 = l.t1;
+          curDrag.drags.push(l); curDrag.laps.push(l); curDrag.t1 = l.t1;
         } else {
-          // If previous drag block ended with a rest lap before a NEW drag block, check if that rest is transport
           if (curDrag && curDrag.laps.length > 1 && curDrag.laps[curDrag.laps.length - 1].k === 'r') {
             const lastR = curDrag.laps[curDrag.laps.length - 1];
             const prevRests = curDrag.rests.slice(0, -1);
             const typicalRest = prevRests.length ? prevRests.reduce((a, r) => a + r.sec, 0) / prevRests.length : 0;
             const isTransport = lastR.sec >= 240 || (typicalRest > 0 && lastR.sec >= typicalRest * 1.8) || (lastR.v != null && lastR.v >= 10.5 && lastR.sec >= 120);
             if (isTransport) {
-              curDrag.laps.pop();
-              curDrag.rests.pop();
+              curDrag.laps.pop(); curDrag.rests.pop();
               curDrag.t1 = curDrag.laps[curDrag.laps.length - 1].t1;
               flushDrag();
               rawBlocks.push({ type: 'transport', t0: lastR.t0, t1: lastR.t1, laps: [lastR] });
-            } else {
-              flushDrag();
-            }
-          } else {
-            flushDrag();
-          }
+            } else flushDrag();
+          } else flushDrag();
           curDrag = { type: 'drags', t0: l.t0, t1: l.t1, drags: [l], rests: [], laps: [l] };
         }
       } else {
-        // Rest or middle 'w'
         const nextDrag = laps.slice(i + 1).find((x) => x.k === 'd');
         if (curDrag && nextDrag && isSimilarDrag(curDrag.drags[0], nextDrag)) {
-          curDrag.rests.push(l);
-          curDrag.laps.push(l);
-          curDrag.t1 = l.t1;
-        } else if (curDrag && nextDrag) {
-          // Rest between two different drag blocks -> transport if substantial, else attach
-          if (l.sec >= 120) {
-            flushDrag();
-            rawBlocks.push({ type: 'transport', t0: l.t0, t1: l.t1, laps: [l] });
-          } else {
-            curDrag.rests.push(l);
-            curDrag.laps.push(l);
-            curDrag.t1 = l.t1;
-          }
+          curDrag.rests.push(l); curDrag.laps.push(l); curDrag.t1 = l.t1;
+        } else if (curDrag && nextDrag && l.sec < 120) {
+          curDrag.rests.push(l); curDrag.laps.push(l); curDrag.t1 = l.t1;
         } else if (l.k === 'r' && curDrag && l.sec < 60 && !nextDrag) {
-          // Short trailing rest right after last drag (e.g. 15s in 30x45/15) belongs to the drag block
-          curDrag.rests.push(l);
-          curDrag.laps.push(l);
-          curDrag.t1 = l.t1;
+          curDrag.rests.push(l); curDrag.laps.push(l); curDrag.t1 = l.t1;
         } else {
           flushDrag();
-          rawBlocks.push({ type: 'transport', t0: l.t0, t1: l.t1, laps: [l] });
+          if (l.sec >= 30) rawBlocks.push({ type: 'transport', t0: l.t0, t1: l.t1, laps: [l] });
         }
       }
     }
@@ -3341,342 +3510,74 @@ function histImage() {
       : s.avgKmh || 0;
     const totalDragSec = allDrags.reduce((a, l) => a + l.sec, 0);
     const dragIncs = allDrags.filter((l) => l.inc != null);
-    const maxDragInc = dragIncs.length ? Math.max.apply(null, dragIncs.map((l) => l.inc)) : 0;
     const avgDragInc = dragIncs.length
       ? dragIncs.reduce((a, l) => a + l.inc * Math.max(1, l.sec), 0) / dragIncs.reduce((a, l) => a + Math.max(1, l.sec), 0)
       : 0;
 
-    // Build timeline segments with clean labels
     rawBlocks.forEach((b) => {
-      if (b.type === 'warmup') {
-        timelineSegs.push({ t0: b.t0, t1: b.t1, label: 'Oppvarming', color: '#5A5A62', kind: 'w' });
-      } else if (b.type === 'cooldown') {
-        timelineSegs.push({ t0: b.t0, t1: b.t1, label: 'Nedjogg', color: '#5A5A62', kind: 'c' });
-      } else if (b.type === 'transport') {
-        if (b.t1 - b.t0 < 30) return;
+      if (b.type === 'warmup') timelineSegs.push({ t0: b.t0, t1: b.t1, label: 'Oppvarming', color: COL_Z1 });
+      else if (b.type === 'cooldown') timelineSegs.push({ t0: b.t0, t1: b.t1, label: 'Nedjogg', color: COL_Z1 });
+      else if (b.type === 'transport') {
         const tv = b.laps.filter((l) => l.v != null && l.v > 0);
         const av = tv.length ? tv.reduce((a, l) => a + l.v, 0) / tv.length : null;
-        timelineSegs.push({
-          t0: b.t0,
-          t1: b.t1,
-          label: av ? fmt1(av).replace(',0', '') + ' km/t' : 'Pause',
-          color: '#A0A0A8',
-          kind: 't',
-        });
+        timelineSegs.push({ t0: b.t0, t1: b.t1, label: av ? fmt1(av).replace(',0', '') + ' km/t' : 'Pause', color: COL_Z2 });
       } else if (b.type === 'drags') {
         const lbl = formatDragBlock(b.drags, b.rests);
         b.shortLabel = lbl.shortLabel;
-        const bIncs = b.drags.filter((l) => l.inc != null);
-        const bAvgInc = bIncs.length ? bIncs.reduce((a, l) => a + l.inc, 0) / bIncs.length : 0;
-        const tlLabel = bAvgInc >= 2.0 ? lbl.fullLabel + ' · ' + fmt1(bAvgInc).replace(',0', '') + ' %' : lbl.fullLabel;
-        timelineSegs.push({ t0: b.t0, t1: b.t1, label: tlLabel, color: '#EF3340', kind: 'd' });
+        timelineSegs.push({ t0: b.t0, t1: b.t1, label: lbl.fullLabel, color: COL_Z5 });
       }
     });
 
-    // Dynamic KPIs by workout type
     if (dragBlocks.length >= 2) {
-      // Kombiøkt: separate avg speed per main drag block (up to 3)
-      dragBlocks.slice(0, 3).forEach((b) => {
+      dragBlocks.slice(0, 2).forEach((b) => {
         const ds = b.drags.filter((l) => l.v != null && l.v > 0);
-        const av = ds.length
-          ? ds.reduce((a, l) => a + l.v * Math.max(1, l.sec), 0) / ds.reduce((a, l) => a + Math.max(1, l.sec), 0)
-          : 0;
-        kpis.push({ val: fmt1(av), unit: 'km/t', label: 'Snittfart · ' + b.shortLabel });
+        const av = ds.length ? ds.reduce((a, l) => a + l.v * Math.max(1, l.sec), 0) / ds.reduce((a, l) => a + Math.max(1, l.sec), 0) : 0;
+        const bi = b.drags.filter((l) => l.inc != null);
+        const ai = bi.length ? bi.reduce((a, l) => a + l.inc * Math.max(1, l.sec), 0) / bi.reduce((a, l) => a + Math.max(1, l.sec), 0) : 0;
+        kpis.push({ val: fmt1(av), unit: 'km/t', label: 'Snittfart · ' + b.shortLabel, sub: fmtPace(av) + (ai >= 0.5 ? ' · ' + fmt1(ai) + ' %' : '') });
       });
-    } else if (maxDragInc >= 2.0) {
-      // Motbakke
-      incShownInKpi = true;
-      kpis.push({ val: fmt1(avgDragV), unit: 'km/t', label: 'Snittfart på drag' });
-      kpis.push({ val: fmt1(avgDragInc), unit: '%', label: 'Stigning på drag' });
-    } else if (allDrags.length >= 15) {
-      // Kortintervall (>= 15 like drags)
-      kpis.push({ val: fmt1(avgDragV), unit: 'km/t', label: 'Snittfart på drag' });
-      kpis.push({ val: fmtMS(totalDragSec), unit: '', label: 'Samlet dragtid' });
-      const n = allDrags.length,
-        t1 = Math.floor(n / 3),
-        t2 = Math.floor((n * 2) / 3);
-      const chunks = [
-        [0, t1],
-        [t1, t2],
-        [t2, n],
-      ];
-      thirdsRow = chunks.map(([a, b]) => {
-        const sl = allDrags.slice(a, b).filter((l) => l.v != null && l.v > 0);
-        const av = sl.length ? sl.reduce((acc, l) => acc + l.v, 0) / sl.length : 0;
-        return { label: (a + 1) + '–' + b + ':', val: fmt1(av) };
-      });
+    } else if (avgDragInc >= 2.0) {
+      kpis.push({ val: fmt1(avgDragV), unit: 'km/t', label: 'Snittfart på drag', sub: fmtPace(avgDragV) + ' · ' + fmt1(avgDragInc) + ' %' });
+      kpis.push({ val: fmtMS(totalDragSec), unit: '', label: 'Samlet dragtid', sub: s.climbM >= 100 ? Math.round(s.climbM) + ' m stigning' : allDrags.length + ' drag' });
     } else {
-      // Standard flat interval (1 block, < 15 drags)
-      kpis.push({ val: fmt1(avgDragV), unit: 'km/t', label: 'Snittfart på drag' });
-      kpis.push({ val: fmtMS(totalDragSec), unit: '', label: 'Samlet dragtid' });
-    }
-  } else {
-    // Manual / continuous run
-    const beltSmp = smp.filter((q) => Array.isArray(q) && (q[1] || 0) >= 10);
-    const avgV = s.avgKmh > 0.3
-      ? s.avgKmh
-      : beltSmp.length
-        ? beltSmp.reduce((a, q) => a + q[1] / 10, 0) / beltSmp.length
-        : 0;
-    const maxV = s.maxKmh > 0.3
-      ? s.maxKmh
-      : beltSmp.length
-        ? Math.max.apply(null, beltSmp.map((q) => q[1] / 10))
-        : 0;
-    // Estimate start / mid / end speed skipping initial Quick Start ramp (first 60s or 8%)
-    const skipT = totalSec > 240 ? Math.min(60, totalSec * 0.08) : totalSec * 0.05;
-    const validSmp = beltSmp.filter((q) => q[0] >= skipT);
-    const sliceAvg = (tA, tB) => {
-      const sl = validSmp.filter((q) => q[0] >= tA && q[0] <= tB);
-      return sl.length ? sl.reduce((a, q) => a + q[1] / 10, 0) / sl.length : avgV;
-    };
-    const span = Math.max(1, totalSec - skipT);
-    const startV = sliceAvg(skipT, skipT + span * 0.15);
-    const midV = sliceAvg(skipT + span * 0.42, skipT + span * 0.58);
-    const endV = sliceAvg(totalSec - span * 0.15, totalSec);
-    const avgIncPct = laps.length && laps[0].inc != null
-      ? laps[0].inc
-      : s.km > 0.2 && s.climbM > 0
-        ? s.climbM / (s.km * 10)
-        : 0;
-    const isHill = avgIncPct >= 2.0;
-    const isProgressive = !isHill && endV - startV >= 1.0 && midV >= startV - 0.35 && endV >= midV - 0.35;
-    const isSteady = !isHill && !isProgressive && maxV - Math.min(startV, endV) < 1.5;
-
-    if (!e.workoutName || e.workoutName === 'Manuell') {
-      title = isHill ? 'Motbakketur' : isProgressive ? 'Progressiv tur' : isSteady ? 'Rolig tur' : 'Manuell økt';
-    }
-    if (isHill) {
-      incShownInKpi = true;
-      kpis.push({ val: fmt1(avgV), unit: 'km/t', label: 'Snittfart' });
-      kpis.push({ val: fmt1(avgIncPct), unit: '%', label: 'Stigning' });
-    } else if (isProgressive) {
-      kpis.push({ val: fmt1(startV) + ' → ' + fmt1(endV), unit: 'km/t', label: 'Fartsutvikling' });
-      if (avgIncPct >= 1.0) {
-        incShownInKpi = true;
-        kpis.push({ val: fmt1(avgIncPct), unit: '%', label: 'Stigning' });
-      } else {
-        kpis.push({ val: kmTxt(s.km), unit: 'km', label: 'Distanse' });
-      }
-    } else if (isSteady) {
-      kpis.push({ val: fmt1(avgV), unit: 'km/t', label: 'Snittfart' });
-      if (avgIncPct >= 1.0) {
-        incShownInKpi = true;
-        kpis.push({ val: fmt1(avgIncPct), unit: '%', label: 'Stigning' });
-      } else {
-        kpis.push({ val: kmTxt(s.km), unit: 'km', label: 'Distanse' });
-      }
-    } else {
-      kpis.push({ val: fmt1(avgV), unit: 'km/t', label: 'Snittfart' });
-      if (avgIncPct >= 1.0) {
-        incShownInKpi = true;
-        kpis.push({ val: fmt1(avgIncPct), unit: '%', label: 'Stigning' });
-      } else {
-        kpis.push({ val: fmt1(maxV), unit: 'km/t', label: 'Maksfart' });
-      }
-    }
-
-    // Only show 3-thirds timeline on progressive runs; on steady/varied manual runs show real bottom stats instead
-    if (isProgressive) {
-      const thirdSec = totalSec / 3;
-      for (let k = 0; k < 3; k++) {
-        const t0 = k * thirdSec,
-          t1 = (k + 1) * thirdSec;
-        const sl = beltSmp.filter((q) => q[0] >= t0 && q[0] <= t1);
-        const tv = sl.length ? sl.reduce((a, q) => a + q[1] / 10, 0) / sl.length : avgV;
-        const m0 = Math.round(t0 / 60),
-          m1 = Math.round(t1 / 60);
-        timelineSegs.push({
-          t0,
-          t1,
-          label: m0 + '–' + m1 + ' min · ' + fmt1(tv),
-          color: k === 2 ? '#EF3340' : k === 1 ? '#9E2A33' : '#5A5A62',
-          kind: k === 1 ? 'd' : 'w',
+      kpis.push({ val: fmt1(avgDragV), unit: 'km/t', label: 'Snittfart på drag', sub: fmtPace(avgDragV) + (avgDragInc >= 0.5 ? ' · ' + fmt1(avgDragInc) + ' %' : '') });
+      kpis.push({ val: fmtMS(totalDragSec), unit: '', label: 'Samlet dragtid', sub: allDrags.length + ' drag' });
+      if (allDrags.length >= 15) {
+        const n = allDrags.length, t1 = Math.floor(n / 3), t2 = Math.floor((n * 2) / 3);
+        thirdsRow = [[0, t1], [t1, t2], [t2, n]].map(([a, b]) => {
+          const sl = allDrags.slice(a, b);
+          const sv = sl.filter((l) => l.v != null && l.v > 0);
+          const av = sv.length ? sv.reduce((acc, l) => acc + l.v, 0) / sv.length : 0;
+          const hrs = sl.filter((l) => l.hr != null && l.hr > 0).map((l) => l.hr);
+          const ahr = hrs.length ? Math.round(hrs.reduce((acc, v) => acc + v, 0) / hrs.length) : null;
+          return { label: (a + 1) + '–' + b + ':', val: fmt1(av), hr: ahr ? ahr + ' bpm' : '' };
         });
       }
-    } else {
-      const hasMaxInKpi = kpis.some((k) => k.label === 'Maksfart');
-      const hasIncInKpi = kpis.some((k) => k.label === 'Stigning');
-      const stats = [];
-      if (avgV > 0.5) {
-        const paceSec = Math.round(3600 / avgV);
-        stats.push('Snittpace ' + Math.floor(paceSec / 60) + ':' + pad2(paceSec % 60) + ' /km');
-      }
-      if (!hasMaxInKpi && maxV > 0.5) stats.push('Maksfart ' + fmt1(maxV) + ' km/t');
-      const maxSmpInc = smp.reduce((m, q) => (Array.isArray(q) && q.length >= 6 && Number.isFinite(q[5]) ? Math.max(m, q[5] / 10) : m), 0);
-      if (!hasIncInKpi && maxSmpInc >= 1.0) stats.push('Maks stigning ' + fmt1(maxSmpInc).replace(',0', '') + ' %');
-      manualBottomStats = stats.join('   ·   ');
     }
-  }
-
-  // Show total elevation gain in KPI row whenever >= 100 m (Strava does not import treadmill incline)
-  if (s.climbM >= 100 && kpis.length < 3) {
-    kpis.push({ val: String(Math.round(s.climbM)), unit: 'm', label: 'Høydemeter' });
-  }
-
-  // ===== DRAW CARD =====
-  g.fillStyle = '#0B0B0D';
-  g.fillRect(0, 0, CW, CH);
-
-  // 1. Centered white Sportsmaster wordmark
-  const wmPath = byId('wordmark-path');
-  if (wmPath) {
-    g.save();
-    const lw = 360,
-      ls = lw / 1206;
-    g.translate((CW - lw) / 2, 54);
-    g.scale(ls, ls);
-    g.translate(-395, -524);
-    g.fillStyle = '#FFFFFF';
-    g.fill(new Path2D(wmPath.getAttribute('d')), 'evenodd');
-    g.restore();
-  }
-
-  // 2. Title block (generous breathing room below logo and above KPIs)
-  g.fillStyle = '#EF3340';
-  g.fillRect(M, 162, 64, 6);
-
-  let titleSize = 70;
-  g.font = '700 ' + titleSize + 'px ' + F;
-  while (g.measureText(title).width > UW && titleSize > 40) {
-    titleSize -= 4;
-    g.font = '700 ' + titleSize + 'px ' + F;
-  }
-  g.fillStyle = '#FFFFFF';
-  g.fillText(title, M, 238);
-
-  g.fillStyle = '#C7C7CC';
-  g.font = '400 26px ' + F;
-  g.fillText(fmtDate(e.startedAt), M, 280);
-
-  // 3. Dynamic KPIs
-  const kpiY = 414;
-  const colCount = Math.max(1, kpis.length);
-  const colGap = colCount === 3 ? 28 : 36;
-  const colW = (UW - colGap * (colCount - 1)) / colCount;
-  kpis.forEach((k, i) => {
-    const x = M + i * (colW + colGap);
-    let valSize = colCount === 3 ? 72 : 90;
-    const unitSize = colCount === 3 ? 26 : 32;
-    g.font = '700 ' + valSize + 'px ' + F;
-    const unitW = k.unit ? (g.font = '700 ' + unitSize + 'px ' + F, g.measureText(' ' + k.unit).width) : 0;
-    g.font = '700 ' + valSize + 'px ' + F;
-    while (g.measureText(k.val).width + unitW > colW - 8 && valSize > 48) {
-      valSize -= 4;
-      g.font = '700 ' + valSize + 'px ' + F;
-    }
-    g.fillStyle = '#FFFFFF';
-    g.fillText(k.val, x, kpiY);
-    if (k.unit) {
-      const vw = g.measureText(k.val).width;
-      g.font = '700 ' + unitSize + 'px ' + F;
-      g.fillText(k.unit, x + vw + (colCount === 3 ? 8 : 10), kpiY);
-    }
-    g.fillStyle = '#C7C7CC';
-    g.font = '400 ' + (colCount === 3 ? 23 : 25) + 'px ' + F;
-    g.fillText(k.label, x, kpiY + 38);
-  });
-
-  // 4. Chart geometry (balanced vertical rhythm, no wasted air at bottom)
-  const chartL = M + 68,
-    chartR = CW - M - (hasHr ? 84 : 12),
-    chartT = 524,
-    chartB = thirdsRow ? 892 : timelineSegs.length ? 1032 : 1064,
-    chartW = chartR - chartL,
-    chartH = chartB - chartT;
-
-  // Dynamic speed Y-axis bounds (clean even integers, step 2)
-  const spdVals = [];
-  if (showBars) {
-    laps.forEach((l) => { if (l.v != null && l.v > 0.5) spdVals.push(l.v); });
   } else {
-    smp.forEach((q) => { if ((q[1] || 0) >= 40) spdVals.push(q[1] / 10); });
-    if (!spdVals.length) {
-      smp.forEach((q) => { if ((q[1] || 0) >= 10) spdVals.push(q[1] / 10); });
+    const beltSmp = smp.filter((q) => Array.isArray(q) && (q[1] || 0) >= 40);
+    const avgV = s.avgKmh > 0.3 ? s.avgKmh : beltSmp.length ? beltSmp.reduce((a, q) => a + q[1] / 10, 0) / beltSmp.length : 0;
+    const maxV = s.maxKmh > 0.3 ? s.maxKmh : beltSmp.length ? Math.max.apply(null, beltSmp.map((q) => q[1] / 10)) : 0;
+    const nSl = Math.max(1, Math.floor(beltSmp.length * 0.15));
+    const startV = beltSmp.length ? beltSmp.slice(0, nSl).reduce((a, q) => a + q[1] / 10, 0) / nSl : avgV;
+    const endV = beltSmp.length ? beltSmp.slice(-nSl).reduce((a, q) => a + q[1] / 10, 0) / nSl : avgV;
+    const avgIncPct = laps.length && laps[0].inc != null ? laps[0].inc : s.km > 0.2 && s.climbM > 0 ? s.climbM / (s.km * 10) : 0;
+    const isHill = avgIncPct >= 2.0;
+    const isProgressive = !isHill && endV - startV >= 1.0;
+    const isSteady = !isHill && !isProgressive && maxV - Math.min(startV, endV) < 1.5;
+    if (!e.workoutName || e.workoutName === 'Manuell') {
+      title = '';
     }
-  }
-  let yLo = spdVals.length ? Math.max(0, Math.floor((Math.min.apply(null, spdVals) - 1.5) / 2) * 2) : 6;
-  let yHi = spdVals.length ? Math.ceil((Math.max.apply(null, spdVals) + 1.5) / 2) * 2 : 18;
-  if (yHi - yLo < 6) yHi = yLo + 6;
-  const spdStep = yHi - yLo > 14 ? 4 : 2;
-
-  // Dynamic HR Y-axis bounds
-  let hrLo = 100, hrHi = 180;
-  if (hasHr && hrPts.length) {
-    const hrs = hrPts.map((q) => q[2]);
-    hrLo = Math.max(60, Math.floor((Math.min.apply(null, hrs) - 10) / 10) * 10);
-    hrHi = Math.min(220, Math.ceil((Math.max.apply(null, hrs) + 8) / 10) * 10);
-    if (hrHi - hrLo < 40) hrHi = hrLo + 40;
-  }
-
-  const X = (t) => chartL + clamp(t / totalSec, 0, 1) * chartW;
-  const YS = (v) => chartB - clamp((v - yLo) / (yHi - yLo), 0, 1) * chartH;
-  const YH = (h) => chartB - clamp((h - hrLo) / (hrHi - hrLo), 0, 1) * chartH;
-
-  // Gridlines + left Y-axis ticks
-  g.strokeStyle = '#232326';
-  g.lineWidth = 1.5;
-  g.font = '500 20px ' + F;
-  g.fillStyle = '#8E8E93';
-  const yTicks = [];
-  for (let v = yLo; v <= yHi; v += spdStep) yTicks.push(v);
-  yTicks.forEach((v) => {
-    const y = YS(v);
-    g.beginPath();
-    g.moveTo(chartL, y);
-    g.lineTo(chartR, y);
-    g.stroke();
-    g.textAlign = 'right';
-    g.fillText(String(v), chartL - 12, y + 7);
-  });
-
-  // Right Y-axis ticks (HR)
-  if (hasHr) {
-    const nTicks = Math.max(2, yTicks.length - 1);
-    g.textAlign = 'left';
-    for (let i = 0; i <= nTicks; i++) {
-      const frac = i / nTicks;
-      const y = chartB - frac * chartH;
-      const hv = Math.round(hrLo + frac * (hrHi - hrLo));
-      g.fillText(String(hv), chartR + 12, y + 7);
+    if (isProgressive) {
+      kpis.push({ val: fmt1(startV) + ' → ' + fmt1(endV), unit: 'km/t', label: 'Fartsutvikling', sub: 'Snitt ' + fmt1(avgV) + ' km/t · ' + fmtPace(avgV) });
+      kpis.push({ val: kmTxt(s.km), unit: 'km', label: 'Distanse', sub: s.climbM >= 100 ? Math.round(s.climbM) + ' m stigning' : '' });
+    } else {
+      kpis.push({ val: fmt1(avgV), unit: 'km/t', label: 'Snittfart', sub: fmtPace(avgV) + (avgIncPct >= 0.5 ? ' · ' + fmt1(avgIncPct) + ' %' : '') });
+      kpis.push({ val: fmt1(maxV), unit: 'km/t', label: 'Maksfart', sub: s.climbM >= 100 ? Math.round(s.climbM) + ' m stigning' : '' });
     }
   }
 
-  // Axis frame (left, bottom, right)
-  g.strokeStyle = '#38383D';
-  g.lineWidth = 1.5;
-  g.beginPath();
-  g.moveTo(chartL, chartT);
-  g.lineTo(chartL, chartB);
-  g.lineTo(chartR, chartB);
-  if (hasHr) {
-    g.moveTo(chartR, chartT);
-    g.lineTo(chartR, chartB);
-  }
-  g.stroke();
-
-  // Rotated axis labels
-  g.save();
-  g.fillStyle = '#8E8E93';
-  g.font = '500 20px ' + F;
-  g.textAlign = 'center';
-  g.translate(M + 10, (chartT + chartB) / 2);
-  g.rotate(-Math.PI / 2);
-  g.fillText('Fart (km/t)', 0, 0);
-  g.restore();
-
-  if (hasHr) {
-    g.save();
-    g.fillStyle = '#8E8E93';
-    g.font = '500 20px ' + F;
-    g.textAlign = 'center';
-    g.translate(CW - M - 8, (chartT + chartB) / 2);
-    g.rotate(-Math.PI / 2);
-    g.fillText('Puls (bpm)', 0, 0);
-    g.restore();
-  }
-
-  // Cumulative elevation profile ("mountain silhouette") in background when incline data exists
+  // Cumulative elevation profile (ONLY shown when total elevation >= 100 m!)
   const elevPts = [];
   let cumElev = 0;
   const hasSmpInc = smp.some((q) => Array.isArray(q) && q.length >= 6 && Number.isFinite(q[5]) && q[5] > 0);
@@ -3686,9 +3587,7 @@ function histImage() {
       if (!Array.isArray(q)) return;
       const curD = q[3] || prevD;
       const incPct = q.length >= 6 && Number.isFinite(q[5]) ? Math.max(0, q[5] / 10) : 0;
-      if (idx > 0 && curD > prevD && incPct > 0) {
-        cumElev += (curD - prevD) * (incPct / 100);
-      }
+      if (idx > 0 && curD > prevD && incPct > 0) cumElev += (curD - prevD) * (incPct / 100);
       prevD = curD;
       elevPts.push([q[0], cumElev]);
     });
@@ -3701,290 +3600,340 @@ function histImage() {
       elevPts.push([l.t1, cumElev]);
     });
   }
-  const hasElevProfile = elevPts.length >= 2 && cumElev >= 15;
   const elevDisplayM = Math.round(s.climbM > 0 ? s.climbM : cumElev);
-  if (hasElevProfile) {
-    const YE = (m) => chartB - clamp(m / cumElev, 0, 1) * (chartH * 0.56);
-    g.beginPath();
-    g.moveTo(X(elevPts[0][0]), chartB);
-    elevPts.forEach((p) => g.lineTo(X(p[0]), YE(p[1])));
-    g.lineTo(X(elevPts[elevPts.length - 1][0]), chartB);
-    g.closePath();
-    g.fillStyle = 'rgba(255, 255, 255, 0.09)';
-    g.fill();
-    g.beginPath();
-    elevPts.forEach((p, i) => (i ? g.lineTo(X(p[0]), YE(p[1])) : g.moveTo(X(p[0]), YE(p[1]))));
-    g.strokeStyle = 'rgba(255, 255, 255, 0.24)';
-    g.lineWidth = 1.5;
-    g.stroke();
+  const showElevChart = elevDisplayM >= 100 && elevPts.length >= 2 && cumElev > 1;
+
+  // ===== DRAW CARD (1080 x 1350) =====
+  g.fillStyle = '#0B0B0D';
+  g.fillRect(0, 0, CW, CH);
+
+  // 1. Centered white Sportsmaster wordmark
+  const wmPath = byId('wordmark-path');
+  if (wmPath) {
+    g.save();
+    const lw = 340, ls = lw / 1206;
+    g.translate((CW - lw) / 2, 54);
+    g.scale(ls, ls);
+    g.translate(-395, -524);
+    g.fillStyle = '#FFFFFF';
+    g.fill(new Path2D(wmPath.getAttribute('d')), 'evenodd');
+    g.restore();
   }
 
-  // Draw speed bars (interval) OR crisp speed line (manual)
+  // 2. Title + Date (for manual runs without custom title, omit title cleanly so user names it on Strava)
+  g.fillStyle = COL_Z5;
+  g.fillRect(M, 150, 60, 5);
+  let kpiY = 388, chartT = 532;
+  g.textAlign = 'left';
+  if (title) {
+    let titleSize = 68;
+    g.font = '700 ' + titleSize + 'px ' + F;
+    while (g.measureText(title).width > UW && titleSize > 40) {
+      titleSize -= 4;
+      g.font = '700 ' + titleSize + 'px ' + F;
+    }
+    g.fillStyle = '#FFFFFF';
+    g.fillText(title, M, 224);
+    g.fillStyle = '#8E8E93';
+    g.font = '400 25px ' + F;
+    g.fillText(fmtDate(e.startedAt), M, 264);
+  } else {
+    g.fillStyle = '#8E8E93';
+    g.font = '400 26px ' + F;
+    g.fillText(fmtDate(e.startedAt), M, 196);
+    kpiY = 324;
+    chartT = 468;
+  }
+
+  // 3. KPIs with pace + incline context subline
+  const colW = UW / Math.max(1, kpis.length);
+  kpis.forEach((k, i) => {
+    const x = M + i * colW;
+    let valSize = 86;
+    const unitSize = 30;
+    g.font = '700 ' + valSize + 'px ' + F;
+    const unitW = k.unit ? (g.font = '700 ' + unitSize + 'px ' + F, g.measureText(' ' + k.unit).width) : 0;
+    g.font = '700 ' + valSize + 'px ' + F;
+    while (g.measureText(k.val).width + unitW > colW - 24 && valSize > 48) {
+      valSize -= 4;
+      g.font = '700 ' + valSize + 'px ' + F;
+    }
+    g.fillStyle = '#FFFFFF';
+    g.fillText(k.val, x, kpiY);
+    if (k.unit) {
+      const vw = g.measureText(k.val).width;
+      g.font = '700 ' + unitSize + 'px ' + F;
+      g.fillStyle = '#C7C7CC';
+      g.fillText(k.unit, x + vw + 10, kpiY);
+    }
+    g.fillStyle = '#E5E5EA';
+    g.font = '500 24px ' + F;
+    g.fillText(k.label, x, kpiY + 36);
+    if (k.sub) {
+      g.fillStyle = '#8E8E93';
+      g.font = '500 22px ' + F;
+      g.fillText(k.sub, x, kpiY + 68);
+    }
+  });
+
+  // 4. Chart geometry (compress main chart cleanly when elevation sub-chart or thirds row is present)
+  const chartL = M + 48,
+    chartR = CW - M - (hasHr ? 56 : 8),
+    elevSlotH = showElevChart ? 124 : 0,
+    chartB = (thirdsRow ? 912 : 1084) - elevSlotH,
+    chartW = chartR - chartL,
+    chartH = chartB - chartT;
+
+  const spdVals = showBars
+    ? laps.filter((l) => l.v != null && l.v > 0.5).map((l) => l.v)
+    : smp.filter((q) => (q[1] || 0) >= 40).map((q) => q[1] / 10);
+  if (!spdVals.length) smp.forEach((q) => { if ((q[1] || 0) >= 10) spdVals.push(q[1] / 10); });
+  let yLo = spdVals.length ? Math.max(0, Math.floor((Math.min.apply(null, spdVals) - 1) / 2) * 2) : 6;
+  let yHi = spdVals.length ? Math.ceil(Math.max.apply(null, spdVals) / 2) * 2 : 18;
+  if (yHi - yLo < 6) yLo = Math.max(0, yHi - 6);
+  if (yHi - yLo < 6) yHi = yLo + 6;
+  const spdStep = yHi - yLo > 12 ? 4 : 2;
+
+  let hrLo = 100, hrHi = 200;
+  if (hasHr && hrPts.length) {
+    const hs = hrPts.map((q) => q[2]);
+    hrLo = Math.max(60, Math.floor((Math.min.apply(null, hs) - 10) / 20) * 20);
+    hrHi = Math.min(240, Math.ceil((Math.max.apply(null, hs) + 26) / 20) * 20);
+    if (hrHi - hrLo < 60) hrHi = hrLo + 60;
+  }
+
+  const X = (t) => chartL + clamp(t / totalSec, 0, 1) * chartW;
+  const YS = (v) => chartB - clamp((v - yLo) / (yHi - yLo), 0, 1) * chartH;
+  const YH = (h) => chartB - clamp((h - hrLo) / (hrHi - hrLo), 0, 1) * chartH;
+
+  // Axis top headers + discrete corner labels (Møllefart ONLY shown in blue on manual runs)
+  g.font = '600 19px ' + F;
+  g.fillStyle = '#8E8E93';
+  g.textAlign = 'right';
+  g.fillText('km/t', chartL - 10, chartT - 16);
+  if (!showBars) {
+    g.textAlign = 'left';
+    g.fillStyle = COL_Z1;
+    g.fillRect(chartL + 2, chartT - 28, 12, 12);
+    g.fillStyle = '#E5E5EA';
+    g.fillText('Møllefart', chartL + 20, chartT - 16);
+  }
+  if (hasHr) {
+    g.textAlign = 'right';
+    g.fillStyle = COL_HR;
+    g.fillText('Puls', chartR - 2, chartT - 16);
+    const pw = g.measureText('Puls').width;
+    g.fillRect(chartR - pw - 24, chartT - 24, 16, 3);
+    g.textAlign = 'left';
+    g.fillStyle = '#8E8E93';
+    g.fillText('bpm', chartR + 10, chartT - 16);
+  }
+
+  // Gridlines & round ticks
+  g.strokeStyle = '#1E1E22';
+  g.lineWidth = 1.5;
+  g.font = '500 20px ' + F;
+  g.fillStyle = '#8E8E93';
+  for (let v = yLo; v <= yHi; v += spdStep) {
+    const y = YS(v);
+    g.beginPath(); g.moveTo(chartL, y); g.lineTo(chartR, y); g.stroke();
+    g.textAlign = 'right';
+    g.fillText(String(v), chartL - 10, y + 7);
+  }
+  if (hasHr) {
+    g.textAlign = 'left';
+    for (let h = hrLo; h <= hrHi; h += 20) {
+      g.fillText(String(h), chartR + 10, YH(h) + 7);
+    }
+  }
+  g.strokeStyle = '#2E2E34';
+  g.beginPath(); g.moveTo(chartL, chartB); g.lineTo(chartR, chartB); g.stroke();
+
+  // Solid zone-colored bars OR clear blue manual speed curve
   if (showBars) {
-    // First pass: dark gray non-drag fills
     laps.forEach((l) => {
       if (l.k === 'd' || l.sec <= 0 || l.v == null) return;
-      const x1 = X(l.t0),
-        x2 = X(l.t1),
-        yTop = YS(l.v),
-        h = Math.max(2, chartB - yTop);
-      g.fillStyle = '#2C2C32';
-      g.fillRect(x1, yTop, Math.max(1.5, x2 - x1), h);
+      const x1 = X(l.t0), x2 = X(l.t1), yTop = YS(l.v);
+      g.fillStyle = l.k === 'r' ? COL_Z2 : COL_Z1;
+      g.fillRect(x1, yTop, Math.max(1.5, x2 - x1), Math.max(2, chartB - yTop));
     });
-    // Second pass: crisp white drag bars with subtle dark edge separation for tight intervals (e.g. 30x45/15)
     laps.forEach((l) => {
       if (l.k !== 'd' || l.sec <= 0 || l.v == null) return;
-      const x1 = X(l.t0),
-        x2 = X(l.t1),
-        rawW = x2 - x1,
-        inset = rawW >= 8 ? 1 : rawW >= 4 ? 0.5 : 0,
-        bx = x1 + inset,
-        bw = Math.max(2, rawW - inset * 2),
-        yTop = YS(l.v),
-        h = Math.max(2, chartB - yTop);
-      g.fillStyle = '#FFFFFF';
-      g.fillRect(bx, yTop, bw, h);
+      const x1 = X(l.t0), x2 = X(l.t1), rw = x2 - x1, ins = rw >= 8 ? 0.8 : rw >= 4 ? 0.4 : 0;
+      const bx = x1 + ins, bw = Math.max(2, rw - ins * 2), yTop = YS(l.v);
+      g.fillStyle = COL_Z5;
+      g.fillRect(bx, yTop, bw, Math.max(2, chartB - yTop));
     });
   } else {
-    const fastPts = smp.filter((q) => Array.isArray(q) && (q[1] || 0) >= 40).map((q) => [X(q[0]), YS(q[1] / 10)]);
-    const pts = fastPts.length >= 2 ? fastPts : smp.filter((q) => Array.isArray(q) && (q[1] || 0) > 0).map((q) => [X(q[0]), YS(q[1] / 10)]);
+    const fp = smp.filter((q) => (q[1] || 0) >= 40).map((q) => [X(q[0]), YS(q[1] / 10)]);
+    const pts = fp.length >= 2 ? fp : smp.filter((q) => (q[1] || 0) > 0).map((q) => [X(q[0]), YS(q[1] / 10)]);
     if (pts.length >= 2) {
-      g.strokeStyle = '#FFFFFF';
-      g.lineWidth = 4.5;
+      const grad = g.createLinearGradient(0, chartT, 0, chartB);
+      grad.addColorStop(0, 'rgba(62, 149, 247, 0.30)');
+      grad.addColorStop(1, 'rgba(62, 149, 247, 0.04)');
+      g.beginPath();
+      g.moveTo(pts[0][0], chartB);
+      pts.forEach((p) => g.lineTo(p[0], p[1]));
+      g.lineTo(pts[pts.length - 1][0], chartB);
+      g.closePath();
+      g.fillStyle = grad;
+      g.fill();
+      g.strokeStyle = COL_Z1;
+      g.lineWidth = 3.5;
       g.lineJoin = 'round';
-      g.lineCap = 'round';
       g.beginPath();
       pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
       g.stroke();
     }
   }
 
-  // Heart rate curve on top
+  // Razor-sharp pure white HR line on top (with subtle dark under-stroke for contrast over solid colors)
   if (hasHr && hrPts.length >= 2) {
-    g.strokeStyle = '#F8283B';
-    g.lineWidth = 4;
     g.lineJoin = 'round';
     g.lineCap = 'round';
+    g.strokeStyle = 'rgba(11, 11, 13, 0.48)';
+    g.lineWidth = 5.5;
     g.beginPath();
-    hrPts.forEach((q, i) => {
-      const px = X(q[0]), py = YH(q[2]);
-      if (i === 0) g.moveTo(px, py);
-      else g.lineTo(px, py);
-    });
+    hrPts.forEach((q, i) => (i ? g.lineTo(X(q[0]), YH(q[2])) : g.moveTo(X(q[0]), YH(q[2]))));
+    g.stroke();
+    g.strokeStyle = COL_HR;
+    g.lineWidth = 2.8;
+    g.beginPath();
+    hrPts.forEach((q, i) => (i ? g.lineTo(X(q[0]), YH(q[2])) : g.moveTo(X(q[0]), YH(q[2]))));
     g.stroke();
   }
 
-  // X-axis time ticks (block boundaries for interval, 5 even ticks for manual; minGap 78px)
-  const rawXTimes = [0];
-  if (!isManual && timelineSegs.length > 1) {
-    timelineSegs.forEach((seg) => {
-      if (seg.t0 > 0) rawXTimes.push(seg.t0);
-      if (seg.t1 > 0 && seg.t1 < totalSec) rawXTimes.push(seg.t1);
-    });
-    rawXTimes.push(totalSec);
-  } else {
-    for (let i = 1; i <= 5; i++) rawXTimes.push((totalSec * i) / 5);
-  }
-  const uniqTimes = Array.from(new Set(rawXTimes.map((t) => Math.round(t)))).sort((a, b) => a - b);
-  g.fillStyle = '#C7C7CC';
-  g.font = '500 20px ' + F;
-  g.textAlign = 'center';
-  let lastTickX = -1e9;
-  const endX = X(totalSec);
-  uniqTimes.forEach((t, idx) => {
-    const px = X(t);
-    const isLast = idx === uniqTimes.length - 1;
-    if (!isLast && endX - px < 78) return;
-    if (px - lastTickX < 78 && !isLast) return;
-    g.fillText(fmtMS(t), px, chartB + 32);
-    lastTickX = px;
-  });
-
-  // 5. Centered legend
-  const legY = chartB + 76;
-  g.font = '500 24px ' + F;
-  const spdLbl = 'Møllefart',
-    hrLbl = 'Puls',
-    elevLbl = 'Høyde';
-  const spdW = g.measureText(spdLbl).width;
-  const hrW = hasHr ? g.measureText(hrLbl).width : 0;
-  const elevW = hasElevProfile ? g.measureText(elevLbl).width : 0;
-  const item1W = (showBars ? 24 : 38) + 12 + spdW;
-  const item2W = hasHr ? 38 + 12 + hrW : 0;
-  const item3W = hasElevProfile ? 26 + 12 + elevW : 0;
-  const legGap = 48;
-  const totalLegW = item1W + (hasHr ? legGap + item2W : 0) + (hasElevProfile ? legGap + item3W : 0);
-  let lx = (CW - totalLegW) / 2;
-  g.textAlign = 'left';
-  if (showBars) {
-    g.fillStyle = '#FFFFFF';
-    g.fillRect(lx, legY - 19, 22, 22);
-    lx += 34;
-  } else {
-    g.strokeStyle = '#FFFFFF';
-    g.lineWidth = 4.5;
-    g.beginPath();
-    g.moveTo(lx, legY - 8);
-    g.lineTo(lx + 36, legY - 8);
-    g.stroke();
-    lx += 48;
-  }
-  g.fillStyle = '#E5E5EA';
-  g.fillText(spdLbl, lx, legY);
-  lx += spdW;
-  if (hasHr) {
-    lx += legGap;
-    g.strokeStyle = '#F8283B';
-    g.lineWidth = 4.5;
-    g.beginPath();
-    g.moveTo(lx, legY - 8);
-    g.lineTo(lx + 36, legY - 8);
-    g.stroke();
-    lx += 48;
-    g.fillText(hrLbl, lx, legY);
-    lx += hrW;
-  }
-  if (hasElevProfile) {
-    lx += legGap;
-    g.fillStyle = 'rgba(255,255,255,0.16)';
-    g.fillRect(lx, legY - 18, 22, 20);
-    g.strokeStyle = 'rgba(255,255,255,0.38)';
-    g.lineWidth = 1.5;
-    g.strokeRect(lx, legY - 18, 22, 20);
-    lx += 34;
-    g.fillStyle = '#E5E5EA';
-    g.fillText(elevLbl, lx, legY);
-  }
-
-  // Divider above timeline / manual stats
-  const div1Y = legY + 34;
-  g.strokeStyle = '#2C2C30';
-  g.lineWidth = 1.5;
-  g.beginPath();
-  g.moveTo(M, div1Y);
-  g.lineTo(CW - M, div1Y);
-  g.stroke();
-
-  // 6. Horizontal timeline bar + labels (or clean manual stats row)
-  const barY = div1Y + 26,
-    barH = 16;
+  // 5. Phase bar (4px) aligned with chartL..chartR + timestamps on joints
+  const barY = chartB + 14, barH = 4;
+  let afterPhaseY = barY + 34;
   if (timelineSegs.length) {
     g.save();
-    roundRectPath(M, barY, UW, barH, 8);
+    roundRectPath(chartL, barY, chartW, barH, 2);
     g.clip();
     timelineSegs.forEach((seg, i) => {
-      const x1 = M + (seg.t0 / totalSec) * UW;
-      const x2 = M + (seg.t1 / totalSec) * UW;
+      const x1 = X(seg.t0), x2 = X(seg.t1);
       g.fillStyle = seg.color;
       g.fillRect(x1, barY, Math.max(2, x2 - x1), barH);
-      if (i > 0) {
-        g.fillStyle = '#0B0B0D';
-        g.fillRect(x1 - 1, barY, 2, barH);
-      }
+      if (i > 0) { g.fillStyle = '#0B0B0D'; g.fillRect(x1 - 1, barY, 2, barH); }
     });
     g.restore();
 
-    // Labels below bar separated by thin vertical pipes
-    const lblY = barY + 52;
-    const nSeg = timelineSegs.length;
-    const segSlotW = UW / nSeg;
-    let lblFont = nSeg >= 5 ? 22 : 25;
-    g.font = '400 ' + lblFont + 'px ' + F;
-    // Shrink if any label exceeds its slot
+    const rawT = [0];
+    timelineSegs.forEach((seg) => { if (seg.t0 > 0) rawT.push(seg.t0); if (seg.t1 > 0 && seg.t1 < totalSec) rawT.push(seg.t1); });
+    rawT.push(totalSec);
+    const uniqT = Array.from(new Set(rawT.map((t) => Math.round(t)))).sort((a, b) => a - b);
+    g.fillStyle = '#8E8E93';
+    g.font = '500 19px ' + F;
+    let lastX = -1e9;
+    uniqT.forEach((t, idx) => {
+      const px = X(t), isFirst = idx === 0, isLast = idx === uniqT.length - 1;
+      if (!isLast && X(totalSec) - px < 72) return;
+      if (!isLast && px - lastX < 72) return;
+      g.textAlign = isFirst ? 'left' : isLast ? 'right' : 'center';
+      g.fillText(fmtMS(t), px, barY + 28);
+      lastX = px;
+    });
+
+    const lblY = barY + 60;
+    g.font = '500 21px ' + F;
+    g.textAlign = 'center';
     timelineSegs.forEach((seg) => {
-      while (g.measureText(seg.label).width > segSlotW - 18 && lblFont > 17) {
-        lblFont -= 1;
-        g.font = '400 ' + lblFont + 'px ' + F;
+      const cx = (X(seg.t0) + X(seg.t1)) / 2;
+      if (X(seg.t1) - X(seg.t0) >= 70) {
+        g.fillStyle = seg.color === COL_Z5 ? '#FFFFFF' : '#8E8E93';
+        g.fillText(seg.label, cx, lblY);
       }
     });
-    g.textAlign = 'center';
-    timelineSegs.forEach((seg, i) => {
-      const cx = M + segSlotW * (i + 0.5);
-      g.fillStyle = '#E5E5EA';
-      g.fillText(seg.label, cx, lblY);
-      if (i > 0) {
-        const dx = M + segSlotW * i;
-        g.strokeStyle = '#48484E';
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.moveTo(dx, lblY - 22);
-        g.lineTo(dx, lblY + 6);
-        g.stroke();
-      }
-    });
-  } else if (manualBottomStats) {
-    g.fillStyle = '#C7C7CC';
-    g.font = '500 25px ' + F;
-    g.textAlign = 'center';
-    g.fillText(manualBottomStats, CW / 2, div1Y + 52);
+    afterPhaseY = lblY + 22;
+  } else {
+    g.fillStyle = '#8E8E93'; g.font = '500 19px ' + F;
+    for (let i = 0; i <= 4; i++) {
+      const t = (totalSec * i) / 4;
+      g.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
+      g.fillText(fmtMS(t), X(t), chartB + 32);
+    }
+    afterPhaseY = chartB + 52;
   }
 
-  // 7. Optional extra row for >= 15 like drags (3 thirds)
-  if (thirdsRow) {
-    const rDivY = barY + 78;
-    g.strokeStyle = '#2C2C30';
-    g.lineWidth = 1.5;
+  // 6. Dedicated low elevation sub-chart (white, ONLY when total elevation >= 100 m; total placed ABOVE chart)
+  if (showElevChart) {
+    const eT = afterPhaseY + 34,
+      eH = 72,
+      eB = eT + eH;
+    const YE = (m) => eB - clamp(m / cumElev, 0, 1) * (eH - 4);
+    g.fillStyle = '#8E8E93';
+    g.font = '500 17px ' + F;
+    g.textAlign = 'left';
+    g.fillText('Høyde', chartL, eT - 10);
+    g.textAlign = 'right';
+    g.fillStyle = '#FFFFFF';
+    g.font = '600 18px ' + F;
+    g.fillText(elevDisplayM + ' m', chartR, eT - 10);
+
+    g.strokeStyle = '#1E1E22'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(chartL, eT); g.lineTo(chartR, eT); g.moveTo(chartL, eB); g.lineTo(chartR, eB); g.stroke();
+
     g.beginPath();
-    g.moveTo(M, rDivY);
-    g.lineTo(CW - M, rDivY);
+    g.moveTo(X(elevPts[0][0]), eB);
+    elevPts.forEach((p) => g.lineTo(X(p[0]), YE(p[1])));
+    g.lineTo(X(elevPts[elevPts.length - 1][0]), eB);
+    g.closePath();
+    g.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    g.fill();
+    g.beginPath();
+    elevPts.forEach((p, i) => (i ? g.lineTo(X(p[0]), YE(p[1])) : g.moveTo(X(p[0]), YE(p[1]))));
+    g.strokeStyle = '#FFFFFF';
+    g.lineWidth = 2;
+    g.lineJoin = 'round';
     g.stroke();
 
-    const hdrY = rDivY + 34;
-    g.fillStyle = '#EF3340';
-    g.fillRect(M, hdrY - 12, 48, 6);
-    g.fillStyle = '#FFFFFF';
-    g.font = '700 24px ' + F;
-    g.textAlign = 'left';
-    g.fillText('SNITTFART · km/t', M + 64, hdrY - 2);
+    afterPhaseY = eB + 16;
+  }
 
-    const tColW = UW / 3;
-    const tTopY = hdrY + 42;
+  // 7. Progression block with avg HR per third (>= 15 drags)
+  if (thirdsRow) {
+    const rDivY = afterPhaseY + 10;
+    g.strokeStyle = '#1E1E22'; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(M, rDivY); g.lineTo(CW - M, rDivY); g.stroke();
+
+    const hdrY = rDivY + 34;
+    g.fillStyle = COL_Z5; g.fillRect(M, hdrY - 11, 42, 5);
+    g.fillStyle = '#FFFFFF'; g.font = '700 22px ' + F; g.textAlign = 'left';
+    g.fillText('PROGRESJON · km/t', M + 56, hdrY - 2);
+
+    const tColW = UW / 3, tTopY = hdrY + 38;
     thirdsRow.forEach((tr, i) => {
       const cx = M + tColW * (i + 0.5);
       g.textAlign = 'center';
-      g.fillStyle = '#C7C7CC';
-      g.font = '400 25px ' + F;
+      g.fillStyle = '#8E8E93'; g.font = '500 23px ' + F;
       g.fillText(tr.label, cx, tTopY);
-      g.fillStyle = '#FFFFFF';
-      g.font = '700 54px ' + F;
-      g.fillText(tr.val, cx, tTopY + 58);
+      g.fillStyle = '#FFFFFF'; g.font = '700 54px ' + F;
+      g.fillText(tr.val, cx, tTopY + 54);
+      if (tr.hr) {
+        g.fillStyle = '#8E8E93'; g.font = '500 21px ' + F;
+        g.fillText(tr.hr, cx, tTopY + 84);
+      }
       if (i > 0) {
         const dx = M + tColW * i;
-        g.strokeStyle = '#38383D';
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.moveTo(dx, tTopY - 16);
-        g.lineTo(dx, tTopY + 56);
-        g.stroke();
+        g.strokeStyle = '#26262C'; g.lineWidth = 1.5;
+        g.beginPath(); g.moveTo(dx, tTopY - 14); g.lineTo(dx, tTopY + 80); g.stroke();
       }
     });
   }
 
-  // 8. Footer (consistent across all cards, without repeating KPI values)
-  const footDivY = CH - 84;
-  g.strokeStyle = '#2C2C30';
-  g.lineWidth = 1.5;
-  g.beginPath();
-  g.moveTo(M, footDivY);
-  g.lineTo(CW - M, footDivY);
-  g.stroke();
+  // 8. Tight single-line footer: 34:45 · 6,85 km · 59 m · 151 / 174 bpm
+  const footDivY = CH - 82;
+  g.strokeStyle = '#1E1E22'; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(M, footDivY); g.lineTo(CW - M, footDivY); g.stroke();
 
-  const hasDistInKpi = kpis.some((k) => k.label === 'Distanse');
-  const footParts = [fmtMS(totalSec) + ' totalt'];
-  if (!hasDistInKpi && s.km != null && s.km > 0) footParts.push(kmTxt(s.km) + ' km');
-  if (hasHr && s.avgHr > 0) footParts.push(s.avgHr + ' bpm snitt');
-  if (hasHr && s.maxHr > 0) footParts.push(s.maxHr + ' bpm maks');
-
-  let footSize = 27;
-  const footText = footParts.join('  ·  ');
-  g.font = '400 ' + footSize + 'px ' + F;
-  while (g.measureText(footText).width > UW && footSize > 20) {
-    footSize -= 1;
-    g.font = '400 ' + footSize + 'px ' + F;
-  }
-  g.fillStyle = '#E5E5EA';
+  const fp = [fmtMS(totalSec)];
+  if (s.km > 0) fp.push(s.km.toFixed(2).replace('.', ',') + ' km');
+  if (elevDisplayM > 0) fp.push(elevDisplayM + ' m');
+  if (hasHr && s.avgHr > 0) fp.push(s.avgHr + ' / ' + (s.maxHr || '–') + ' bpm');
+  g.fillStyle = '#C7C7CC';
+  g.font = '500 25px ' + F;
   g.textAlign = 'center';
-  g.fillText(footText, CW / 2, CH - 34);
+  g.fillText(fp.join('   ·   '), CW / 2, CH - 32);
 
   c.toBlob((bl) => {
     const f = new File([bl], 'sportsmaster-t610-' + new Date(e.startedAt || Date.now()).toISOString().slice(0, 10) + '.png', { type: 'image/png' });
@@ -4117,7 +4066,7 @@ const ACT = Object.assign({}, EDITOR_ACTIONS, {
     render();
   },
   himg() { histImage(); },
-  htcx() { histExportTcx(); },
+  hfit() { histExportFit(); },
   imgclose() { byId('imgov').classList.remove('on'); },
   excopy() { copyText(EXAMPLE, 'Eksempel kopiert'); },
 });
