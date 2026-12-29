@@ -3531,7 +3531,7 @@ function histImage() {
         const av = wAvg(sl, (l) => (l.v > 0 ? l.v : null)) || 0;
         const hrs = sl.filter((l) => l.hr != null && l.hr > 0).map((l) => l.hr);
         const ahr = hrs.length ? Math.round(hrs.reduce((acc, v) => acc + v, 0) / hrs.length) : null;
-        return { label: 'Drag ' + (a + 1) + '–' + b, val: fmt1(av), hr: ahr ? 'ca. ' + ahr + ' bpm' : '' };
+        return { label: 'Drag ' + (a + 1) + '–' + b, val: fmt1(av), hr: ahr ? ahr + ' bpm' : '' };
       });
     }
   }
@@ -3685,11 +3685,20 @@ function histImage() {
   if (!spdVals.length) smp.forEach((q) => { if ((q[1] || 0) >= 10) spdVals.push(q[1] / 10); });
   const maxSpd = spdVals.length ? Math.max.apply(null, spdVals) : 16;
   const yPlotHi = Math.max(12, maxSpd);
-  const pxPer4 = chartH / (yPlotHi / 4);
+  const topGridV = Math.floor(yPlotHi / 4) * 4;
+
+  let hrLo = 100, hrHi = 200;
+  if (hasHr && hrPts.length) {
+    const hs = hrPts.map((q) => q[2]);
+    hrLo = Math.max(60, Math.floor((Math.min.apply(null, hs) - 10) / 20) * 20);
+    hrHi = Math.min(240, Math.ceil((Math.max.apply(null, hs) + 26) / 20) * 20);
+    if (hrHi - hrLo < 60) hrHi = hrLo + 60;
+  }
 
   const X = (t) => chartL + clamp(t / totalSec, 0, 1) * chartW;
   const YS = (v) => chartB - (clamp(v, 0, yPlotHi) / yPlotHi) * chartH;
-  const YH = (h) => chartB - ((h - 80) / 40) * pxPer4;
+  const topGridY = Math.round(YS(topGridV));
+  const YH = (h) => chartB - clamp((h - hrLo) / (hrHi - hrLo), 0, 1) * (chartB - topGridY);
 
   // Axis top headers
   g.font = '400 34px ' + F;
@@ -3716,14 +3725,11 @@ function histImage() {
     g.fillText(String(v), 98, y + 10);
   }
 
-  // Right HR ticks (80, 120, 160, 200...) aligned to same grid steps
+  // Right HR ticks (dynamic 20-bpm steps matching renderHistDetail, flush from baseline to top gridline)
   if (hasHr) {
     g.textAlign = 'left';
-    const maxHrTick = hrPts.length && Math.max.apply(null, hrPts.map((q) => q[2])) > 205 ? 240 : 200;
-    for (let h = 80; h <= maxHrTick; h += 40) {
-      const y = YH(h);
-      if (y < chartT - 8) break;
-      g.fillText(String(h), 974, Math.round(y) + 10);
+    for (let h = hrLo; h <= hrHi; h += 20) {
+      g.fillText(String(h), 974, Math.round(YH(h)) + 10);
     }
   }
 
@@ -3779,33 +3785,36 @@ function histImage() {
     g.restore();
   }
 
-  // 5. X-axis timestamps
+  // 5. X-axis timestamps (omit end time when cooldown start timestamp is shown)
   const xLblY = chartB + 50;
   g.fillStyle = COL_SUB;
   g.font = '400 34px ' + F;
   if (showBars && rawBlocks.length) {
+    const hasCooldown = rawBlocks.some((b) => b.type === 'cooldown');
     const rawT = [0];
     rawBlocks.forEach((b) => {
       if (b.t0 > 0 && b.t0 < totalSec) rawT.push(b.t0);
       if (b.t1 > 0 && b.t1 < totalSec) rawT.push(b.t1);
     });
-    rawT.push(totalSec);
+    if (!hasCooldown) rawT.push(totalSec);
     const uniqT = Array.from(new Set(rawT.map((t) => Math.round(t)))).sort((a, b) => a - b);
-    const lastLeft = chartR - g.measureText(fmtMS(totalSec)).width;
+    const lastLeft = hasCooldown ? 1e9 : chartR - g.measureText(fmtMS(totalSec)).width;
     let prevRight = -1e9;
     const minGap = 24;
     uniqT.forEach((t, idx) => {
       const lbl = fmtMS(t);
       const w = g.measureText(lbl).width;
-      const px = X(t), isFirst = idx === 0, isLast = idx === uniqT.length - 1;
-      const left = isFirst ? px : isLast ? px - w : px - w / 2;
+      const px = X(t), isFirst = idx === 0, isEnd = !hasCooldown && idx === uniqT.length - 1;
+      const align = isFirst ? 'left' : isEnd || px + w / 2 > chartR ? 'right' : 'center';
+      const drawX = align === 'right' && !isEnd ? Math.min(chartR, px + w / 2) : px;
+      const left = align === 'left' ? drawX : align === 'right' ? drawX - w : drawX - w / 2;
       const right = left + w;
-      if (!isFirst && !isLast) {
+      if (!isFirst && !isEnd) {
         if (left < prevRight + minGap) return;
         if (right > lastLeft - minGap) return;
       }
-      g.textAlign = isFirst ? 'left' : isLast ? 'right' : 'center';
-      g.fillText(lbl, px, xLblY);
+      g.textAlign = align;
+      g.fillText(lbl, drawX, xLblY);
       prevRight = right;
     });
   } else {
@@ -3890,22 +3899,26 @@ function histImage() {
       }
     }
 
-    c.toBlob((bl) => {
-      const f = new File([bl], 'sportsmaster-t610-' + new Date(e.startedAt || Date.now()).toISOString().slice(0, 10) + '.png', { type: 'image/png' });
+    c.toBlob(async (bl) => {
+      if (!bl) return;
+      const fname = 'sportsmaster-t610-' + new Date(e.startedAt || Date.now()).toISOString().slice(0, 10) + '.png';
+      const f = new File([bl], fname, { type: 'image/png' });
       if (navigator.canShare && navigator.canShare({ files: [f] })) {
-        navigator.share({ files: [f] }).catch(() => {});
-      } else if (matchMedia('(pointer:coarse)').matches) {
-        byId('imgel').src = URL.createObjectURL(bl);
-        byId('imgov').classList.add('on');
-      } else {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(bl);
-        a.download = f.name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        try {
+          await navigator.share({ files: [f], title: e.workoutName || 'Sportsmaster T610' });
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
       }
+      const url = URL.createObjectURL(bl);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
     }, 'image/png');
   };
 
