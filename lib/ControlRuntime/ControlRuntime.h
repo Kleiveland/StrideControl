@@ -201,7 +201,9 @@ public:
     static constexpr float    kSteadyMaxResidualKmh = 0.25f;    // Max deviation from regression line
     static constexpr uint32_t kIdleReconcileSteadyMs = 2000;    // Continuous steady duration before idle safety-net reconcile
     static constexpr float    kIdleReconcileThresholdKmh = 0.35f; // Min mismatch to trigger idle physical reconcile
-    static constexpr uint32_t kSpeedSettlingTimeoutMs = 15000;  // Watchdog if belt never stabilizes
+    static constexpr uint32_t kHoldMidBeepIgnoreMs = 250;       // Ignore initial Press ACK beep within 250 ms of anchor
+    static constexpr uint32_t kHoldChatterResumeGapMs = 220;    // Resume Holding seamlessly across switch chatter gaps (<220 ms)
+    static constexpr uint32_t kSpeedSettlingTimeoutMs = 40000;  // Watchdog if belt never stabilizes (covers 25->1 km/h decel)
     static constexpr uint32_t kSpeedVerifyDelayMs = 2500;       // Closed-loop check after Completed speed command
     static constexpr float    kSpeedVerifyErrorKmh = 0.8f;      // Min mismatch to trigger closed-loop retry
     static constexpr float    kSpeedVerifyMinProgressKmh = 0.3f;// Min belt response expected within 2.5 s
@@ -256,6 +258,8 @@ private:
         ManualAdjustPhase phase = ManualAdjustPhase::Idle;
         bool isPlus = false;
         uint32_t pressedMs = 0;
+        uint32_t holdAnchorMs = 0;
+        uint32_t lastBuzzerCount = 0;
         uint32_t lastRepeatStepMs = 0;
         uint32_t settlingStartedMs = 0;
         bool stabilityWindowActive = false;
@@ -275,6 +279,8 @@ private:
             phase = ManualAdjustPhase::Idle;
             isPlus = false;
             pressedMs = 0;
+            holdAnchorMs = 0;
+            lastBuzzerCount = 0;
             lastRepeatStepMs = 0;
             settlingStartedMs = 0;
             stabilityWindowActive = false;

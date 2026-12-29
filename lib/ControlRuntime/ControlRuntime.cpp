@@ -569,11 +569,12 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                     : UINT32_MAX;
                 const bool isBounce = (gapMs < kSameButtonRefractoryMs);
                 if (speedHold_.phase == ManualAdjustPhase::Settling) {
-                    if (isBounce && speedHold_.isPlus == isPlus) {
-                        // Brief (<80 ms) keypad matrix dropout mid-hold (e.g. 20 ms glitch observed):
-                        // resume Holding seamlessly so dead-reckoning keeps counting!
+                    if (gapMs < kHoldChatterResumeGapMs && speedHold_.isPlus == isPlus) {
+                        // Brief (<220 ms) switch chatter dropout mid-hold:
+                        // resume Holding seamlessly WITHOUT resetting lastRepeatStepMs,
+                        // otherwise rapid 36-106 ms chatter pulses starve the 113 ms repeat timer!
                         speedHold_.phase = ManualAdjustPhase::Holding;
-                        speedHold_.lastRepeatStepMs = eventTs;
+                        speedHold_.lastBuzzerCount = console_.getBuzzerStartCount();
                     } else {
                         // Fine-tune tap while Settling: apply immediate +/-0.1 dead-reckoning step
                         // and extend Settling so MLR reconciles to the final steady belt speed.
@@ -589,6 +590,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                     speedHold_.phase = ManualAdjustPhase::Pressed;
                     speedHold_.isPlus = isPlus;
                     speedHold_.pressedMs = eventTs;
+                    speedHold_.holdAnchorMs = eventTs;
+                    speedHold_.lastBuzzerCount = console_.getBuzzerStartCount();
                     speedHold_.lastGapMs = gapMs;
                     speedHold_.suppressShortStep = isBounce;
                     // Apply immediate +/-0.1 km/h on Pressed (instead of waiting for Released)
@@ -622,6 +625,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                     inclineHold_.phase = ManualAdjustPhase::Pressed;
                     inclineHold_.isPlus = isPlus;
                     inclineHold_.pressedMs = eventTs;
+                    inclineHold_.holdAnchorMs = eventTs;
+                    inclineHold_.lastBuzzerCount = console_.getBuzzerStartCount();
                     inclineHold_.lastGapMs = gapMs;
                     // Still track bounce presses so a >=500ms hold or chatter burst is never dropped,
                     // while preventing a single short bounce from double-stepping +/-0.1%.
@@ -1565,19 +1570,36 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
     }
 
     // --- Independent Speed Axis ---
+    const uint32_t curBuzzerCount = console_.getBuzzerStartCount();
+    if (speedHold_.phase == ManualAdjustPhase::Pressed || speedHold_.phase == ManualAdjustPhase::Holding) {
+        if (curBuzzerCount != speedHold_.lastBuzzerCount) {
+            speedHold_.lastBuzzerCount = curBuzzerCount;
+            // A buzzer beep > 250 ms after the previous anchor means T610 detected a brief switch
+            // contact bounce and restarted its initial hold delay (and stepped once on the beep).
+            if (static_cast<uint32_t>(nowMs - speedHold_.holdAnchorMs) >= kHoldMidBeepIgnoreMs) {
+                speedHold_.holdAnchorMs = nowMs;
+                speedHold_.lastRepeatStepMs = 0;
+                DiagnosticsLog::instance().addEntryf(
+                    "[ManualAdjust] Speed%s mid-hold beep -> reset %ums delay",
+                    speedHold_.isPlus ? "+" : "-",
+                    static_cast<unsigned>(speedHold_.isPlus ? hcal.speedUp.initialDelayMs : hcal.speedDown.initialDelayMs));
+            }
+        }
+    }
     if (speedHold_.phase == ManualAdjustPhase::Pressed) {
         if (static_cast<uint32_t>(nowMs - speedHold_.pressedMs) >= kHoldThresholdMs) {
             enterSpeedHold(speedHold_.isPlus, nowMs);
         }
     } else if (speedHold_.phase == ManualAdjustPhase::Holding) {
         const uint32_t heldMs = static_cast<uint32_t>(nowMs - speedHold_.pressedMs);
+        const uint32_t sinceAnchorMs = static_cast<uint32_t>(nowMs - speedHold_.holdAnchorMs);
         const HoldAxisCalibration& ax = speedHold_.isPlus ? hcal.speedUp : hcal.speedDown;
         if (heldMs >= kMaxHoldDurationMs) {
             // Watchdog: Released never arrived (e.g. outbound command interrupted hold).
             DiagnosticsLog::instance().addEntry("[ManualAdjust] Speed Holding watchdog timeout -> Idle");
             speedHold_.reset();
         } else if (speedHold_.lastRepeatStepMs == 0) {
-            if (heldMs >= ax.initialDelayMs) {
+            if (sinceAnchorMs >= ax.initialDelayMs) {
                 speedHold_.lastRepeatStepMs = nowMs;
                 applyShortPhysicalSpeedStep(speedHold_.isPlus, snapshot, nowMs);
             }
@@ -1649,19 +1671,33 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
     }
 
     // --- Independent Incline Axis ---
+    if (inclineHold_.phase == ManualAdjustPhase::Pressed || inclineHold_.phase == ManualAdjustPhase::Holding) {
+        if (curBuzzerCount != inclineHold_.lastBuzzerCount) {
+            inclineHold_.lastBuzzerCount = curBuzzerCount;
+            if (static_cast<uint32_t>(nowMs - inclineHold_.holdAnchorMs) >= kHoldMidBeepIgnoreMs) {
+                inclineHold_.holdAnchorMs = nowMs;
+                inclineHold_.lastRepeatStepMs = 0;
+                DiagnosticsLog::instance().addEntryf(
+                    "[ManualAdjust] Incline%s mid-hold beep -> reset %ums delay",
+                    inclineHold_.isPlus ? "+" : "-",
+                    static_cast<unsigned>(inclineHold_.isPlus ? hcal.inclineUp.initialDelayMs : hcal.inclineDown.initialDelayMs));
+            }
+        }
+    }
     if (inclineHold_.phase == ManualAdjustPhase::Pressed) {
         if (static_cast<uint32_t>(nowMs - inclineHold_.pressedMs) >= kInclineHoldThresholdMs) {
             enterInclineHold(inclineHold_.isPlus, nowMs);
         }
     } else if (inclineHold_.phase == ManualAdjustPhase::Holding) {
         const uint32_t heldMs = static_cast<uint32_t>(nowMs - inclineHold_.pressedMs);
+        const uint32_t sinceAnchorMs = static_cast<uint32_t>(nowMs - inclineHold_.holdAnchorMs);
         const HoldAxisCalibration& ax = inclineHold_.isPlus ? hcal.inclineUp : hcal.inclineDown;
         if (heldMs >= kMaxHoldDurationMs) {
             // Watchdog: Released never arrived.
             DiagnosticsLog::instance().addEntry("[ManualAdjust] Incline Holding watchdog timeout -> Idle");
             inclineHold_.reset();
         } else if (inclineHold_.lastRepeatStepMs == 0) {
-            if (heldMs >= ax.initialDelayMs) {
+            if (sinceAnchorMs >= ax.initialDelayMs) {
                 inclineHold_.lastRepeatStepMs = nowMs;
                 applyShortPhysicalInclineStep(inclineHold_.isPlus, snapshot, nowMs);
             }

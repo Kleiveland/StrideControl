@@ -955,6 +955,7 @@ bool ConsoleInterface::receivePhysicalButtonEvent(PhysicalButtonEvent& e, TickTy
 bool ConsoleInterface::injectPhysicalButtonEvent(const PhysicalButtonEvent& e) { return impl_->physicalEventQueue && xQueueSend(impl_->physicalEventQueue, &e, 0) == pdTRUE; }
 bool ConsoleInterface::isActive() const { return impl_ && impl_->active.load(); }
 bool ConsoleInterface::isReady() const { return impl_ && impl_->ready.load(); }
+uint32_t ConsoleInterface::getBuzzerStartCount() const { return impl_ ? impl_->buzzerStartCount.load(std::memory_order_relaxed) : 0U; }
 void ConsoleInterface::abortActiveCommand() { if (impl_) impl_->abortRequested.store(true); }
 
 ConsoleExecutionMode ConsoleInterface::getExecutionMode() const {

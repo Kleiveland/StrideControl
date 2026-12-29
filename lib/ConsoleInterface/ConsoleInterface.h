@@ -30,6 +30,7 @@ class ConsoleInterface {
   void registerCommandSink(ICommandIntentSink* sink);
   void triggerEmergencyStop(bool active);
   bool isEmergencyStopActive() const;
+  uint32_t getBuzzerStartCount() const;
 
   ConsoleConfig configSnapshot() const;
   bool setClearMapping(const ButtonMapping& verifiedMapping);
