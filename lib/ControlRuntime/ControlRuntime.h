@@ -178,16 +178,22 @@ public:
         Settling
     };
 
-    static constexpr uint32_t kHoldThresholdMs = 650;           // Speed hold threshold (~650 ms)
+    static constexpr uint32_t kHoldThresholdMs = 450;           // Speed hold threshold (~450 ms)
     static constexpr uint32_t kInclineHoldThresholdMs = 500;    // Incline hold threshold (~500 ms repeat start)
-    static constexpr uint32_t kHoldUiFeedbackMs = 280;          // Early UI feedback while holding (> normal tap)
+    static constexpr uint32_t kHoldUiFeedbackMs = 120;          // Early UI feedback while holding (> normal tap)
     static constexpr uint32_t kSameButtonRefractoryMs = 80;     // Debounce gap for split O1/O2 presses (30-58 ms observed)
+    static constexpr uint32_t kSpeedChatterGapMs = 160;         // Chatter gaps observed when holding Speed+/- (20-130 ms)
+    static constexpr uint32_t kSpeedBurstWindowMs = 1000;       // Detect chattering T610 speed hold
+    static constexpr uint8_t  kSpeedBurstThreshold = 3;         // >= 3 presses in 1.0 s -> Settling sync
     static constexpr uint32_t kInclineChatterGapMs = 100;       // Only tight <100 ms gaps count as hold-chatter (taps are >=120 ms)
     static constexpr uint32_t kMaxHoldDurationMs = 15000;       // Watchdog if Released is lost
-    static constexpr uint32_t kSpeedSettlingDelayMs = 2500;     // Wait for T610 motor dead-time before stability window
-    static constexpr uint32_t kSpeedSettlingWindowMs = 2000;    // Must stay flat for 2.0 s (rejects slow ~0.15 km/h/s ramp)
+    static constexpr uint32_t kSpeedSettlingDelayMs = 1500;     // Wait for T610 motor dead-time before stability window
+    static constexpr uint32_t kSpeedSettlingWindowMs = 1400;    // Must stay flat for 1.4 s (rejects slow ramp)
     static constexpr float    kSpeedSettlingSpreadKmh = 0.15f;  // Max allowed p-p spread in flat window
     static constexpr uint32_t kSpeedSettlingTimeoutMs = 15000;  // Watchdog if belt never stabilizes
+    static constexpr uint32_t kSpeedVerifyDelayMs = 2500;       // Closed-loop check after Completed speed command
+    static constexpr float    kSpeedVerifyErrorKmh = 0.8f;      // Min mismatch to trigger closed-loop retry
+    static constexpr float    kSpeedVerifyMinProgressKmh = 0.3f;// Min belt response expected within 2.5 s
     static constexpr uint32_t kInclineSettlingDelayMs = 1000;   // Wait for incline motor start before checking !moving
     static constexpr uint32_t kInclineSettlingTimeoutMs = 15000;// Watchdog if incline never settles
     static constexpr uint32_t kInclineBurstWindowMs = 1000;     // Detect chattering T610 incline hold
@@ -265,6 +271,18 @@ private:
             suppressShortStep = false;
         }
     };
+
+    struct SpeedVerifyState {
+        bool active = false;
+        bool retried = false;
+        uint32_t lastTrustRev = 0;
+        uint32_t completedMs = 0;
+        float targetKmh = 0.0f;
+        float startMeasuredKmh = 0.0f;
+
+        void clear() { active = false; }
+    };
+    SpeedVerifyState speedVerify_{};
 
     AxisManualAdjustState speedHold_{};
     AxisManualAdjustState inclineHold_{};

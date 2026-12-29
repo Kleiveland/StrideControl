@@ -121,7 +121,7 @@ bool TreadmillController::submitSpeedTarget(
     cmd.requestId = reqId;
     cmd.type = CommandType::SetSpeed;
     cmd.value = calResult.treadmillCommandKmh;
-    cmd.currentValue = snapshot_.acceptedPhysicalSpeedTargetKmh;
+    cmd.currentValue = snapshot_.physicalSpeedTargetValid ? snapshot_.acceptedPhysicalSpeedTargetKmh : 0.0f;
     cmd.button = ButtonId::Unknown;
 
     if (!console_.submit(cmd, 0)) {
@@ -314,6 +314,14 @@ void TreadmillController::observePhysicalSpeedAdjustment(float newTargetKmh, uin
     snapshot_.correctedConsoleSpeedValid = false;
     snapshot_.speedCommandTrustedForLearning = false;
     snapshot_.lastUpdateTimestampMs = timestampMs;
+}
+
+void TreadmillController::resetAcceptedSpeedTarget() {
+    snapshot_.acceptedPhysicalSpeedTargetKmh = 0.0f;
+    snapshot_.physicalSpeedTargetValid = false;
+    snapshot_.correctedConsoleSpeedKmh = 0.0f;
+    snapshot_.correctedConsoleSpeedValid = false;
+    snapshot_.speedCommandTrustedForLearning = false;
 }
 
 void TreadmillController::invalidateSpeedLearningTrust(uint32_t timestampMs) {

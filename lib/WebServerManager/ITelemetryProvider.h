@@ -64,6 +64,7 @@ struct TelemetryReport {
     float suggestedSpeedDeltaKmh = 0.0f;
     uint32_t speedAdjustmentPromptExpiresMs = 0;
     bool rampPreFireActive = false;
+    bool awaitingRestartSpeed = false;
     bool rampPreFireSpeedChanging = false;
     bool rampPreFireInclineChanging = false;
     bool rampCancelable = false;

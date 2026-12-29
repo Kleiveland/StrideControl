@@ -463,11 +463,14 @@ struct ConsoleInterface::Impl {
       if (std::abs(delta) <= kRelayFastPathDeltaThresholdKmh && c.currentValue > 0.0f) {
         // Fast path: close enough to reach with pure relay pulses, no digit re-entry needed.
         const int pulses = static_cast<int>(std::round(std::abs(delta) * 10.0f));
-        for (int i = 0; i < pulses; i++) {
-          addStepToPlan(plan, count, delta > 0 ? ButtonId::SpeedPlus : ButtonId::SpeedMinus,
-                        config.timing.relayHoldMs, config.timing.relayPauseMs);
+        if (pulses > 0) {
+          for (int i = 0; i < pulses; i++) {
+            addStepToPlan(plan, count, delta > 0 ? ButtonId::SpeedPlus : ButtonId::SpeedMinus,
+                          config.timing.relayHoldMs, config.timing.relayPauseMs);
+          }
+          return true;
         }
-        return true;
+        // pulses == 0 means caller asked to re-send current setpoint: fall through to full numeric entry.
       }
     } else {
       norm = std::round(c.value * 10.0f) / 10.0f;

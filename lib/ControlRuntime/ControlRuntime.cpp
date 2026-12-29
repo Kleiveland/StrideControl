@@ -412,8 +412,28 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                             speedHold_.lastReleasedIsPlus = isPlus;
                             speedHold_.lastReleasedMs = eventTs;
                             if (heldMs < kHoldThresholdMs) {
-                                speedHold_.reset();
-                                applyShortPhysicalSpeedStep(isPlus, snapshot, eventTs);
+                                const bool isChatter = (speedHold_.burstDirectionIsPlus == isPlus) &&
+                                                       (speedHold_.lastGapMs < kSpeedChatterGapMs) &&
+                                                       (static_cast<uint32_t>(eventTs - speedHold_.burstWindowStartMs) <= kSpeedBurstWindowMs);
+                                if (!isChatter) {
+                                    speedHold_.burstWindowStartMs = eventTs;
+                                    speedHold_.burstCount = 1;
+                                    speedHold_.burstDirectionIsPlus = isPlus;
+                                } else {
+                                    speedHold_.burstCount++;
+                                }
+                                if (speedHold_.burstCount >= kSpeedBurstThreshold) {
+                                    enterSpeedHold(isPlus, eventTs);
+                                    speedHold_.phase = ManualAdjustPhase::Settling;
+                                    speedHold_.settlingStartedMs = eventTs;
+                                    speedHold_.stabilityWindowActive = false;
+                                } else {
+                                    const bool suppress = speedHold_.suppressShortStep;
+                                    speedHold_.reset();
+                                    if (!suppress) {
+                                        applyShortPhysicalSpeedStep(isPlus, snapshot, eventTs);
+                                    }
+                                }
                             } else {
                                 enterSpeedHold(isPlus, eventTs);
                                 speedHold_.phase = ManualAdjustPhase::Settling;
@@ -529,15 +549,22 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
             } else if (btnEvent.button == ButtonId::SpeedPlus || btnEvent.button == ButtonId::SpeedMinus) {
                 if (rampTestTracker_.active() || estopEngagedNow) continue;
                 const bool isPlus = (btnEvent.button == ButtonId::SpeedPlus);
-                const bool isBounce = speedHold_.hasLastReleased &&
-                                      speedHold_.lastReleasedIsPlus == isPlus &&
-                                      static_cast<uint32_t>(eventTs - speedHold_.lastReleasedMs) < kSameButtonRefractoryMs;
-                if (!isBounce &&
-                    (speedHold_.phase == ManualAdjustPhase::Idle || speedHold_.phase == ManualAdjustPhase::Settling)) {
+                const uint32_t gapMs = (speedHold_.hasLastReleased && speedHold_.lastReleasedIsPlus == isPlus)
+                    ? static_cast<uint32_t>(eventTs - speedHold_.lastReleasedMs)
+                    : UINT32_MAX;
+                const bool isBounce = (gapMs < kSameButtonRefractoryMs);
+                if (speedHold_.phase == ManualAdjustPhase::Settling &&
+                    speedHold_.isPlus == isPlus &&
+                    gapMs < kSpeedChatterGapMs) {
+                    // Continuation chatter pulse of an active speed hold: stay in Settling and refresh timer.
+                    speedHold_.settlingStartedMs = eventTs;
+                } else if (speedHold_.phase == ManualAdjustPhase::Idle || speedHold_.phase == ManualAdjustPhase::Settling) {
                     speedHold_.reset();
                     speedHold_.phase = ManualAdjustPhase::Pressed;
                     speedHold_.isPlus = isPlus;
                     speedHold_.pressedMs = eventTs;
+                    speedHold_.lastGapMs = gapMs;
+                    speedHold_.suppressShortStep = isBounce;
                 }
             } else if (btnEvent.button == ButtonId::InclinePlus || btnEvent.button == ButtonId::InclineMinus) {
                 if (estopEngagedNow) continue;
@@ -585,6 +612,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         if (estopEngagedNow) {
             speedHold_.reset();
             inclineHold_.reset();
+            controller_.resetAcceptedSpeedTarget();
+            speedVerify_.clear();
         } else {
             updateManualAdjusting(snapshot, nowMs);
         }
@@ -605,6 +634,58 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
 
         // 2. Execute sequenced coordinator tick (session.update followed by dispatcher.update)
         coordinator_.tick(session_, dispatcher_, adapter_, snapshot, nowMs);
+
+        // 2b. Closed-loop speed command verification (2.5 s check):
+        // If a completed outbound speed command fails to move the belt at all (e.g. T610 console
+        // ignored 1-0-Enter on cooldown), retry once automatically after 2.5 s.
+        {
+            const auto ctrlSnap = controller_.getSnapshot();
+            const bool canVerify = !estopEngagedNow &&
+                                   !rampTestTracker_.active() &&
+                                   !isSpeedManualAdjusting() &&
+                                   csafeValid &&
+                                   snapshot.csafe.qualifiedState == CsafeMachineState::InUse;
+            if (!canVerify || ctrlSnap.busy) {
+                if (!canVerify) speedVerify_.clear();
+            } else {
+                if (ctrlSnap.state == TreadmillControllerState::Completed &&
+                    ctrlSnap.physicalSpeedTargetValid &&
+                    ctrlSnap.speedCommandTrustedForLearning &&
+                    ctrlSnap.speedLearningTrustRevision != speedVerify_.lastTrustRev) {
+                    const float prevTarget = speedVerify_.targetKmh;
+                    speedVerify_.lastTrustRev = ctrlSnap.speedLearningTrustRevision;
+                    speedVerify_.active = true;
+                    speedVerify_.completedMs = nowMs;
+                    speedVerify_.targetKmh = ctrlSnap.acceptedPhysicalSpeedTargetKmh;
+                    speedVerify_.startMeasuredKmh = snapshot.speed.measurementValid ? snapshot.speed.speedKmh : 0.0f;
+                    // Reset retry allowance only when target changes meaningfully
+                    if (std::abs(ctrlSnap.acceptedPhysicalSpeedTargetKmh - prevTarget) > 0.2f) {
+                        speedVerify_.retried = false;
+                    }
+                }
+                if (speedVerify_.active &&
+                    static_cast<uint32_t>(nowMs - speedVerify_.completedMs) >= kSpeedVerifyDelayMs) {
+                    speedVerify_.active = false;
+                    if (snapshot.speed.measurementValid && std::isfinite(snapshot.speed.speedKmh)) {
+                        const float meas = snapshot.speed.speedKmh;
+                        const float tgt = speedVerify_.targetKmh;
+                        const float err = std::abs(meas - tgt);
+                        const float dir = (tgt > speedVerify_.startMeasuredKmh) ? 1.0f : -1.0f;
+                        const float progress = (meas - speedVerify_.startMeasuredKmh) * dir;
+                        if (err > kSpeedVerifyErrorKmh && progress < kSpeedVerifyMinProgressKmh && !speedVerify_.retried) {
+                            speedVerify_.retried = true;
+                            DiagnosticsLog::instance().addEntryf(
+                                "[SpeedVerify] Belt did not respond after 2.5s (meas=%.1f tgt=%.1f), retrying",
+                                meas, tgt);
+                            controller_.resetAcceptedSpeedTarget();
+                            controller_.submitSpeedTarget(tgt, nowMs);
+                        } else if (err <= kSpeedVerifyErrorKmh || progress >= kSpeedVerifyMinProgressKmh) {
+                            speedVerify_.retried = false;
+                        }
+                    }
+                }
+            }
+        }
 
         // On a fresh start from READY/STARTING (manual or interval with unset/FREE warmup),
         // ControlCoordinator intentionally sends no outbound default commands because T610

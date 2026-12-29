@@ -1810,6 +1810,8 @@ function syncDragSoon(remMs) {
   if (!el) return;
   const on = !!(state.dragSoonEligible && isFiniteNumber(remMs) && remMs > 0 && remMs <= 5000);
   el.classList.toggle('drag-soon', on);
+  const cnt = byId('r-cnt');
+  if (cnt) cnt.style.color = on ? '' : (state.runCntColor || '');
 }
 function showClocks() {
   if (state.screen === 'man') {
@@ -2167,12 +2169,20 @@ function record(d) {
 
 // ===== Nedtelling 3-2-1-KJØR og smøreindikator =====
 let cdActive = false,
-  cdLast = null;
-function countdownCheck(ms) {
-  const prevWasStopped = cdLast === 'READY' || cdLast === 'PAUSED' || cdLast === 'IDLE';
+  cdLast = null,
+  cdLastQsTs = 0;
+function countdownCheck(ms, lastBtn) {
+  const prevWasStopped = cdLast != null && cdLast !== 'IN_USE' && cdLast !== 'STARTING';
+  const qsFresh =
+    lastBtn &&
+    lastBtn.button === 'quick_start' &&
+    lastBtn.timestampMs > 0 &&
+    lastBtn.timestampMs !== cdLastQsTs;
+  if (qsFresh) cdLastQsTs = lastBtn.timestampMs;
   const entering =
     (ms === 'STARTING' && cdLast !== 'STARTING') ||
-    (ms === 'IN_USE' && prevWasStopped);
+    (ms === 'IN_USE' && prevWasStopped) ||
+    (qsFresh && (ms === 'STARTING' || ms === 'IN_USE'));
   cdLast = ms;
   if (!entering || cdActive) return;
   apiRequest('/api/v1/capabilities/speed', null, 'GET').then((r) => {
@@ -2867,20 +2877,24 @@ function updRun(force) {
   setText('r-phs', sub);
   byId('r-sq').className = sq;
   // hero
+  const ROLE_CNT_COL = { WARMUP: '#FF9F0A', WORK: '#EF3340', REST: '#57C466', COOLDOWN: '#32ADE6' };
   const stepRem = live ? sess.stepRemainingMs : null;
   if (cont) {
+    state.runCntColor = '';
     state.dragSoonEligible = false;
     syncDragSoon(null);
     anchor('cont', sess.continuationWindowRemainingMs || 0, 'down', 'c');
     setText('r-cnt', formatMinutesSeconds(Math.ceil((clockMs('cont') || 0) / 1000) * 1000));
     setText('r-cs', 'Valg utløper om');
   } else {
-    anchor('step', stepRem, live && st === 'Running' ? 'down' : 'paused', idx);
+    const waitingSpd = live && st === 'Running' && sess.awaitingRestartSpeed === true;
+    state.runCntColor = live && !paused && !aborted && !resuming && role && ROLE_CNT_COL[role] ? ROLE_CNT_COL[role] : '';
+    anchor('step', stepRem, live && st === 'Running' && !waitingSpd ? 'down' : 'paused', idx);
     const m0 = clockMs('step');
     setText('r-cnt', isFiniteNumber(m0) ? formatMinutesSeconds(Math.ceil(m0 / 1000) * 1000) : '--:--');
-    setText('r-cs', aborted ? 'Økta kan ikke fortsettes' : '');
+    setText('r-cs', aborted ? 'Økta kan ikke fortsettes' : waitingSpd ? 'Venter på målfart' : '');
     state.dragSoonEligible =
-      live && !paused && !cont && !aborted && (role === 'REST' || role === 'WARMUP') && !!(next && next.k === 'd');
+      live && !paused && !cont && !aborted && !waitingSpd && (role === 'REST' || role === 'WARMUP') && !!(next && next.k === 'd');
     syncDragSoon(m0);
   }
   const hint = live && st === 'Suspended' && !cont && !resuming;

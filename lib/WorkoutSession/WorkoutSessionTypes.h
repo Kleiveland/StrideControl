@@ -134,6 +134,7 @@ struct WorkoutSessionSnapshot {
     // Remaining-drag speed adjustment
     bool speedAdjustmentPromptActive = false;
     bool rampPreFireActive = false;
+    bool awaitingRestartSpeed = false;
     uint8_t rampPreFireTargetStepIndex = UINT8_MAX;
     bool rampPreFireSpeedChanging = false;
     bool rampPreFireInclineChanging = false;

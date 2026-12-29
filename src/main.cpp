@@ -120,6 +120,7 @@ public:
         report.suggestedSpeedDeltaKmh = telem.sessionSnapshot.suggestedSpeedDeltaKmh;
         report.speedAdjustmentPromptExpiresMs = telem.sessionSnapshot.speedAdjustmentPromptExpiresMs;
         report.rampPreFireActive = telem.sessionSnapshot.rampPreFireActive;
+        report.awaitingRestartSpeed = telem.sessionSnapshot.awaitingRestartSpeed;
         report.rampPreFireSpeedChanging = telem.sessionSnapshot.rampPreFireSpeedChanging;
         report.rampPreFireInclineChanging = telem.sessionSnapshot.rampPreFireInclineChanging;
         report.rampCancelable = telem.sessionSnapshot.rampCancelable;
@@ -290,6 +291,7 @@ public:
         report.suggestedSpeedDeltaKmh = sessSnap.suggestedSpeedDeltaKmh;
         report.speedAdjustmentPromptExpiresMs = sessSnap.speedAdjustmentPromptExpiresMs;
         report.rampPreFireActive = sessSnap.rampPreFireActive;
+        report.awaitingRestartSpeed = sessSnap.awaitingRestartSpeed;
         report.rampPreFireSpeedChanging = sessSnap.rampPreFireSpeedChanging;
         report.rampPreFireInclineChanging = sessSnap.rampPreFireInclineChanging;
         report.rampCancelable = sessSnap.rampCancelable;

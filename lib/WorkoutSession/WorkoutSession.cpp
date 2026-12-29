@@ -58,6 +58,9 @@ bool WorkoutSession::begin(const WorkoutSessionConfig& config) {
     continuationWindowStartedMs_ = 0;
     isEmergencyStopped_ = false;
     eStopRestartPending_ = false;
+    awaitingRestartSpeed_ = false;
+    snapshot_.awaitingRestartSpeed = false;
+    restartSpeedWaitStartMs_ = 0;
 
     pendingShiftPrompt_ = false;
     netWorkSpeedDeltaKmh_ = 0.0f;
@@ -210,6 +213,9 @@ bool WorkoutSession::armWorkout(const ExpandedWorkout* workout, uint32_t nowMs, 
     wasEmergencyStopped_ = false;
     snapshot_.wasEmergencyStopped = false;
     eStopRestartPending_ = false;
+    awaitingRestartSpeed_ = false;
+    snapshot_.awaitingRestartSpeed = false;
+    restartSpeedWaitStartMs_ = 0;
     beltHasStoppedSinceSuspend_ = false;
     csafeLeftInUseSinceSuspend_ = false;
     beltSeenMovingSinceStart_ = false;
@@ -283,6 +289,9 @@ bool WorkoutSession::startFreeRun(uint32_t nowMs, uint8_t userId) {
         wasEmergencyStopped_ = false;
         snapshot_.wasEmergencyStopped = false;
         eStopRestartPending_ = false;
+    awaitingRestartSpeed_ = false;
+    snapshot_.awaitingRestartSpeed = false;
+    restartSpeedWaitStartMs_ = 0;
         restartReissuePending_ = false;
         lowSpeedDebounceActive_ = false;
         snapshot_.physicalStopCount = 0;
@@ -329,6 +338,9 @@ bool WorkoutSession::startFreeRun(uint32_t nowMs, uint8_t userId) {
         wasEmergencyStopped_ = false;
         snapshot_.wasEmergencyStopped = false;
         eStopRestartPending_ = false;
+    awaitingRestartSpeed_ = false;
+    snapshot_.awaitingRestartSpeed = false;
+    restartSpeedWaitStartMs_ = 0;
         pendingShiftPrompt_ = false;
         netWorkSpeedDeltaKmh_ = 0.0f;
         speedAdjustmentShiftAppliedKmh_ = 0.0f;
@@ -412,6 +424,9 @@ void WorkoutSession::setDesiredGuiMode(uint8_t userId, bool isManual, uint32_t n
         continuationWindowStartedMs_ = 0;
         isEmergencyStopped_ = false;
         eStopRestartPending_ = false;
+    awaitingRestartSpeed_ = false;
+    snapshot_.awaitingRestartSpeed = false;
+    restartSpeedWaitStartMs_ = 0;
         pendingShiftPrompt_ = false;
         netWorkSpeedDeltaKmh_ = 0.0f;
         speedAdjustmentShiftAppliedKmh_ = 0.0f;
@@ -1051,8 +1066,25 @@ void WorkoutSession::update(
             recordSpeedSample(applicationSnapshot.speed.speedKmh, nowMs);
         }
 
-        // Active step progression
-        stepElapsedMs_ += dtMs;
+        // Active step progression (hold step countdown after E-stop / 2x-stop restart
+        // until the belt actually reaches target speed, with a 25 s safety ceiling).
+        if (awaitingRestartSpeed_) {
+            const float tgtSpd = (hasRuntimeSpeedOverride_ && runtimeSpeedOverrideKmh_ > 0.0f)
+                ? runtimeSpeedOverrideKmh_
+                : snapshot_.currentStep.targetSpeedKmh;
+            const bool speedReached =
+                tgtSpd < 2.0f ||
+                (applicationSnapshot.speed.measurementValid &&
+                 applicationSnapshot.speed.speedKmh >= (tgtSpd - kArrivalSpeedToleranceKmh));
+            const bool timedOut = (nowMs - restartSpeedWaitStartMs_) >= kRestartSpeedWaitTimeoutMs;
+            if (speedReached || timedOut) {
+                awaitingRestartSpeed_ = false;
+            }
+        }
+        if (!awaitingRestartSpeed_) {
+            stepElapsedMs_ += dtMs;
+        }
+        snapshot_.awaitingRestartSpeed = awaitingRestartSpeed_;
         if (currentRunnerDist >= distanceAtStepEntryKm_) {
             stepElapsedValidatedDistanceKm_ = currentRunnerDist - distanceAtStepEntryKm_;
         } else {
@@ -1219,6 +1251,17 @@ bool WorkoutSession::resume(uint32_t nowMs) {
     // - 2x Stop (Test A) & E-Stop (Test C): Reissue effective speed/incline immediately with
     //   forceReissue = true (using active per-step overrides if present) without waiting for 0% homing.
     const bool forceReissue = wasEmergencyStopped_ || restartReissuePending_;
+    if (forceReissue &&
+        workout_ != &freeRunWorkout_ &&
+        snapshot_.currentStep.durationType == DurationType::TIME_SECONDS) {
+        const float effTarget = (hasRuntimeSpeedOverride_ && runtimeSpeedOverrideKmh_ > 0.0f)
+            ? runtimeSpeedOverrideKmh_
+            : snapshot_.currentStep.targetSpeedKmh;
+        if (effTarget >= 2.0f) {
+            awaitingRestartSpeed_ = true;
+            restartSpeedWaitStartMs_ = nowMs;
+        }
+    }
     emitStepCommandIntent(snapshot_.currentStep, forceReissue);
     wasEmergencyStopped_ = false;
     snapshot_.wasEmergencyStopped = false;

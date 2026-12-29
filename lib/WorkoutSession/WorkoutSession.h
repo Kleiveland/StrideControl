@@ -140,6 +140,9 @@ private:
     bool isEmergencyStopped_ = false;
     bool wasEmergencyStopped_ = false;
     bool eStopRestartPending_ = false;
+    bool awaitingRestartSpeed_ = false;
+    uint32_t restartSpeedWaitStartMs_ = 0;
+    static constexpr uint32_t kRestartSpeedWaitTimeoutMs = 25000;
 
     // Remaining-drag speed adjustment
     bool pendingShiftPrompt_ = false;

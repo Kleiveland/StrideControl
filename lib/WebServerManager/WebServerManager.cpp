@@ -353,6 +353,7 @@ void WebServerManager::registerRoutes() {
         session["suggestedSpeedDeltaKmh"] = report.suggestedSpeedDeltaKmh;
         session["speedAdjustmentPromptExpiresMs"] = report.speedAdjustmentPromptExpiresMs;
         session["rampPreFireActive"] = report.rampPreFireActive;
+        session["awaitingRestartSpeed"] = report.awaitingRestartSpeed;
         session["rampPreFireSpeedChanging"] = report.rampPreFireSpeedChanging;
         session["rampPreFireInclineChanging"] = report.rampPreFireInclineChanging;
         session["rampCancelable"] = report.rampCancelable;

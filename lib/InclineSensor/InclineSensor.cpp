@@ -783,9 +783,16 @@ void InclineSensor::Impl::evaluateInternal(uint32_t nowMs, uint32_t nowUs) {
           }
           portEXIT_CRITICAL(&modelMux);
         } else if (qualificationAgeUs > (config.movementStartWindowMs * 1000UL)) {
-          // Qualification Failure: sub-threshold coast/settle pulses (< movementStartPulseCount,
-          // e.g. 1-4 pulses = <=0.007% after motor stop) must disarm cleanly without invalidating
-          // a homed/trusted position.
+          // Qualification Failure: sub-threshold noise / coast pulses (< movementStartPulseCount)
+          // must disarm cleanly AND advance baselineAcceptedPulseCount so slow random electrical
+          // noise cannot accumulate across minutes and falsely trigger the recovery moving path.
+          portENTER_CRITICAL(&modelMux);
+          if (modelGeneration == modelSnap.modelGeneration && moving == false &&
+              isrSnap.acceptedPulseCount > baselineAcceptedPulseCount) {
+            baselineAcceptedPulseCount = isrSnap.acceptedPulseCount;
+            modelGeneration++;
+          }
+          portEXIT_CRITICAL(&modelMux);
           disarmCandidateBurstIfUnchanged(isrSnap.isrSequence, isrSnap.burstStartUs, isrSnap.burstStartPulseCount);
         }
       }
