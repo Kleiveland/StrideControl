@@ -3139,6 +3139,76 @@ void WebServerManager::registerRoutes() {
     server_.on("/api/v1/commissioning/ramptest/save", HTTP_POST, rampTestSaveHandler, nullptr, commandBodyBuffer);
 
     // =======================================================================
+    // HOLD-BUTTON AUTOREPEAT CALIBRATION ENDPOINTS
+    // =======================================================================
+
+    // GET /api/v1/calibration/hold
+    server_.on("/api/v1/calibration/hold", HTTP_GET, [](AsyncWebServerRequest* request) {
+        const HoldCalibrationConfig cfg = SettingsService::instance().getHoldCalibrationConfig();
+        JsonDocument doc;
+        auto fill = [&](const char* key, const HoldAxisCalibration& a) {
+            JsonObject o = doc[key].to<JsonObject>();
+            o["initialDelayMs"] = a.initialDelayMs;
+            o["repeatStepMs"]   = a.repeatStepMs;
+        };
+        fill("speedUp",     cfg.speedUp);
+        fill("speedDown",   cfg.speedDown);
+        fill("inclineUp",   cfg.inclineUp);
+        fill("inclineDown", cfg.inclineDown);
+        doc["calibrated"] = cfg.calibrated;
+        AsyncResponseStream* stream = request->beginResponseStream("application/json");
+        serializeJson(doc, *stream);
+        request->send(stream);
+    });
+
+    // POST /api/v1/calibration/hold
+    auto holdCalSaveHandler = [this](AsyncWebServerRequest* request) {
+        if (!request->_tempObject) {
+            request->send(400, "application/json", "{\"error\":\"missing_body\"}");
+            return;
+        }
+        String* body = static_cast<String*>(request->_tempObject);
+        JsonDocument doc;
+        const DeserializationError err = deserializeJson(doc, *body);
+        delete body;
+        request->_tempObject = nullptr;
+        if (err) {
+            request->send(400, "application/json", "{\"error\":\"invalid_json\"}");
+            return;
+        }
+        HoldCalibrationConfig cfg = SettingsService::instance().getHoldCalibrationConfig();
+        auto readAxis = [&](const char* key, HoldAxisCalibration& a) {
+            if (doc[key].is<JsonObject>()) {
+                JsonObject o = doc[key].as<JsonObject>();
+                if (!o["initialDelayMs"].isNull()) a.initialDelayMs = o["initialDelayMs"].as<uint16_t>();
+                if (!o["repeatStepMs"].isNull())   a.repeatStepMs   = o["repeatStepMs"].as<uint16_t>();
+            }
+        };
+        readAxis("speedUp",     cfg.speedUp);
+        readAxis("speedDown",   cfg.speedDown);
+        readAxis("inclineUp",   cfg.inclineUp);
+        readAxis("inclineDown", cfg.inclineDown);
+        cfg.calibrated = doc["calibrated"] | true;
+
+        char errBuf[96]{};
+        if (!SettingsService::validateHoldCalibrationConfig(cfg, errBuf, sizeof(errBuf))) {
+            JsonDocument rdoc;
+            rdoc["error"] = errBuf;
+            AsyncResponseStream* stream = request->beginResponseStream("application/json");
+            stream->setCode(400);
+            serializeJson(rdoc, *stream);
+            request->send(stream);
+            return;
+        }
+        const bool ok = SettingsService::instance().saveHoldCalibrationConfig(cfg);
+        if (ok && systemManager_ != nullptr) {
+            systemManager_->getControlRuntime().onHoldConfigUpdated(cfg);
+        }
+        request->send(ok ? 200 : 500, "application/json", ok ? "{\"status\":\"saved\"}" : "{\"error\":\"save_failed\"}");
+    };
+    server_.on("/api/v1/calibration/hold", HTTP_POST, holdCalSaveHandler, nullptr, commandBodyBuffer);
+
+    // =======================================================================
     // DEAD-TIME CALIBRATION ENDPOINTS
     // =======================================================================
 

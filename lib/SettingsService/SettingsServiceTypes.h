@@ -61,6 +61,30 @@ struct RampCalibrationConfig {
 };
 
 /**
+ * @brief Physical hold-button autorepeat calibration for one axis/direction.
+ *
+ * Models T610 keypad hold behavior:
+ *   steps = 1 (on Pressed) + floor((heldMs - initialDelayMs) / repeatStepMs)
+ */
+struct HoldAxisCalibration {
+    uint16_t initialDelayMs = 1100;
+    uint16_t repeatStepMs   = 112;
+    constexpr HoldAxisCalibration() = default;
+    constexpr HoldAxisCalibration(uint16_t d, uint16_t r) : initialDelayMs(d), repeatStepMs(r) {}
+};
+
+/**
+ * @brief Persistent hold-button calibration for Speed +/- and Incline +/-.
+ */
+struct HoldCalibrationConfig {
+    HoldAxisCalibration speedUp     = HoldAxisCalibration(1100, 112); // Verified T610 defaults
+    HoldAxisCalibration speedDown   = HoldAxisCalibration(1100, 112); // Verified T610 defaults
+    HoldAxisCalibration inclineUp   = HoldAxisCalibration(500,  200); // Default until 3-step calibrated
+    HoldAxisCalibration inclineDown = HoldAxisCalibration(500,  200); // Default until 3-step calibrated
+    bool calibrated = false;
+};
+
+/**
  * @brief Persistent Bluetooth subsystem configuration.
  */
 struct BleConfig {

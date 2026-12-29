@@ -99,7 +99,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 
 * **Active via 16-pin keypad bus (`O2`):** Instant Speed, Instant Incline, Num0–Num9, CLR, Enter.
 * **Active via 10-pin side-panel switches (`X4`, NC loops):** Speed+, Speed-, Incline+, Incline-.
-* **Passive Only (Phase D, 30 ms stability):** Quick Start, Stop, Speed+/-, Incline+/-. No Phase D command is actively injected via `O2`.
+* **Passive Only (Phase D, 12 ms stability / 35 ms release, 2 ms poll):** Quick Start, Stop, Speed+/-, Incline+/-. No Phase D command is actively injected via `O2`.
 
 | Function | `O1` | `O2` | Mode |
 | --- | ---: | ---: | --- |
@@ -134,13 +134,13 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 2. **Full Numeric Injection ($|\Delta| > 0.5\text{ km/h}$):** Enters nearest integer via `O2` + Enter, then trims fractional tenths via `X4` after reconnect and $150\text{ ms}$ settling (e.g., `12.6` = `O2` `13` + 4x Speed-).
 3. **Incline (0.0–15.0%):** Whole percentages via `O2` Instant Incline; 0.1% fine steps via `X4` Incline+/-. Physical Quick Start homes incline to 0% ($\approx 49\text{ s}$ up / $\approx 48\text{ s}$ down full travel).
 
-### 2.6 Physical `Speed +/-` Dead Reckoning, Reconciliation & `[SpeedVerify]` (`ControlRuntime`)
+### 2.6 Physical `Speed +/-` & `Incline +/-` Dead Reckoning, Reconciliation & `[SpeedVerify]` (`ControlRuntime`)
 
-Because T610 does not expose console target speed over CSAFE, physical `Speed +/-` button handling uses **Optimistic UI / Dead Reckoning + Closed-Loop Reconciliation**:
+Because T610 does not expose console target speed/incline over CSAFE, physical `Speed +/-` and `Incline +/-` button handling uses **Optimistic UI / Dead Reckoning + Closed-Loop Reconciliation**:
 
-* **Immediate `Pressed` Step:** Short taps apply `±0.1 km/h` immediately on `Pressed` (rather than waiting for `Released`), guarded by `kSameButtonRefractoryMs = 80 ms` and chatter-burst detection (`kSpeedChatterGapMs = 100 ms`, `kSpeedBurstThreshold = 4` in `1.0 s`).
-* **Hold Dead Reckoning (`Holding`):** After `kHoldThresholdMs = 450 ms`, `targetSpeedKmh` steps live every `kSpeedHoldRepeatMs = 120 ms` ($\approx 0.83\text{ km/h/s}$, empirically verified both up and down on T610; `kMaxHoldDurationMs = 30 s`). Brief `< 80 ms` keypad matrix dropouts mid-hold resume `Holding` seamlessly.
-* **Moving Linear Regression Reconciliation (`Settling` & `Idle`):** `SteadyStateDetector` runs an 8-point Moving Linear Regression at $5\text{ Hz}$ ($1.6\text{ s}$ window, immune to `SpeedSensor` low-pass autocorrelation). Steady state requires $|\text{slope}| \le 0.08\text{ km/h/s}$ and $\text{maxResidual} \le 0.25\text{ km/h}$ for $600\text{ ms}$ after `kSpeedSettlingDelayMs = 1100 ms`. Fine-tune taps during `Settling` apply an immediate `±0.1 km/h` step and extend `Settling`. An `Idle` safety net automatically reconciles physical adjustments (`!speedCommandTrustedForLearning`) if steady for $\ge 2.0\text{ s}$ and diverging by $\ge 0.35\text{ km/h}$.
+* **Immediate `Pressed` Step:** Short `Speed +/-` taps apply `±0.1 km/h` immediately on `Pressed` (rather than waiting for `Released`), guarded by `kSameButtonRefractoryMs = 80 ms` and chatter-burst detection (`kSpeedChatterGapMs = 100 ms`, `kSpeedBurstThreshold = 4` in `1.0 s`).
+* **Calibrated Hold Dead Reckoning (`Holding`, `HoldCalibrationConfig`):** Persisted in NVS and live-updated via `GET / POST /api/v1/calibration/hold` (with a guided 3-step OLS wizard in `service.html` for all 4 directions: `speedUp`, `speedDown`, `inclineUp`, `inclineDown`). After `initialDelayMs`, `targetSpeedKmh` / `targetInclinePct` steps live every `repeatStepMs` (drift-free accumulation; `kMaxHoldDurationMs = 30 s`). Verified T610 defaults: **Speed Up/Down `1100 ms` / `112 ms`** ($0.893\text{ km/h/s}$, within $\pm 0.1\text{ km/h}$ from $1.5\text{ s}$ to $20.3\text{ s}$), **Incline Up/Down `500 ms` / `200 ms`** ($0.50\text{ \%/s}$). Brief `< 80 ms` keypad matrix dropouts mid-hold resume `Holding` seamlessly.
+* **Moving Linear Regression Reconciliation (`Settling` & `Idle`):** `SteadyStateDetector` runs an 8-point Moving Linear Regression at $5\text{ Hz}$ ($1.6\text{ s}$ window, immune to `SpeedSensor` low-pass autocorrelation). Steady state requires $|\text{slope}| \le 0.08\text{ km/h/s}$ and $\text{maxResidual} \le 0.25\text{ km/h}$ for $600\text{ ms}$ after `kSpeedSettlingDelayMs = 1100 ms`. Fine-tune taps during `Settling` apply an immediate `±0.1 km/h` step and extend `Settling`. An `Idle` safety net automatically reconciles physical adjustments (`!speedCommandTrustedForLearning`) if steady for $\ge 2.0\text{ s}$ and diverging by $\ge 0.35\text{ km/h}$. Physical `Incline +/-` holds reconcile to `InclineSensor` once motor motion stops (`Settling`).
 * **Closed-Loop `[SpeedVerify]`:** After an automated outbound speed command completes, if the belt fails to respond within $2.5\text{ s}$ (`err > 0.8 km/h`, `progress < 0.3 km/h`), `ControlRuntime` resets the accepted speed baseline and retries once. Cancelled immediately on any physical `Speed +/-` press or tablet speed override.
 
 ---
@@ -229,7 +229,9 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
 
 | Method & Endpoint | Body / Params | Notes & Error Codes |
 | --- | --- | --- |
-| `GET /api/v1/telemetry` | — | Authoritative live telemetry snapshot. |
+| `GET /api/v1/telemetry` | — | Authoritative live telemetry snapshot (incl. `lastPhysicalButton` for both `Pressed` and `Released` with `durationMs`). |
+| `GET /api/health` | — | Heap (`free_heap`, `min_free_heap`, `max_alloc_heap`), task stack HWMs, `reset_reason`, and `RTC_NOINIT_ATTR` `prev_boot` breadcrumb. |
+| `GET / POST /api/v1/calibration/hold` | `HoldCalibrationConfig` JSON | Read/save per-direction hold-button autorepeat calibration (`speedUp`/`speedDown`/`inclineUp`/`inclineDown`) to NVS and update `ControlRuntime` live. |
 | `GET / POST /api/settings` | Full `SystemSettings` JSON | Atomic read/write (max 32 KB). Preserves `preferredHrMac`. |
 | `POST /api/v1/control/quickstart` | — | Triggers QuickStart (aliased `/api/control/*`). |
 | `POST /api/v1/control/stop` / `pause` / `resume` | — | Session state control. |
@@ -272,17 +274,17 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
   * X-axis timestamps measure actual label widths (`≥ 24 px` gap) to prevent overlap; when a cooldown block exists, show its start timestamp and omit the end timestamp (keep the end timestamp on manual runs and workouts without cooldown).
   * Short intervals (`≥ 15` drags, single block) show a 3-column progression row aligned left (`64`), center (`540`), right (`1016`) with average speed and HR (`X bpm`, no `ca.` prefix).
   * Sharing uses Web Share API (`navigator.canShare({ files: [file] })` → `await navigator.share({ files: [file], title })`, ignoring `AbortError`) and falls back directly to `<a download>` + `URL.createObjectURL(blob)` (cleaned up via `URL.revokeObjectURL`) over HTTP / desktop.
-* **FIT 2.0 Export (`histExportFit()`, `index.html`):** Self-contained 1 Hz binary `.fit` generator (`sportsmaster-t610-YYYY-MM-DD.fit`, `sport = 1`, `sub_sport = 1`) including `grade` (field `9`), `step_length` (field `85`), `avg_step_length` (lap `120`, session `134`), `lap_trigger` (field `24`), `workout` (msg `26`), and `device_info` (msg `23`, `product_name = "Sportsmaster T610"`).
+* **FIT 2.0 Export (`histExportFit()`, `index.html`):** Self-contained 1 Hz binary `.fit` generator (`sportsmaster-t610-YYYY-MM-DD.fit`, `sport = 1`, `sub_sport = 1`) with half-open lap aggregation `[t0, t1)` (preventing cross-lap speed leakage), `grade` (`9`), `step_length` (`85`), `avg_step_length` (lap `120`, session `134`), `message_index` (`254`), `total_ascent` (`21`), `avg_grade` (`45`/`52`), `max_pos_grade` (`48`/`55`), `max_cadence` (`18`/`19`), `min_heart_rate` (`64`), `lap_trigger` (`1=time`, `2=distance`, `7=session_end`), `workout` (msg `26`), `device_info` (msg `23`, `product_name = "Sportsmaster T610"` + optional HR sensor), and official FIT invalid sentinels (`0xFF`/`0xFFFF`/`0x7FFF`) for missing sensors.
 
 ---
 
 ## 7. TODO / Pending Physical Validation
 
-* **3-Step Hold-Button Autorepeat Calibration (`service.html` + `SettingsService`):** Add guided 3-step hold calibration in `service.html` under **Kalibrering** for Speed Up/Down and Incline Up/Down (persisted to settings/NVS, initialized to current verified defaults: `120 ms`/step for Speed Up/Down).
 * **T610 `14.4%` E6 / Pulse Count Observation:** Physical keypad step to `15%` stopped with `E6` at `14.4%` (cleared by power-cycle homing). Also observed `movementPulseCount = 3449 / 3273 / 3056` across `0→5→10→14.4%` with high `rejectedPulseCount` while belt was `IN_USE`.
 
 > **Completed (2026-12-29):**
-> * **Physical `Speed +/-` Dead Reckoning & MLR Reconciliation (`ControlRuntime`, `tablet.html`):** Immediate `Pressed` `±0.1 km/h` step, `120 ms`/step (`~0.83 km/h/s`, verified up & down) dead-reckoning hold with `<80 ms` dropout resume and `30 s` watchdog, 8-point Moving Linear Regression steady-state detector (`1.6 s` @ 5 Hz, `|slope| <= 0.08 km/h/s`), `Idle` safety-net reconciliation, `[SpeedVerify]` cancellation on physical press, `200 ms`/`120 ms` adaptive polling in `tablet.html`, and `RTC_NOINIT_ATTR` `prev_boot` + `max_alloc_heap` in `/api/health`.
+> * **3-Step Hold-Button Autorepeat Calibration (`SettingsService`, `ControlRuntime`, `WebServerManager`, `service.html`):** Added NVS-persisted `HoldCalibrationConfig` (`GET/POST /api/v1/calibration/hold`) for `speedUp`, `speedDown`, `inclineUp`, `inclineDown` with live `ControlRuntime` updates and a guided 3-step OLS calibration wizard in `service.html`. Empirically verified T610 Speed curve: `initialDelayMs = 1100 ms`, `repeatStepMs = 112 ms` (`±0.1 km/h` from `1.5 s` to `20.3 s`).
+> * **Physical `Speed +/-` Dead Reckoning & MLR Reconciliation (`ControlRuntime`, `tablet.html`):** Immediate `Pressed` `±0.1 km/h` step, calibrated dead-reckoning hold with `<80 ms` dropout resume and `30 s` watchdog, 8-point Moving Linear Regression steady-state detector (`1.6 s` @ 5 Hz, `|slope| <= 0.08 km/h/s`), `Idle` safety-net reconciliation, `[SpeedVerify]` cancellation on physical press, `200 ms`/`120 ms` adaptive polling in `tablet.html`, and `RTC_NOINIT_ATTR` `prev_boot` + `max_alloc_heap` in `/api/health`.
 > * **Live Workout Bug Fixes (`InclineSensor`, `WorkoutSession`, `TreadmillController`, `ConsoleInterface`, `tablet.html`):** Eliminated fake climb from noise bursts (`0 m` verified over 38 min flat run), fixed post-E-stop `resetAcceptedSpeedTarget()` + `awaitingRestartSpeed` countdown hold + `3-2-1-KJØR!` overlay, and colored interval countdown by step role.
 > * **High-Speed Pulse Spike Fix (`SpeedSensor`):** Raised `pulseLockoutUs` from `2000 µs` to `33000 µs` (`~34.8 km/h` physical ceiling) and tightened dynamic lockout from `refIntervalUs / 4` to `refIntervalUs / 2`. Live physical test up to `25.0 km/h` verified `session.maxSpeedKmh = 25.50 km/h` (down from `49.04 km/h`), zero double-pulse spikes (`accepted=1782`, `rejectedLockout=1918`).
 

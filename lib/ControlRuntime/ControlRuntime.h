@@ -119,6 +119,11 @@ public:
         speedLearningTracker_.setActiveSpeedConfig(config);
         portEXIT_CRITICAL(&speedLearningMux_);
     }
+    void onHoldConfigUpdated(const HoldCalibrationConfig& config) {
+        portENTER_CRITICAL(&holdCalMux_);
+        holdCal_ = config;
+        portEXIT_CRITICAL(&holdCalMux_);
+    }
     void onMaintenanceConfigUpdated(const MaintenanceConfig& config) override {
         if (maintenanceService_ != nullptr) {
             maintenanceService_->setTotals(config.totalDistanceMeters, config.totalTimeSeconds);
@@ -189,7 +194,8 @@ public:
     static constexpr uint32_t kMaxHoldDurationMs = 30000;       // Watchdog if Released is lost (allows 1->25 km/h hold)
     static constexpr uint32_t kSpeedSettlingDelayMs = 1100;     // Wait for T610 motor dead-time before steady-state check
     static constexpr uint32_t kSpeedSettlingWindowMs = 600;     // Continuous steady duration (on top of 1.6 s MLR window)
-    static constexpr uint32_t kSpeedHoldRepeatMs = 120;         // Dead-reckoning autorepeat rate (~0.83 km/h/s verified up & down)
+    static constexpr uint32_t kSpeedHoldRepeatDelayMs = 1100;   // T610 initial hold delay before autorepeat starts (verified)
+    static constexpr uint32_t kSpeedHoldRepeatMs = 112;         // Dead-reckoning autorepeat rate (0.893 km/h/s verified)
     static constexpr uint32_t kSteadySamplePeriodMs = 200;      // 5 Hz sampling for 8-point Moving Linear Regression (1.6 s)
     static constexpr float    kSteadyMaxSlopeKmhPerSec = 0.08f; // Rejects T610 0.21+ km/h/s ramp, accepts flat + footstrikes
     static constexpr float    kSteadyMaxResidualKmh = 0.25f;    // Max deviation from regression line
@@ -403,6 +409,8 @@ private:
 
     mutable portMUX_TYPE speedLearningMux_ = portMUX_INITIALIZER_UNLOCKED;
     mutable portMUX_TYPE deadTimeMux_ = portMUX_INITIALIZER_UNLOCKED;
+    mutable portMUX_TYPE holdCalMux_ = portMUX_INITIALIZER_UNLOCKED;
+    HoldCalibrationConfig holdCal_{};
 
     mutable portMUX_TYPE requestedTargetMux_ = portMUX_INITIALIZER_UNLOCKED;
     bool     requestedSpeedActive_    = false;

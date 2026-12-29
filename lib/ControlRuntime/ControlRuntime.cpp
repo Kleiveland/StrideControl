@@ -44,6 +44,8 @@ bool ControlRuntime::begin(const WorkoutSessionConfig& sessionConfig) {
     speedLearningTracker_.resetSession();
     portEXIT_CRITICAL(&speedLearningMux_);
 
+    onHoldConfigUpdated(SettingsService::instance().getHoldCalibrationConfig());
+
     initialized_ = true;
     lastAuthoritativeTimestampMs_ = 0;
     lostAuthorityCount_ = 0;
@@ -391,6 +393,15 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         while (console_.receivePhysicalButtonEvent(btnEvent)) {
             const uint32_t eventTs = (btnEvent.timestampMs != 0) ? btnEvent.timestampMs : nowMs;
 
+            // Capture last macro-button event (both Pressed and Released, including durationMs) for telemetry.
+            portENTER_CRITICAL(&physicalButtonMux_);
+            lastPhysicalButtonName_   = buttonName(btnEvent.button);
+            lastPhysicalButtonAction_ = (btnEvent.action == PhysicalButtonAction::Pressed) ? "Pressed" : "Released";
+            lastPhysicalButtonTimestampMs_ = eventTs;
+            lastPhysicalButtonDurationMs_  = btnEvent.durationMs;
+            physicalButtonCount_++;
+            portEXIT_CRITICAL(&physicalButtonMux_);
+
             if (btnEvent.action == PhysicalButtonAction::Released) {
                 if (btnEvent.button == ButtonId::QuickStart &&
                     csafeValid &&
@@ -617,15 +628,6 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                     inclineHold_.suppressShortStep = isBounce;
                 }
             }
-
-            // Capture last pressed macro-button for telemetry (all 6 Phase-D buttons).
-            portENTER_CRITICAL(&physicalButtonMux_);
-            lastPhysicalButtonName_   = buttonName(btnEvent.button);
-            lastPhysicalButtonAction_ = (btnEvent.action == PhysicalButtonAction::Pressed) ? "Pressed" : "Released";
-            lastPhysicalButtonTimestampMs_ = eventTs;
-            lastPhysicalButtonDurationMs_  = btnEvent.durationMs;
-            physicalButtonCount_++;
-            portEXIT_CRITICAL(&physicalButtonMux_);
         }
 
         // Advance per-axis ManualAdjusting timers, settling windows, and watchdogs.
@@ -1526,7 +1528,7 @@ void ControlRuntime::applyShortPhysicalInclineStep(
 void ControlRuntime::enterSpeedHold(bool isPlus, uint32_t nowMs) {
     speedHold_.phase = ManualAdjustPhase::Holding;
     speedHold_.isPlus = isPlus;
-    speedHold_.lastRepeatStepMs = nowMs;
+    speedHold_.lastRepeatStepMs = 0; // First autorepeat step fires at pressedMs + kSpeedHoldRepeatDelayMs
     speedHold_.stabilityWindowActive = false;
     // Immediately prevent NVS speed learning from using stale commanded target during physical hold.
     controller_.invalidateSpeedLearningTrust(nowMs);
@@ -1536,6 +1538,7 @@ void ControlRuntime::enterSpeedHold(bool isPlus, uint32_t nowMs) {
 void ControlRuntime::enterInclineHold(bool isPlus, uint32_t nowMs) {
     inclineHold_.phase = ManualAdjustPhase::Holding;
     inclineHold_.isPlus = isPlus;
+    inclineHold_.lastRepeatStepMs = 0;
     inclineHold_.stabilityWindowActive = false;
     const uint8_t dirHint = static_cast<uint8_t>(isPlus ? InclineDirection::Up : InclineDirection::Down);
     const InclineDirectionHintSource source = isPlus
@@ -1546,7 +1549,12 @@ void ControlRuntime::enterInclineHold(bool isPlus, uint32_t nowMs) {
 }
 
 void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, uint32_t nowMs) {
-    // --- Continuous Cao & Rhinehart (1995) Steady-State Detector (5 Hz) ---
+    HoldCalibrationConfig hcal{};
+    portENTER_CRITICAL(&holdCalMux_);
+    hcal = holdCal_;
+    portEXIT_CRITICAL(&holdCalMux_);
+
+    // --- Continuous 8-point Moving Linear Regression Steady-State Detector (5 Hz) ---
     const bool beltSpeedValid = snapshot.speed.measurementValid &&
                                 std::isfinite(snapshot.speed.speedKmh) &&
                                 snapshot.speed.speedKmh >= session_.getConfig().beltMovingThresholdKmh;
@@ -1560,16 +1568,22 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
     if (speedHold_.phase == ManualAdjustPhase::Pressed) {
         if (static_cast<uint32_t>(nowMs - speedHold_.pressedMs) >= kHoldThresholdMs) {
             enterSpeedHold(speedHold_.isPlus, nowMs);
-            applyShortPhysicalSpeedStep(speedHold_.isPlus, snapshot, nowMs);
         }
     } else if (speedHold_.phase == ManualAdjustPhase::Holding) {
-        if (static_cast<uint32_t>(nowMs - speedHold_.pressedMs) >= kMaxHoldDurationMs) {
+        const uint32_t heldMs = static_cast<uint32_t>(nowMs - speedHold_.pressedMs);
+        const HoldAxisCalibration& ax = speedHold_.isPlus ? hcal.speedUp : hcal.speedDown;
+        if (heldMs >= kMaxHoldDurationMs) {
             // Watchdog: Released never arrived (e.g. outbound command interrupted hold).
             DiagnosticsLog::instance().addEntry("[ManualAdjust] Speed Holding watchdog timeout -> Idle");
             speedHold_.reset();
-        } else if (static_cast<uint32_t>(nowMs - speedHold_.lastRepeatStepMs) >= kSpeedHoldRepeatMs) {
-            // Dead-reckoning optimistic estimate while holding (~0.69 km/h/s)
-            speedHold_.lastRepeatStepMs = nowMs;
+        } else if (speedHold_.lastRepeatStepMs == 0) {
+            if (heldMs >= ax.initialDelayMs) {
+                speedHold_.lastRepeatStepMs = nowMs;
+                applyShortPhysicalSpeedStep(speedHold_.isPlus, snapshot, nowMs);
+            }
+        } else if (static_cast<uint32_t>(nowMs - speedHold_.lastRepeatStepMs) >= ax.repeatStepMs) {
+            // Dead-reckoning optimistic estimate while holding (calibrated ms/step, drift-free accumulation)
+            speedHold_.lastRepeatStepMs += ax.repeatStepMs;
             applyShortPhysicalSpeedStep(speedHold_.isPlus, snapshot, nowMs);
         }
     } else if (speedHold_.phase == ManualAdjustPhase::Settling) {
@@ -1640,10 +1654,20 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
             enterInclineHold(inclineHold_.isPlus, nowMs);
         }
     } else if (inclineHold_.phase == ManualAdjustPhase::Holding) {
-        if (static_cast<uint32_t>(nowMs - inclineHold_.pressedMs) >= kMaxHoldDurationMs) {
+        const uint32_t heldMs = static_cast<uint32_t>(nowMs - inclineHold_.pressedMs);
+        const HoldAxisCalibration& ax = inclineHold_.isPlus ? hcal.inclineUp : hcal.inclineDown;
+        if (heldMs >= kMaxHoldDurationMs) {
             // Watchdog: Released never arrived.
             DiagnosticsLog::instance().addEntry("[ManualAdjust] Incline Holding watchdog timeout -> Idle");
             inclineHold_.reset();
+        } else if (inclineHold_.lastRepeatStepMs == 0) {
+            if (heldMs >= ax.initialDelayMs) {
+                inclineHold_.lastRepeatStepMs = nowMs;
+                applyShortPhysicalInclineStep(inclineHold_.isPlus, snapshot, nowMs);
+            }
+        } else if (static_cast<uint32_t>(nowMs - inclineHold_.lastRepeatStepMs) >= ax.repeatStepMs) {
+            inclineHold_.lastRepeatStepMs += ax.repeatStepMs;
+            applyShortPhysicalInclineStep(inclineHold_.isPlus, snapshot, nowMs);
         }
     } else if (inclineHold_.phase == ManualAdjustPhase::Settling) {
         const uint32_t elapsedSinceRelease = static_cast<uint32_t>(nowMs - inclineHold_.settlingStartedMs);

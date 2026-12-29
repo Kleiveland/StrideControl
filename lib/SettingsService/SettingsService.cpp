@@ -405,6 +405,76 @@ bool SettingsService::saveRampCalibrationConfig(const RampCalibrationConfig& con
     return ok;
 }
 
+HoldCalibrationConfig SettingsService::getHoldCalibrationConfig() {
+    HoldCalibrationConfig cfg{};
+    if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {
+        if (!holdConfigCached_) {
+            Preferences prefs;
+            if (prefs.begin(kNvsNamespace, true)) {
+                cachedHoldConfig_.speedUp.initialDelayMs     = prefs.getUShort("hld_su_d", cachedHoldConfig_.speedUp.initialDelayMs);
+                cachedHoldConfig_.speedUp.repeatStepMs       = prefs.getUShort("hld_su_r", cachedHoldConfig_.speedUp.repeatStepMs);
+                cachedHoldConfig_.speedDown.initialDelayMs   = prefs.getUShort("hld_sd_d", cachedHoldConfig_.speedDown.initialDelayMs);
+                cachedHoldConfig_.speedDown.repeatStepMs     = prefs.getUShort("hld_sd_r", cachedHoldConfig_.speedDown.repeatStepMs);
+                cachedHoldConfig_.inclineUp.initialDelayMs   = prefs.getUShort("hld_iu_d", cachedHoldConfig_.inclineUp.initialDelayMs);
+                cachedHoldConfig_.inclineUp.repeatStepMs     = prefs.getUShort("hld_iu_r", cachedHoldConfig_.inclineUp.repeatStepMs);
+                cachedHoldConfig_.inclineDown.initialDelayMs = prefs.getUShort("hld_id_d", cachedHoldConfig_.inclineDown.initialDelayMs);
+                cachedHoldConfig_.inclineDown.repeatStepMs   = prefs.getUShort("hld_id_r", cachedHoldConfig_.inclineDown.repeatStepMs);
+                cachedHoldConfig_.calibrated                 = prefs.getBool("hld_cal", false);
+                prefs.end();
+            }
+            holdConfigCached_ = true;
+        }
+        cfg = cachedHoldConfig_;
+        xSemaphoreGive(mutex_);
+    }
+    return cfg;
+}
+
+bool SettingsService::saveHoldCalibrationConfig(const HoldCalibrationConfig& config) {
+    if (!validateHoldCalibrationConfig(config)) {
+        return false;
+    }
+    bool ok = false;
+    if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {
+        Preferences prefs;
+        if (prefs.begin(kNvsNamespace, false)) {
+            prefs.putUShort("hld_su_d", config.speedUp.initialDelayMs);
+            prefs.putUShort("hld_su_r", config.speedUp.repeatStepMs);
+            prefs.putUShort("hld_sd_d", config.speedDown.initialDelayMs);
+            prefs.putUShort("hld_sd_r", config.speedDown.repeatStepMs);
+            prefs.putUShort("hld_iu_d", config.inclineUp.initialDelayMs);
+            prefs.putUShort("hld_iu_r", config.inclineUp.repeatStepMs);
+            prefs.putUShort("hld_id_d", config.inclineDown.initialDelayMs);
+            prefs.putUShort("hld_id_r", config.inclineDown.repeatStepMs);
+            prefs.putBool("hld_cal", config.calibrated);
+            prefs.end();
+            cachedHoldConfig_ = config;
+            holdConfigCached_ = true;
+            ok = true;
+        }
+        xSemaphoreGive(mutex_);
+    }
+    return ok;
+}
+
+bool SettingsService::validateHoldCalibrationConfig(const HoldCalibrationConfig& c, char* errBuf, size_t errBufLen) {
+    auto checkAxis = [&](const HoldAxisCalibration& a, const char* name) -> bool {
+        if (a.initialDelayMs < 150 || a.initialDelayMs > 3000) {
+            if (errBuf && errBufLen > 0) snprintf(errBuf, errBufLen, "%s initialDelayMs out of range [150..3000]", name);
+            return false;
+        }
+        if (a.repeatStepMs < 30 || a.repeatStepMs > 1000) {
+            if (errBuf && errBufLen > 0) snprintf(errBuf, errBufLen, "%s repeatStepMs out of range [30..1000]", name);
+            return false;
+        }
+        return true;
+    };
+    return checkAxis(c.speedUp, "speedUp") &&
+           checkAxis(c.speedDown, "speedDown") &&
+           checkAxis(c.inclineUp, "inclineUp") &&
+           checkAxis(c.inclineDown, "inclineDown");
+}
+
 bool SettingsService::getBleStackEnabled() {
     bool enabled = true;
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {

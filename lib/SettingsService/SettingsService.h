@@ -42,6 +42,7 @@ public:
     SpeedConfig getSpeedConfig();
     MaintenanceConfig getMaintenanceConfig();
     RampCalibrationConfig getRampCalibrationConfig();
+    HoldCalibrationConfig getHoldCalibrationConfig();
     bool saveInclineConfig(const InclineConfig& config);
     bool saveSpeedConfig(const SpeedConfig& config);
     bool saveSpeedSensorCalibrationFactor(float factor);
@@ -49,6 +50,7 @@ public:
     bool saveMaintenanceConfig(const MaintenanceConfig& config);
     bool saveMaintenanceTotals(uint64_t totalDistanceMeters, uint64_t totalTimeSeconds);
     bool saveRampCalibrationConfig(const RampCalibrationConfig& config);
+    bool saveHoldCalibrationConfig(const HoldCalibrationConfig& config);
     bool getBleStackEnabled();
     bool saveBleStackEnabled(bool enabled);
     void factoryReset();
@@ -69,6 +71,7 @@ public:
     static bool validateInclineConfig(const InclineConfig& config, char* errBuf = nullptr, size_t errBufLen = 0);
     static bool validateMaintenanceConfig(const MaintenanceConfig& config, char* errBuf = nullptr, size_t errBufLen = 0);
     static bool validateRampCalibrationConfig(const RampCalibrationConfig& config, char* errBuf = nullptr, size_t errBufLen = 0);
+    static bool validateHoldCalibrationConfig(const HoldCalibrationConfig& config, char* errBuf = nullptr, size_t errBufLen = 0);
     static bool validateBleConfig(const BleConfig& config, char* errBuf = nullptr, size_t errBufLen = 0);
     static void populateFactoryDefaults(SystemSettings& target);
 
@@ -87,6 +90,8 @@ private:
     bool initialized_ = false;
     bool rampConfigCached_ = false;
     RampCalibrationConfig cachedRampConfig_{};
+    bool holdConfigCached_ = false;
+    HoldCalibrationConfig cachedHoldConfig_{};
     bool maintenanceConfigCached_ = false;
     MaintenanceConfig cachedMaintenanceConfig_{};
     std::atomic<uint32_t> settingsRevision_{0};
