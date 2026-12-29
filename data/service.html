@@ -87,7 +87,7 @@ header{height:66px;border-bottom:1px solid #1f2328;display:flex;align-items:cent
 </section>
 
 <section class="page" id="page-calibration"><div class="page-title"><div><h1>Kalibrering</h1></div></div><div class="tasks"><div class="task"><h3>Fartsensor (One-point ekstern referanse)</h3><p>Kjør møllen på en stabil fart (f.eks. 10–20 km/t) med eksternt måleutstyr. Sammenlign fartsensorens målte fart med ekstern referanse for å beregne og lagre ny korreksjonsfaktor.</p><div class="row"><label>Satt fart (target)</label><output id="calSet" class="readout mono">--</output></div><div class="row"><label>Målt av sensor</label><output id="calInput" class="readout mono">0,0 km/t</output></div><div class="row"><label>Aktiv sensorfaktor</label><output id="calSensorFactor" class="readout mono">1.00000</output></div><div class="row"><label>Pulsfrekvens-faktor (kmhPerHz)</label><output id="calKmhPerHz" class="readout mono">1.11480</output></div><div class="row"><label>Eksternt målt fart</label><input id="calExternal" class="field" value="20.0" type="number" step="0.01" oninput="onCalExternalInput()"><span class="unit">km/t</span></div><div class="row"><label>Ny sensorfaktor</label><output id="calNewFactor" class="readout mono">--</output><button class="btn primary" onclick="saveSpeedSensorCalibration()">Lagre faktor</button></div><div class="result" id="speedResult">Venter på måling...</div></div><div class="task"><h3>Dødtid (Quick Start til bevegelse)</h3><p>Måler tiden fra Quick Start trykkes på konsollen til beltet faktisk begynner å røre seg. Trykk «Klargjør måling», og trykk deretter fysisk på Quick Start på møllens konsoll.</p><div class="row"><label>Lagret dødtid</label><output id="calSavedDeadTime" class="readout mono">-- ms</output></div><div class="row"><label>Målt dødtid</label><output id="calMeasuredDeadTime" class="readout mono">-- ms</output></div><div class="row" style="gap:8px"><button id="btnArmDeadTime" class="btn primary" onclick="armDeadTimeMeasurement()">Klargjør måling</button><button id="btnAbortDeadTime" class="btn" style="display:none" onclick="abortDeadTimeMeasurement()">Avbryt</button><button id="btnSaveDeadTime" class="btn primary" style="display:none" onclick="saveMeasuredDeadTime()">Lagre dødtid</button></div><div class="result" id="deadTimeStatus">Klar.</div></div><div class="task"><h3>Kontroller stigning mot IMU</h3><p>Live sammenligning mellom sporet stigning fra møllen og faktisk dekkvinkel målt av IMU (skrivebeskyttet).</p><div class="row"><label>Forventet vinkel</label><output id="calImuExpected" class="readout mono">0,0°</output></div><div class="row"><label>Målt av IMU</label><output id="calImuMeasured" class="readout mono">--</output></div><div class="row"><label>Avvik (IMU − forventet)</label><output id="calImuDiff" class="readout mono">--</output></div><div class="result" id="angleResult">Venter på IMU-data...</div></div><div class="task"><h3>Mål endring i fart</h3><p>Velg start- og sluttfart. Testen måler ventetiden før farten begynner å endre seg og tiden til sluttfarten er stabil.</p><div class="row"><select id="speedRamp" class="field wide"><option value="0.8-6.0">0,8 → 6,0</option><option value="6.0-14.0">6,0 → 14,0</option><option value="14.0-20.0">14,0 → 20,0</option><option value="20.0-14.0">20,0 → 14,0</option><option value="14.0-6.0">14,0 → 6,0</option><option value="6.0-0.8">6,0 → 0,8</option></select><button class="btn primary" onclick="runRamp('speed')">Start</button></div><div class="phase" id="speedPhase"><i></i><i></i><i></i><i></i></div><div class="result" id="speedRampResult">Klar.</div></div><div class="task"><h3>Mål endring i stigning</h3><p>Velg start- og sluttstigning. Registrer ønskede punkter og trykk «Lagre stigning» for å lagre til ESP32.</p><div class="row"><select id="inclineRamp" class="field wide"><option value="0-5">0 → 5 %</option><option value="5-10">5 → 10 %</option><option value="10-15">10 → 15 %</option><option value="15-10">15 → 10 %</option><option value="10-5">10 → 5 %</option><option value="5-0">5 → 0 %</option></select><button class="btn primary" onclick="runRamp('incline')">Start</button><button class="btn" onclick="saveInclineCommissioning()">Lagre stigning</button><button class="btn" onclick="abortInclineCommissioning()">Avbryt</button></div><div class="phase" id="inclinePhase"><i></i><i></i><i></i><i></i></div><div class="result" id="inclineRampResult">Klar.</div></div></div>
-<div class="section" style="margin-top:24px"><div class="section-head"><div><h2>Hold-knapp kalibrering (3-stegs)</h2><p>Kalibrer startforsinkelse og autorepeat-takt for fysiske hold på Speed +/− og Incline +/− (brukes til umiddelbar dead-reckoning på nettbrettet). Standardverdier er målt på Sportsmaster T610 (1100 ms / 112 ms for fart).</p></div><div style="display:flex;gap:8px;align-items:center"><button class="btn" onclick="loadHoldCalibration()">Hent fra ESP32</button><button class="btn" onclick="resetHoldCalibrationDefaults()">Standardverdier</button><button class="btn primary" onclick="saveHoldCalibration()">Lagre på ESP32</button></div></div><div style="display:grid;grid-template-columns:1fr 380px;gap:24px"><div><table style="width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:12px;margin-bottom:10px"><thead><tr style="background:var(--soft);border-bottom:1px solid var(--line);text-align:left"><th style="padding:8px 10px">Akse / retning</th><th style="padding:8px 10px">Startforsinkelse (ms)</th><th style="padding:8px 10px">Stegtid per 0,1 (ms)</th><th style="padding:8px 10px">Hastighet</th></tr></thead><tbody><tr style="border-bottom:1px solid var(--line)"><td style="padding:8px 10px;font-weight:600">Fart opp (Speed +)</td><td style="padding:6px 10px"><input id="hc-su-d" class="field" style="width:82px" type="number" min="150" max="3000" step="10" value="1100" oninput="renderHoldRates()"></td><td style="padding:6px 10px"><input id="hc-su-r" class="field" style="width:82px" type="number" min="30" max="1000" step="1" value="112" oninput="renderHoldRates()"></td><td id="hc-su-rate" class="mono" style="padding:8px 10px">0,89 km/t/s</td></tr><tr style="border-bottom:1px solid var(--line)"><td style="padding:8px 10px;font-weight:600">Fart ned (Speed −)</td><td style="padding:6px 10px"><input id="hc-sd-d" class="field" style="width:82px" type="number" min="150" max="3000" step="10" value="1100" oninput="renderHoldRates()"></td><td style="padding:6px 10px"><input id="hc-sd-r" class="field" style="width:82px" type="number" min="30" max="1000" step="1" value="112" oninput="renderHoldRates()"></td><td id="hc-sd-rate" class="mono" style="padding:8px 10px">0,89 km/t/s</td></tr><tr style="border-bottom:1px solid var(--line)"><td style="padding:8px 10px;font-weight:600">Stigning opp (Incline +)</td><td style="padding:6px 10px"><input id="hc-iu-d" class="field" style="width:82px" type="number" min="150" max="3000" step="10" value="500" oninput="renderHoldRates()"></td><td style="padding:6px 10px"><input id="hc-iu-r" class="field" style="width:82px" type="number" min="30" max="1000" step="1" value="200" oninput="renderHoldRates()"></td><td id="hc-iu-rate" class="mono" style="padding:8px 10px">0,50 %/s</td></tr><tr><td style="padding:8px 10px;font-weight:600">Stigning ned (Incline −)</td><td style="padding:6px 10px"><input id="hc-id-d" class="field" style="width:82px" type="number" min="150" max="3000" step="10" value="500" oninput="renderHoldRates()"></td><td style="padding:6px 10px"><input id="hc-id-r" class="field" style="width:82px" type="number" min="30" max="1000" step="1" value="200" oninput="renderHoldRates()"></td><td id="hc-id-rate" class="mono" style="padding:8px 10px">0,50 %/s</td></tr></tbody></table><div class="result" id="holdCalStatus">Klar.</div></div><div style="border:1px solid var(--line);padding:12px;border-radius:3px;display:flex;flex-direction:column;gap:10px"><h3 style="font-size:13px;margin:0">3-stegs måleveiviser</h3><div class="row" style="gap:8px"><select id="hcAxis" class="field wide" onchange="resetHoldWizard()"><option value="speedUp">Fart opp (Speed +)</option><option value="speedDown">Fart ned (Speed −)</option><option value="inclineUp">Stigning opp (Incline +)</option><option value="inclineDown">Stigning ned (Incline −)</option></select><button id="hcStartBtn" class="btn primary" onclick="startHoldWizard()">Start</button><button id="hcAbortBtn" class="btn" style="display:none" onclick="abortHoldWizard()">Avbryt</button></div><div id="hcStepHint" class="result" style="margin:0">Velg akse og trykk Start. Gjør deretter 3 fysiske hold av ulik lengde (f.eks. ~1,5 s, ~4 s og ~8 s).</div><table style="width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:11px"><thead><tr style="background:var(--soft);border-bottom:1px solid var(--line);text-align:left"><th style="padding:5px 6px">Steg</th><th style="padding:5px 6px">Hold (ms)</th><th style="padding:5px 6px">Start</th><th style="padding:5px 6px">Slutt</th><th style="padding:5px 6px">Δ</th></tr></thead><tbody id="hcStepsBody"><tr><td style="padding:5px 6px">1 (Kort)</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td></tr><tr><td style="padding:5px 6px">2 (Middels)</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td></tr><tr><td style="padding:5px 6px">3 (Langt)</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td></tr></tbody></table><div id="hcFitResult" class="result" style="margin:0;display:none"></div><button id="hcApplyBtn" class="btn primary" style="display:none" onclick="applyAndSaveHoldWizard()">Bruk og lagre for valgt akse</button></div></div></div>
+<div class="section" style="margin-top:24px"><div class="section-head"><div><h2>Hold-knapp kalibrering (3-stegs)</h2><p>Kalibrer startforsinkelse og autorepeat-takt for fysiske hold på Speed +/− og Incline +/− (brukes til umiddelbar dead-reckoning på nettbrettet). Standardverdier er målt på Sportsmaster T610 (1100 ms / 112 ms for fart).</p></div><div style="display:flex;gap:8px;align-items:center"><button class="btn" onclick="loadHoldCalibration()">Hent fra ESP32</button><button class="btn" onclick="resetHoldCalibrationDefaults()">Standardverdier</button><button class="btn primary" onclick="saveHoldCalibration()">Lagre på ESP32</button></div></div><div style="display:grid;grid-template-columns:1fr 380px;gap:24px"><div><table style="width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:12px;margin-bottom:10px"><thead><tr style="background:var(--soft);border-bottom:1px solid var(--line);text-align:left"><th style="padding:8px 10px">Akse / retning</th><th style="padding:8px 10px">Startforsinkelse (ms)</th><th style="padding:8px 10px">Stegtid per 0,1 (ms)</th><th style="padding:8px 10px">Hastighet</th></tr></thead><tbody><tr style="border-bottom:1px solid var(--line)"><td style="padding:8px 10px;font-weight:600">Fart opp (Speed +)</td><td style="padding:6px 10px"><input id="hc-su-d" class="field" style="width:82px" type="number" min="150" max="3000" step="10" value="1100" oninput="renderHoldRates()"></td><td style="padding:6px 10px"><input id="hc-su-r" class="field" style="width:82px" type="number" min="30" max="1000" step="1" value="112" oninput="renderHoldRates()"></td><td id="hc-su-rate" class="mono" style="padding:8px 10px">0,89 km/t/s</td></tr><tr style="border-bottom:1px solid var(--line)"><td style="padding:8px 10px;font-weight:600">Fart ned (Speed −)</td><td style="padding:6px 10px"><input id="hc-sd-d" class="field" style="width:82px" type="number" min="150" max="3000" step="10" value="1100" oninput="renderHoldRates()"></td><td style="padding:6px 10px"><input id="hc-sd-r" class="field" style="width:82px" type="number" min="30" max="1000" step="1" value="112" oninput="renderHoldRates()"></td><td id="hc-sd-rate" class="mono" style="padding:8px 10px">0,89 km/t/s</td></tr><tr style="border-bottom:1px solid var(--line)"><td style="padding:8px 10px;font-weight:600">Stigning opp (Incline +)</td><td style="padding:6px 10px"><input id="hc-iu-d" class="field" style="width:82px" type="number" min="150" max="3000" step="10" value="500" oninput="renderHoldRates()"></td><td style="padding:6px 10px"><input id="hc-iu-r" class="field" style="width:82px" type="number" min="30" max="1000" step="1" value="200" oninput="renderHoldRates()"></td><td id="hc-iu-rate" class="mono" style="padding:8px 10px">0,50 %/s</td></tr><tr><td style="padding:8px 10px;font-weight:600">Stigning ned (Incline −)</td><td style="padding:6px 10px"><input id="hc-id-d" class="field" style="width:82px" type="number" min="150" max="3000" step="10" value="500" oninput="renderHoldRates()"></td><td style="padding:6px 10px"><input id="hc-id-r" class="field" style="width:82px" type="number" min="30" max="1000" step="1" value="200" oninput="renderHoldRates()"></td><td id="hc-id-rate" class="mono" style="padding:8px 10px">0,50 %/s</td></tr></tbody></table><div class="result" id="holdCalStatus">Klar.</div></div><div style="border:1px solid var(--line);padding:12px;border-radius:3px;display:flex;flex-direction:column;gap:10px"><h3 style="font-size:13px;margin:0">3-stegs måleveiviser</h3><div class="row" style="gap:8px"><select id="hcAxis" class="field wide" onchange="resetHoldWizard()"><option value="speedUp">Fart opp (Speed +)</option><option value="speedDown">Fart ned (Speed −)</option><option value="inclineUp">Stigning opp (Incline +)</option><option value="inclineDown">Stigning ned (Incline −)</option></select><button id="hcStartBtn" class="btn primary" onclick="startHoldWizard()">Start</button><button id="hcAbortBtn" class="btn" style="display:none" onclick="abortHoldWizard()">Avbryt</button></div><div id="hcStepHint" class="result" style="margin:0">Velg akse og trykk Start. Gjør 3 fysiske hold av ulik lengde (f.eks. ~1,5 s, ~4 s og ~8 s), og tast inn tallet fra møllas display før og etter hvert hold.</div><table style="width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:11px"><thead><tr style="background:var(--soft);border-bottom:1px solid var(--line);text-align:left"><th style="padding:5px 6px">Steg</th><th style="padding:5px 6px">Hold (ms)</th><th style="padding:5px 6px">Før (display)</th><th style="padding:5px 6px">Etter (display)</th><th style="padding:5px 6px">Δ</th></tr></thead><tbody id="hcStepsBody"><tr><td style="padding:5px 6px">1 (Kort)</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td></tr><tr><td style="padding:5px 6px">2 (Middels)</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td></tr><tr><td style="padding:5px 6px">3 (Langt)</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td></tr></tbody></table><div id="hcFitResult" class="result" style="margin:0;display:none"></div><button id="hcApplyBtn" class="btn primary" style="display:none" onclick="applyAndSaveHoldWizard()">Bruk og lagre for valgt akse</button></div></div></div>
 <div class="section" style="margin-top:24px"><div class="section-head"><div><h2>Konsoll-kommandotabell (SpeedConfig)</h2><p>Piecewise lineær tabell for oversettelse mellom ønsket fart og kommandoer sendt til møllens konsoll (2 til 10 punkter). Både målt fart og konsollkommando må være i strengt stigende rekkefølge.</p></div><div style="display:flex;gap:8px;align-items:center"><button class="btn" onclick="loadSpeedCalibration()">Hent fra ESP32</button><button class="btn primary" onclick="saveSpeedTable()">Lagre tabell på ESP32</button></div></div><div style="display:grid;grid-template-columns:1fr 340px;gap:24px"><div><table style="width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:12px;margin-bottom:12px"><thead><tr style="background:var(--soft);border-bottom:1px solid var(--line);text-align:left"><th style="padding:8px 10px">#</th><th style="padding:8px 10px">Målt fart (km/t)</th><th style="padding:8px 10px">Konsollkommando (km/t)</th><th style="padding:8px 10px">Avvik</th><th style="padding:8px 10px;text-align:right">Handling</th></tr></thead><tbody id="speedTableBody"><tr><td colspan="5" style="padding:12px;text-align:center;color:var(--muted)">Laster tabell...</td></tr></tbody></table><div style="display:flex;gap:8px;align-items:center;background:var(--soft);padding:10px;border:1px solid var(--line);border-radius:3px"><label style="font-size:12px;color:var(--muted)">Nytt punkt:</label><input id="newMeasuredKmh" class="field" style="width:90px" type="number" step="0.1" placeholder="Målt"><input id="newCommandKmh" class="field" style="width:90px" type="number" step="0.1" placeholder="Kommando"><button class="btn" onclick="addSpeedPointRow()">Legg til punkt</button></div></div><div style="display:flex;flex-direction:column;gap:12px"><div style="border:1px solid var(--line);padding:12px;border-radius:3px"><h3 style="font-size:13px;margin:0 0 10px">Grenser og validering</h3><div class="row" style="margin-bottom:8px"><label style="width:160px">Maks oppnåelig fart</label><input id="calMaxSpeed" class="field" type="number" step="0.1" style="width:80px"><span class="unit">km/t</span></div><div class="row" style="margin-bottom:8px"><label style="width:160px">Maksfart verifisert</label><input id="calMaxSpeedVerified" type="checkbox" style="width:18px;height:18px"></div><div class="row" style="margin-bottom:8px"><label style="width:160px">Kommandomap status</label><span id="calCommandMapValid" class="mono" style="font-weight:600">--</span></div><button class="btn" style="width:100%;margin-top:4px;font-size:12px" onclick="captureMeasuredMaxSpeed()">Bruk målt fart som maksfart (kommando 25,0)</button></div><div style="border:1px solid var(--line);padding:12px;border-radius:3px"><h3 style="font-size:13px;margin:0 0 10px">Test interpolasjon</h3><div class="row" style="margin-bottom:8px"><label style="width:130px">Test ønsket fart</label><input id="testCalcInput" class="field" type="number" step="0.1" style="width:80px" value="10.0"><button class="btn" onclick="testSpeedCalculate()">Beregn</button></div><div class="result" id="testCalcResult">Klar til testing.</div></div><div class="result" id="speedTableResult">Status: Tabell ikke lastet.</div></div></div></div><div class="section" style="margin-top:24px"><div class="section-head"><div><h2>Automatisk kalibreringslogg (SpeedLearningTracker)</h2><p>Systemet finjusterer automatisk kommandotabellen ved avsluttet økt basert på målinger over 45s med høy stabilitet. Endringer er begrenset av adaptiv EWMA og fabrikk-sikkerhetsramme (±15%).</p></div><div style="display:flex;gap:8px;align-items:center"><button class="btn" onclick="loadSpeedLearningLog()">Oppdater logg</button><span class="mono good" style="font-size:12px;font-weight:600">● Fullautomatisk aktiv</span></div></div><table style="width:100%;border-collapse:collapse;border:1px solid var(--line);font-size:12px;margin-bottom:12px"><thead><tr style="background:var(--soft);border-bottom:1px solid var(--line);text-align:left"><th style="padding:8px 10px">Tidspunkt</th><th style="padding:8px 10px">Målt faktisk fart</th><th style="padding:8px 10px">Forrige kommando</th><th style="padding:8px 10px">Ny kommando</th><th style="padding:8px 10px">Endring (EWMA)</th><th style="padding:8px 10px">Måletid</th><th style="padding:8px 10px">Konfidens</th></tr></thead><tbody id="learningAuditLogBody"><tr><td colspan="7" style="padding:12px;text-align:center;color:var(--muted)">Ingen automatiske justeringer utført ennå.</td></tr></tbody></table><div class="result" id="learningStatusText">Status: Venter på steady-state fart under løping...</div></div></section>
 
 <section class="page" id="page-maintenance">
@@ -1407,7 +1407,7 @@ const HOLD_AXIS_META={
   inclineUp:{btn:'incline_plus',unit:'%',isSpeed:false,dir:1,label:'Stigning opp (Incline +)',prefix:'iu'},
   inclineDown:{btn:'incline_minus',unit:'%',isSpeed:false,dir:-1,label:'Stigning ned (Incline −)',prefix:'id'}
 };
-const holdWiz={active:false,axis:'speedUp',phase:'idle',steps:[],curStart:null,curDurMs:0,releasedAtMs:0,fit:null,pollIv:null};
+const holdWiz={active:false,axis:'speedUp',phase:'idle',steps:[],startTs:0,lastRelTs:0,endTimer:null,fit:null,pollIv:null};
 
 function renderHoldRates(){
   for(const [k,m] of Object.entries(HOLD_AXIS_META)){
@@ -1469,24 +1469,46 @@ function renderHoldWizardTable(){
   for(let i=0;i<3;i++){
     const s=holdWiz.steps[i];
     if(s){
+      const hasDelta=Number.isFinite(s.start)&&Number.isFinite(s.end);
+      const dStr=hasDelta?((s.delta>=0?'+':'')+s.delta.toFixed(1)+' '+m.unit):'--';
       html+='<tr><td style="padding:5px 6px">'+labels[i]+'</td>'
         +'<td class="mono" style="padding:5px 6px">'+s.durMs+'</td>'
-        +'<td class="mono" style="padding:5px 6px">'+s.start.toFixed(1)+'</td>'
-        +'<td class="mono" style="padding:5px 6px"><input type="number" step="0.1" class="field" style="width:56px;padding:2px 4px;font-size:11px" value="'+s.end.toFixed(1)+'" onchange="onHoldStepEndEdit('+i+',this.value)"></td>'
-        +'<td class="mono" style="padding:5px 6px">'+(s.delta>=0?'+':'')+s.delta.toFixed(1)+' '+m.unit+'</td></tr>';
+        +'<td class="mono" style="padding:5px 6px"><input type="number" step="0.1" class="field" style="width:58px;padding:2px 4px;font-size:11px" placeholder="Før" value="'+(Number.isFinite(s.start)?s.start.toFixed(1):'')+'" oninput="onHoldStepValEdit('+i+',\'start\',this.value)"></td>'
+        +'<td class="mono" style="padding:5px 6px"><input type="number" step="0.1" class="field" style="width:58px;padding:2px 4px;font-size:11px" placeholder="Etter" value="'+(Number.isFinite(s.end)?s.end.toFixed(1):'')+'" oninput="onHoldStepValEdit('+i+',\'end\',this.value)"></td>'
+        +'<td id="hc-delta-'+i+'" class="mono" style="padding:5px 6px">'+dStr+'</td></tr>';
     }else{
       html+='<tr><td style="padding:5px 6px">'+labels[i]+'</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td><td class="mono" style="padding:5px 6px">--</td></tr>';
     }
   }
   $('hcStepsBody').innerHTML=html;
 }
-function onHoldStepEndEdit(idx,val){
+function onHoldStepValEdit(idx,field,val){
+  const s=holdWiz.steps[idx];
+  if(!s)return;
   const v=parseFloat(val);
-  if(!Number.isFinite(v)||!holdWiz.steps[idx])return;
-  holdWiz.steps[idx].end=v;
-  holdWiz.steps[idx].delta=Math.round((v-holdWiz.steps[idx].start)*10)/10;
-  renderHoldWizardTable();
-  if(holdWiz.steps.length===3)computeHoldFit();
+  s[field]=Number.isFinite(v)?v:NaN;
+  const m=HOLD_AXIS_META[holdWiz.axis];
+  const cell=$('hc-delta-'+idx);
+  if(Number.isFinite(s.start)&&Number.isFinite(s.end)){
+    s.delta=Math.round((s.end-s.start)*10)/10;
+    if(cell)cell.textContent=(s.delta>=0?'+':'')+s.delta.toFixed(1)+' '+m.unit;
+  }else{
+    s.delta=NaN;
+    if(cell)cell.textContent='--';
+  }
+  tryComputeHoldFit();
+}
+function tryComputeHoldFit(){
+  if(holdWiz.steps.length<3){$('hcFitResult').style.display='none';$('hcApplyBtn').style.display='none';return;}
+  const valid=holdWiz.steps.every(s=>Number.isFinite(s.delta)&&Math.abs(s.delta)>=0.2&&s.durMs>=450);
+  if(!valid){
+    $('hcFitResult').style.display='block';
+    $('hcFitResult').textContent='Tast inn Før- og Etter-verdi fra møllas display på alle 3 steg for å beregne.';
+    $('hcApplyBtn').style.display='none';
+    holdWiz.fit=null;
+    return;
+  }
+  computeHoldFit();
 }
 function computeHoldFit(){
   // OLS fit: durMs = initialDelayMs + (steps - 1) * repeatStepMs, where steps = |delta| / 0.1
@@ -1521,10 +1543,11 @@ function computeHoldFit(){
 }
 function resetHoldWizard(){
   if(holdWiz.pollIv){clearInterval(holdWiz.pollIv);holdWiz.pollIv=null;}
-  holdWiz.active=false;holdWiz.axis=$('hcAxis').value;holdWiz.phase='idle';holdWiz.steps=[];holdWiz.fit=null;
+  if(holdWiz.endTimer){clearTimeout(holdWiz.endTimer);holdWiz.endTimer=null;}
+  holdWiz.active=false;holdWiz.axis=$('hcAxis').value;holdWiz.phase='idle';holdWiz.steps=[];holdWiz.startTs=0;holdWiz.lastRelTs=0;holdWiz.fit=null;
   $('hcStartBtn').style.display='inline-block';$('hcAbortBtn').style.display='none';
   $('hcFitResult').style.display='none';$('hcApplyBtn').style.display='none';
-  $('hcStepHint').textContent='Velg akse og trykk Start. Gjør deretter 3 fysiske hold av ulik lengde (f.eks. ~1,5 s, ~4 s og ~8 s).';
+  $('hcStepHint').textContent='Velg akse og trykk Start. Gjør 3 fysiske hold av ulik lengde (f.eks. ~1,5 s, ~4 s og ~8 s), og tast inn tallet fra møllas display før og etter hvert hold.';
   renderHoldWizardTable();
 }
 function startHoldWizard(){
@@ -1532,7 +1555,7 @@ function startHoldWizard(){
   holdWiz.active=true;holdWiz.phase='waiting_press';
   $('hcStartBtn').style.display='none';$('hcAbortBtn').style.display='inline-block';
   updateHoldWizardHint();
-  holdWiz.pollIv=setInterval(()=>{if(!rampTestInProgress)fetchTelemetry();},250);
+  holdWiz.pollIv=setInterval(()=>{if(!rampTestInProgress)fetchTelemetry();},100);
 }
 function abortHoldWizard(){resetHoldWizard();}
 function updateHoldWizardHint(){
@@ -1540,63 +1563,57 @@ function updateHoldWizardHint(){
   const idx=holdWiz.steps.length;
   const targets=['~1,5 s (kort)','~4 s (middels)','~8 s (langt)'];
   if(idx>=3){
-    $('hcStepHint').innerHTML='<span class="good">Alle 3 steg målt! Kontroller evt. sluttverdier mot mølledisplayet og trykk «Bruk og lagre».</span>';
+    $('hcStepHint').innerHTML='<span class="good">Alle 3 hold registrert! Fyll inn Før- og Etter-tallene fra møllas display og trykk «Bruk og lagre».</span>';
     return;
   }
   if(holdWiz.phase==='waiting_press'){
-    $('hcStepHint').textContent='Steg '+(idx+1)+'/3 ('+targets[idx]+'): Hold fysisk '+m.label+' inne og slipp.';
+    $('hcStepHint').textContent='Steg '+(idx+1)+'/3 ('+targets[idx]+'): Les av møllas display, hold fysisk '+m.label+' inne og slipp.';
   }else if(holdWiz.phase==='holding'){
     $('hcStepHint').textContent='Steg '+(idx+1)+'/3: Holder '+m.label+'... slipp når du har nådd ønsket nivå.';
-  }else if(holdWiz.phase==='waiting_settle'){
-    $('hcStepHint').textContent='Steg '+(idx+1)+'/3: Sluppet ('+holdWiz.curDurMs+' ms) — venter på at sensoren skal stabilisere seg...';
+  }
+}
+function finalizeHoldWizardPulse(){
+  holdWiz.endTimer=null;
+  if(!holdWiz.active||holdWiz.steps.length>=3||!holdWiz.startTs||!holdWiz.lastRelTs)return;
+  const dur=Math.max(0,holdWiz.lastRelTs-holdWiz.startTs);
+  holdWiz.startTs=0;holdWiz.lastRelTs=0;
+  if(dur<450){
+    holdWiz.phase='waiting_press';
+    $('hcStepHint').textContent='For kort trykk ('+dur+' ms). Hold knappen inne minst ~1 s for dette steget.';
+    return;
+  }
+  holdWiz.steps.push({durMs:dur,start:NaN,end:NaN,delta:NaN});
+  renderHoldWizardTable();
+  if(holdWiz.steps.length>=3){
+    holdWiz.phase='done';
+    if(holdWiz.pollIv){clearInterval(holdWiz.pollIv);holdWiz.pollIv=null;}
+    updateHoldWizardHint();
+    tryComputeHoldFit();
+  }else{
+    holdWiz.phase='waiting_press';
+    updateHoldWizardHint();
   }
 }
 function onHoldWizardButtonEvent(pb,data){
   if(!holdWiz.active||holdWiz.steps.length>=3)return;
   const m=HOLD_AXIS_META[holdWiz.axis];
   if(pb.button!==m.btn)return;
-  const curVal=m.isSpeed?(data.speed?.kmh??0):(data.incline?.pct??0);
-  if(pb.action==='Pressed'&&holdWiz.phase==='waiting_press'){
-    holdWiz.curStart=Math.round(curVal*10)/10;
-    holdWiz.curDurMs=0;
+  const ts=pb.timestampMs||0;
+  if(pb.action==='Pressed'){
+    if(holdWiz.endTimer){clearTimeout(holdWiz.endTimer);holdWiz.endTimer=null;}
+    if(!holdWiz.startTs)holdWiz.startTs=ts;
     holdWiz.phase='holding';
     updateHoldWizardHint();
-  }else if(pb.action==='Released'&&(holdWiz.phase==='holding'||holdWiz.phase==='waiting_press')){
-    const dur=pb.durationMs||0;
-    if(dur<450){
-      holdWiz.phase='waiting_press';
-      $('hcStepHint').textContent='For kort trykk ('+dur+' ms). Hold knappen inne minst ~1 s for dette steget.';
-      return;
-    }
-    if(holdWiz.curStart===null)holdWiz.curStart=Math.round(curVal*10)/10;
-    holdWiz.curDurMs=dur;
-    holdWiz.releasedAtMs=Date.now();
-    holdWiz.phase='waiting_settle';
-    updateHoldWizardHint();
+  }else if(pb.action==='Released'){
+    if(!holdWiz.startTs)holdWiz.startTs=Math.max(1,ts-(pb.durationMs||0));
+    holdWiz.lastRelTs=ts;
+    if(holdWiz.endTimer)clearTimeout(holdWiz.endTimer);
+    // Merge chatter bursts (e.g. Incline+/- 28-84 ms gaps) into one continuous hold duration
+    holdWiz.endTimer=setTimeout(finalizeHoldWizardPulse,400);
   }
 }
 function onHoldWizardTelemetry(data){
-  if(!holdWiz.active||holdWiz.phase!=='waiting_settle')return;
-  const m=HOLD_AXIS_META[holdWiz.axis];
-  const adjState=m.isSpeed?(data.speedAdjustState||'idle'):(data.inclineAdjustState||'idle');
-  const elapsed=Date.now()-holdWiz.releasedAtMs;
-  if(elapsed<1200)return;
-  if(adjState==='idle'||elapsed>16000){
-    const endVal=Math.round((m.isSpeed?(data.speed?.kmh??0):(data.incline?.pct??0))*10)/10;
-    const delta=Math.round((endVal-holdWiz.curStart)*10)/10;
-    holdWiz.steps.push({durMs:holdWiz.curDurMs,start:holdWiz.curStart,end:endVal,delta});
-    holdWiz.curStart=null;
-    renderHoldWizardTable();
-    if(holdWiz.steps.length>=3){
-      holdWiz.phase='done';
-      if(holdWiz.pollIv){clearInterval(holdWiz.pollIv);holdWiz.pollIv=null;}
-      computeHoldFit();
-      updateHoldWizardHint();
-    }else{
-      holdWiz.phase='waiting_press';
-      updateHoldWizardHint();
-    }
-  }
+  // Display-based calibration: start/end values are entered directly from treadmill display.
 }
 async function applyAndSaveHoldWizard(){
   if(!holdWiz.fit)return;

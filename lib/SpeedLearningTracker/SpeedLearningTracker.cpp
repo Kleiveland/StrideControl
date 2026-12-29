@@ -11,7 +11,7 @@ const SpeedConfig SpeedLearningTracker::kFactorySpeedBaseline = []() {
     cfg.maxAchievableSpeedKmh = 25.0f;
     cfg.maxAchievableSpeedVerified = false;
     cfg.commandMapValid = false;
-    cfg.sensorCalibrationFactor = 1.03231f;
+    cfg.sensorCalibrationFactor = 1.02475f;
     cfg.pointCount = 0;
     return cfg;
 }();

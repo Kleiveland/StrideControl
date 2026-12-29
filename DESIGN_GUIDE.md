@@ -149,7 +149,7 @@ Because T610 does not expose console target speed/incline over CSAFE, physical `
 
 ### 3.1 Speed Sensor (`SpeedSensor`)
 
-* **Signal:** Pin 7 ($11.4\text{ V}$ idle), $\approx 1.0\text{ Hz}$ at 1 km/h, $8.97\text{ Hz}$ at 10 km/h, $22.3\text{ Hz}$ at 25 km/h. Initial conversion: $\text{km/h} = \text{Hz} \times 1.1148 \times 1.03231$ (external reference `sensorCalibrationFactor = 1.03231`).
+* **Signal:** Pin 7 ($11.4\text{ V}$ idle), $\approx 1.0\text{ Hz}$ at 1 km/h, $8.97\text{ Hz}$ at 10 km/h, $22.3\text{ Hz}$ at 25 km/h. Initial conversion: $\text{km/h} = \text{Hz} \times 1.1148 \times 1.02475$ (balanced 240 fps video calibration at `10` & `20 km/h`, $\pm 0.06\text{ km/h}$ across range; T610 `F00 = 101`).
 * **Filtering:** `FALLING` ISR with `glitchRejectUs = 300` ($\mu\text{s}$), `pulseLockoutUs = 33000` ($\mu\text{s}$, $\approx 34.8\text{ km/h}$ physical ceiling), and `elapsed < refIntervalUs / 2` to reject T610 partner/bounce/mid-period noise edges. A 3-sample rolling median smooths display speed without affecting pulse-counted distance.
 * **Thresholds:** Effective zero epsilon $0.01\text{ km/h}$; belt-moving threshold $0.5\text{ km/h}$. Missing pulse timeout forces speed to zero; `RUNNING` with no pulses for $> 2\text{ s}$ logs a mismatch fault.
 

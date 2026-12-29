@@ -10,10 +10,10 @@ struct SpeedSensorConfig {
   uint32_t pulseLockoutUs = 33000;
   uint32_t pulseTimeoutMs = 2000;
   float kmhPerHz = 1.1148f;
-  float calibrationFactor = 1.03231f;
+  float calibrationFactor = 1.02475f;
 
   SpeedSensorConfig() = default;
-  SpeedSensorConfig(gpio_num_t pin, bool pullup, uint32_t glitch, uint32_t lockout, uint32_t timeout, float factor, float calFactor = 1.03231f)
+  SpeedSensorConfig(gpio_num_t pin, bool pullup, uint32_t glitch, uint32_t lockout, uint32_t timeout, float factor, float calFactor = 1.02475f)
       : inputPin(pin),
         useInternalPullup(pullup),
         glitchRejectUs(glitch),
