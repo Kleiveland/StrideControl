@@ -130,9 +130,18 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 
 ### 2.5 Command Execution Paths
 
-1. **Side-Panel Fast-Path ($|\Delta| \le 0.5\text{ km/h}$ while moving):** Bypasses numeric entry on the keypad bus and pulses Speed+/- directly on `X4`.
+1. **Side-Panel Fast-Path ($|\Delta| \le 0.5\text{ km/h}$ while moving):** Bypasses numeric entry on the keypad bus and pulses Speed+/- directly on `X4` (if computed `pulses == 0`, falls through to full numeric entry so post-E-stop targets never short-circuit).
 2. **Full Numeric Injection ($|\Delta| > 0.5\text{ km/h}$):** Enters nearest integer via `O2` + Enter, then trims fractional tenths via `X4` after reconnect and $150\text{ ms}$ settling (e.g., `12.6` = `O2` `13` + 4x Speed-).
 3. **Incline (0.0–15.0%):** Whole percentages via `O2` Instant Incline; 0.1% fine steps via `X4` Incline+/-. Physical Quick Start homes incline to 0% ($\approx 49\text{ s}$ up / $\approx 48\text{ s}$ down full travel).
+
+### 2.6 Physical `Speed +/-` Dead Reckoning, Reconciliation & `[SpeedVerify]` (`ControlRuntime`)
+
+Because T610 does not expose console target speed over CSAFE, physical `Speed +/-` button handling uses **Optimistic UI / Dead Reckoning + Closed-Loop Reconciliation**:
+
+* **Immediate `Pressed` Step:** Short taps apply `±0.1 km/h` immediately on `Pressed` (rather than waiting for `Released`), guarded by `kSameButtonRefractoryMs = 80 ms` and chatter-burst detection (`kSpeedChatterGapMs = 100 ms`, `kSpeedBurstThreshold = 4` in `1.0 s`).
+* **Hold Dead Reckoning (`Holding`):** After `kHoldThresholdMs = 450 ms`, `targetSpeedKmh` steps live every `kSpeedHoldRepeatMs = 120 ms` ($\approx 0.83\text{ km/h/s}$, empirically verified both up and down on T610; `kMaxHoldDurationMs = 30 s`). Brief `< 80 ms` keypad matrix dropouts mid-hold resume `Holding` seamlessly.
+* **Moving Linear Regression Reconciliation (`Settling` & `Idle`):** `SteadyStateDetector` runs an 8-point Moving Linear Regression at $5\text{ Hz}$ ($1.6\text{ s}$ window, immune to `SpeedSensor` low-pass autocorrelation). Steady state requires $|\text{slope}| \le 0.08\text{ km/h/s}$ and $\text{maxResidual} \le 0.25\text{ km/h}$ for $600\text{ ms}$ after `kSpeedSettlingDelayMs = 1100 ms`. Fine-tune taps during `Settling` apply an immediate `±0.1 km/h` step and extend `Settling`. An `Idle` safety net automatically reconciles physical adjustments (`!speedCommandTrustedForLearning`) if steady for $\ge 2.0\text{ s}$ and diverging by $\ge 0.35\text{ km/h}$.
+* **Closed-Loop `[SpeedVerify]`:** After an automated outbound speed command completes, if the belt fails to respond within $2.5\text{ s}$ (`err > 0.8 km/h`, `progress < 0.3 km/h`), `ControlRuntime` resets the accepted speed baseline and retries once. Cancelled immediately on any physical `Speed +/-` press or tablet speed override.
 
 ---
 
@@ -147,7 +156,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 ### 3.2 Incline Sensor (`InclineSensor`)
 
 * **Signal:** Pin 11 ($4.68\text{ V}$ idle, $\approx 394\text{ Hz}$ moving).
-* **Filtering:** `CHANGE` ISR requiring both HIGH and LOW half-periods $\ge 200\ \mu\text{s}$ (with latched `lastLowValid`). Qualification: `movementStartWindowMs = 80 ms`, `movementStopTimeoutMs = 150 ms`.
+* **Filtering:** `CHANGE` ISR requiring both HIGH and LOW half-periods $\ge 200\ \mu\text{s}$ (with latched `lastLowValid`). Qualification: `movementStartWindowMs = 80 ms`, `movementStopTimeoutMs = 150 ms`. Failed 80 ms qualification bursts advance `baselineAcceptedPulseCount` so slow electrical noise cannot accumulate fake climb (verified `0 m` climb on 38 min flat run).
 * **Calibration:** `pulsesPerPercentUp = 649.2f` (measured `0→15% = 9738` pulses), `pulsesPerPercentDown = 657.8f` (measured `15→0% = 9867` pulses).
 * **Direction, Homing & Stationary IMU Fusion:** Physical `Up`/`Down` direction is derived independently from IMU deck angle delta ($\pm 0.18^\circ$ stationary, $\pm 0.35^\circ$ under vibration); stale command direction hints expire after $3.0\text{ s}$ stationary. `READY` auto-homing requires a level deck ($-3.5^\circ$ to $+1.5^\circ$) so power-cycles at non-zero incline cannot corrupt `zeroAngleDeg`. When stationary and calm ($\text{var} \le 0.02\text{ deg}^2$ for $1.5\text{ s}$), ZUPT IMU tilt fusion (`restorePosition`) recovers trusted incline if pulse trust is lost or drifts $\ge 1.2\%$.
 
@@ -170,7 +179,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 ### 4.1 CSAFE Rules
 
 * **Serial:** 9600 baud, 8-N-1. Poll every 200–250 ms; do not merge frames.
-* **Frames:** Keep-alive `0xF1 0x85 0x85 0xF2`; Status `0xF1 0x80 0x80 0xF2`. Never send `0xAA`, `0xA5`, or `0x9C`. Reset parser on `0xF1`, parse on `0xF2`.
+* **Frames:** Keep-alive `0xF1 0x85 0x85 0xF2`; Status `0xF1 0x80 0x80 0xF2`. Reset parser on `0xF1`, parse on `0xF2`. Full read-only probe across `0x90–0xBF` (in both `READY`, `PAUSED`, and `IN_USE`) confirmed T610 only implements a minimal CSAFE stub (`0x91 GETVERSION` returns hardcoded `01 02 03 04 05`, `0x92 GETID` returns `"00000"`; no speed, grade, time, or distance telemetry is exposed).
 
 ### 4.2 Safety & Timing Rules
 
@@ -190,7 +199,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 ## 5. Workout Lifecycle & Resume Policy
 
 * **Passive Pause:** Stopping the belt (physical Stop, E-stop, or timeout) transitions `WorkoutSession` to `Suspended`, freezing elapsed time, validated distance, and step progress, and clearing active targets.
-* **Seamless Physical Resume:** Because StrideControl cannot start the belt, pressing physical **Quick Start** on the console resumes belt motion. Once `SpeedSensor` confirms movement ($> 0.5\text{ km/h}$), `WorkoutSession` transitions `Suspended` $\rightarrow$ `Running` and re-issues the step's target incline and calibrated target speed (including after unintended E-stop or double Stop).
+* **Seamless Physical Resume:** Because StrideControl cannot start the belt, pressing physical **Quick Start** on the console resumes belt motion. Once `SpeedSensor` confirms movement ($> 0.5\text{ km/h}$), `WorkoutSession` transitions `Suspended` $\rightarrow$ `Running` and re-issues the step's target incline and calibrated target speed (including after unintended E-stop or double Stop, via `resetAcceptedSpeedTarget()`). After E-stop/2x-Stop, `awaitingRestartSpeed` holds the step countdown cleanly (no UI flicker) until the belt reaches target speed and triggers the `3-2-1-KJØR!` overlay.
 * **Interlocks:** QuickStart is rejected if `isBeltMoving() == true`. In manual mode, belt motion auto-starts a free-run session from `Idle`, `Completed`, or `Aborted`.
 * **User-Initiated Skip-to-Drag (`cancelramp`):** Tapping **Gå til drag** (`skiptodrag`) during `WARMUP`/`REST` sets `userSkipActive_ = true`, saves remaining step duration, and pre-fires the next `WORK` step. While `rampPreFireActive && rampCancelable`, **Avbryt** (`cancelramp`) restores the original step. Automatic pre-fire transitions are **not** cancelable.
 
@@ -208,6 +217,8 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 | `/simulator.html` | `simulator.html` | Testbench only | Virtual T610 stimulus (`STRIDECONTROL_TESTBENCH` only). |
 
 * **Activity Interlock (`tablet.html`):** Top bar dims to 20% and disables pointer events whenever belt speed $> 0.0\text{ km/h}$.
+* **Adaptive Telemetry Polling & Live Display (`tablet.html`):** Polls `/api/v1/telemetry` every `200 ms` while active, `120 ms` during physical `Speed`/`Incline` adjustment (`holding`/`settling`), `1000 ms` when idle, and `3000 ms` when hidden. Displays live dead-reckoned `targetSpeedKmh` during physical adjustments with `· Målt X,X` subtext. Countdown (`#r-cnt`) is role-colored in interval mode only.
+* **Diagnostics Health (`/api/health`):** Exposes `free_heap`, `min_free_heap`, `max_alloc_heap`, per-task stack HWMs, `reset_reason`, and an `RTC_NOINIT_ATTR` `prev_boot` breadcrumb that survives panics/reboots.
 * **Speed Prompt (Screen 5A):** Circular countdown depletes over the 15-second prompt window (`SPEED_PROMPT_DURATION_MS = 15000`), independent of remaining rest time.
 * **Summary (Screen 9):** Posts session summary to `/api/v1/history` in the background (only if duration $\ge 2\text{ min}$, downsampled to $\approx 150$ points).
 * **Tab Preservation (`index.html`):** Switching users preserves the History tab and reloads data; from the editor, mobile returns to the workout list while desktop selects the new user's most recent workout.
@@ -267,9 +278,12 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
 
 ## 7. TODO / Pending Physical Validation
 
+* **3-Step Hold-Button Autorepeat Calibration (`service.html` + `SettingsService`):** Add guided 3-step hold calibration in `service.html` under **Kalibrering** for Speed Up/Down and Incline Up/Down (persisted to settings/NVS, initialized to current verified defaults: `120 ms`/step for Speed Up/Down).
 * **T610 `14.4%` E6 / Pulse Count Observation:** Physical keypad step to `15%` stopped with `E6` at `14.4%` (cleared by power-cycle homing). Also observed `movementPulseCount = 3449 / 3273 / 3056` across `0→5→10→14.4%` with high `rejectedPulseCount` while belt was `IN_USE`.
 
 > **Completed (2026-12-29):**
+> * **Physical `Speed +/-` Dead Reckoning & MLR Reconciliation (`ControlRuntime`, `tablet.html`):** Immediate `Pressed` `±0.1 km/h` step, `120 ms`/step (`~0.83 km/h/s`, verified up & down) dead-reckoning hold with `<80 ms` dropout resume and `30 s` watchdog, 8-point Moving Linear Regression steady-state detector (`1.6 s` @ 5 Hz, `|slope| <= 0.08 km/h/s`), `Idle` safety-net reconciliation, `[SpeedVerify]` cancellation on physical press, `200 ms`/`120 ms` adaptive polling in `tablet.html`, and `RTC_NOINIT_ATTR` `prev_boot` + `max_alloc_heap` in `/api/health`.
+> * **Live Workout Bug Fixes (`InclineSensor`, `WorkoutSession`, `TreadmillController`, `ConsoleInterface`, `tablet.html`):** Eliminated fake climb from noise bursts (`0 m` verified over 38 min flat run), fixed post-E-stop `resetAcceptedSpeedTarget()` + `awaitingRestartSpeed` countdown hold + `3-2-1-KJØR!` overlay, and colored interval countdown by step role.
 > * **High-Speed Pulse Spike Fix (`SpeedSensor`):** Raised `pulseLockoutUs` from `2000 µs` to `33000 µs` (`~34.8 km/h` physical ceiling) and tightened dynamic lockout from `refIntervalUs / 4` to `refIntervalUs / 2`. Live physical test up to `25.0 km/h` verified `session.maxSpeedKmh = 25.50 km/h` (down from `49.04 km/h`), zero double-pulse spikes (`accepted=1782`, `rejectedLockout=1918`).
 
 > **Completed (2026-12-27):**

@@ -525,6 +525,15 @@ void loop() {
     if (nowMs - s_lastDiagMs >= 2000) {
         s_lastDiagMs = nowMs;
         const stridecontrol::ApplicationSnapshot snap = s_orchestrator.getSnapshot();
+        const auto sessSnap = s_systemManager.getControlRuntime().getSessionSnapshot();
+        stridecontrol::updatePanicBreadcrumb(
+            static_cast<uint32_t>(nowMs / 1000UL),
+            ESP.getFreeHeap(),
+            static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+            static_cast<uint8_t>(snap.csafe.qualifiedState),
+            static_cast<uint8_t>(sessSnap.state),
+            stridecontrol::csafeMachineStateName(snap.csafe.qualifiedState)
+        );
         const bool authoritative = stridecontrol::ControlRuntime::isSnapshotAuthoritative(snap, nowMs);
         const uint32_t lostAuthCount = s_systemManager.getControlRuntime().getLostAuthorityCount();
         const uint32_t minFreeStack = s_orchestrator.getMinFreeStackBytes();

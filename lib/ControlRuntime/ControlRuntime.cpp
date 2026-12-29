@@ -428,11 +428,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                                     speedHold_.settlingStartedMs = eventTs;
                                     speedHold_.stabilityWindowActive = false;
                                 } else {
-                                    const bool suppress = speedHold_.suppressShortStep;
+                                    // Short step was already applied immediately on Pressed for instant GUI feedback.
                                     speedHold_.reset();
-                                    if (!suppress) {
-                                        applyShortPhysicalSpeedStep(isPlus, snapshot, eventTs);
-                                    }
                                 }
                             } else {
                                 enterSpeedHold(isPlus, eventTs);
@@ -445,6 +442,12 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                             speedHold_.lastReleasedIsPlus = isPlus;
                             speedHold_.lastReleasedMs = eventTs;
                             speedHold_.phase = ManualAdjustPhase::Settling;
+                            speedHold_.settlingStartedMs = eventTs;
+                            speedHold_.stabilityWindowActive = false;
+                        } else if (speedHold_.phase == ManualAdjustPhase::Settling) {
+                            speedHold_.hasLastReleased = true;
+                            speedHold_.lastReleasedIsPlus = isPlus;
+                            speedHold_.lastReleasedMs = eventTs;
                             speedHold_.settlingStartedMs = eventTs;
                             speedHold_.stabilityWindowActive = false;
                         }
@@ -548,23 +551,40 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                 );
             } else if (btnEvent.button == ButtonId::SpeedPlus || btnEvent.button == ButtonId::SpeedMinus) {
                 if (rampTestTracker_.active() || estopEngagedNow) continue;
+                speedVerify_.clear();
                 const bool isPlus = (btnEvent.button == ButtonId::SpeedPlus);
                 const uint32_t gapMs = (speedHold_.hasLastReleased && speedHold_.lastReleasedIsPlus == isPlus)
                     ? static_cast<uint32_t>(eventTs - speedHold_.lastReleasedMs)
                     : UINT32_MAX;
                 const bool isBounce = (gapMs < kSameButtonRefractoryMs);
-                if (speedHold_.phase == ManualAdjustPhase::Settling &&
-                    speedHold_.isPlus == isPlus &&
-                    gapMs < kSpeedChatterGapMs) {
-                    // Continuation chatter pulse of an active speed hold: stay in Settling and refresh timer.
-                    speedHold_.settlingStartedMs = eventTs;
-                } else if (speedHold_.phase == ManualAdjustPhase::Idle || speedHold_.phase == ManualAdjustPhase::Settling) {
+                if (speedHold_.phase == ManualAdjustPhase::Settling) {
+                    if (isBounce && speedHold_.isPlus == isPlus) {
+                        // Brief (<80 ms) keypad matrix dropout mid-hold (e.g. 20 ms glitch observed):
+                        // resume Holding seamlessly so dead-reckoning keeps counting!
+                        speedHold_.phase = ManualAdjustPhase::Holding;
+                        speedHold_.lastRepeatStepMs = eventTs;
+                    } else {
+                        // Fine-tune tap while Settling: apply immediate +/-0.1 dead-reckoning step
+                        // and extend Settling so MLR reconciles to the final steady belt speed.
+                        speedHold_.isPlus = isPlus;
+                        speedHold_.settlingStartedMs = eventTs;
+                        speedHold_.stabilityWindowActive = false;
+                        if (!isBounce) {
+                            applyShortPhysicalSpeedStep(isPlus, snapshot, eventTs);
+                        }
+                    }
+                } else if (speedHold_.phase == ManualAdjustPhase::Idle) {
                     speedHold_.reset();
                     speedHold_.phase = ManualAdjustPhase::Pressed;
                     speedHold_.isPlus = isPlus;
                     speedHold_.pressedMs = eventTs;
                     speedHold_.lastGapMs = gapMs;
                     speedHold_.suppressShortStep = isBounce;
+                    // Apply immediate +/-0.1 km/h on Pressed (instead of waiting for Released)
+                    // so GUI updates with near-zero latency.
+                    if (!isBounce) {
+                        applyShortPhysicalSpeedStep(isPlus, snapshot, eventTs);
+                    }
                 }
             } else if (btnEvent.button == ButtonId::InclinePlus || btnEvent.button == ButtonId::InclineMinus) {
                 if (estopEngagedNow) continue;
@@ -991,6 +1011,7 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 }
                 // Explicit tablet override cancels any active physical Speed hold/settling.
                 speedHold_.reset();
+                speedVerify_.clear();
                 TargetContext ctx;
                 if (session_.isActive()) {
                     ctx.origin = TargetOrigin::SessionManualAdjustment;
@@ -1050,6 +1071,7 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                     break;
                 }
                 speedHold_.reset();
+                speedVerify_.clear();
                 const float acceptedTarget = controller_.getSnapshot().acceptedPhysicalSpeedTargetKmh;
                 // Anchor on the staged batch target when multiple StepSpeed commands arrive in one tick;
                 // otherwise prefer accepted target or fall back to observed belt speed.
@@ -1445,6 +1467,7 @@ void ControlRuntime::applyShortPhysicalSpeedStep(
     const ApplicationSnapshot& snapshot,
     uint32_t eventTs
 ) {
+    speedVerify_.clear();
     const float delta = isPlus ? 0.1f : -0.1f;
     const auto curCtrl = controller_.getSnapshot();
     const float beltMovingThreshold = session_.getConfig().beltMovingThresholdKmh;
@@ -1503,6 +1526,7 @@ void ControlRuntime::applyShortPhysicalInclineStep(
 void ControlRuntime::enterSpeedHold(bool isPlus, uint32_t nowMs) {
     speedHold_.phase = ManualAdjustPhase::Holding;
     speedHold_.isPlus = isPlus;
+    speedHold_.lastRepeatStepMs = nowMs;
     speedHold_.stabilityWindowActive = false;
     // Immediately prevent NVS speed learning from using stale commanded target during physical hold.
     controller_.invalidateSpeedLearningTrust(nowMs);
@@ -1522,59 +1546,91 @@ void ControlRuntime::enterInclineHold(bool isPlus, uint32_t nowMs) {
 }
 
 void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, uint32_t nowMs) {
+    // --- Continuous Cao & Rhinehart (1995) Steady-State Detector (5 Hz) ---
+    const bool beltSpeedValid = snapshot.speed.measurementValid &&
+                                std::isfinite(snapshot.speed.speedKmh) &&
+                                snapshot.speed.speedKmh >= session_.getConfig().beltMovingThresholdKmh;
+    if (beltSpeedValid) {
+        speedSteady_.update(snapshot.speed.speedKmh, nowMs);
+    } else {
+        speedSteady_.reset();
+    }
+
     // --- Independent Speed Axis ---
     if (speedHold_.phase == ManualAdjustPhase::Pressed) {
         if (static_cast<uint32_t>(nowMs - speedHold_.pressedMs) >= kHoldThresholdMs) {
             enterSpeedHold(speedHold_.isPlus, nowMs);
+            applyShortPhysicalSpeedStep(speedHold_.isPlus, snapshot, nowMs);
         }
     } else if (speedHold_.phase == ManualAdjustPhase::Holding) {
         if (static_cast<uint32_t>(nowMs - speedHold_.pressedMs) >= kMaxHoldDurationMs) {
             // Watchdog: Released never arrived (e.g. outbound command interrupted hold).
             DiagnosticsLog::instance().addEntry("[ManualAdjust] Speed Holding watchdog timeout -> Idle");
             speedHold_.reset();
+        } else if (static_cast<uint32_t>(nowMs - speedHold_.lastRepeatStepMs) >= kSpeedHoldRepeatMs) {
+            // Dead-reckoning optimistic estimate while holding (~0.69 km/h/s)
+            speedHold_.lastRepeatStepMs = nowMs;
+            applyShortPhysicalSpeedStep(speedHold_.isPlus, snapshot, nowMs);
         }
     } else if (speedHold_.phase == ManualAdjustPhase::Settling) {
         const uint32_t elapsedSinceRelease = static_cast<uint32_t>(nowMs - speedHold_.settlingStartedMs);
         if (elapsedSinceRelease >= kSpeedSettlingTimeoutMs) {
-            // Watchdog: belt speed never stabilized; do not commit uncertain target.
-            DiagnosticsLog::instance().addEntryf(
-                "[ManualAdjust] Speed Settling watchdog timeout (last=%.2f)", snapshot.speed.speedKmh);
-            speedHold_.reset();
-        } else if (elapsedSinceRelease < kSpeedSettlingDelayMs) {
-            // Wait for T610 drive motor dead-time / acceleration ramp before evaluating stability.
-            speedHold_.stabilityWindowActive = false;
-        } else if (snapshot.speed.measurementValid &&
-                   std::isfinite(snapshot.speed.speedKmh) &&
-                   snapshot.speed.speedKmh >= session_.getConfig().beltMovingThresholdKmh) {
-            const float measured = snapshot.speed.speedKmh;
-            if (!speedHold_.stabilityWindowActive) {
-                speedHold_.stabilityWindowActive = true;
-                speedHold_.stabilityWindowStartMs = nowMs;
-                speedHold_.stabilityMinVal = measured;
-                speedHold_.stabilityMaxVal = measured;
+            // Watchdog: belt speed never stabilized; reconcile to current filtered speed if valid.
+            if (beltSpeedValid && speedSteady_.initialized) {
+                const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
+                float synced = std::round(speedSteady_.xFiltered * 10.0f) / 10.0f;
+                if (synced < 0.8f) synced = 0.8f;
+                if (synced > maxSpeed) synced = maxSpeed;
+                controller_.observePhysicalSpeedAdjustment(synced, nowMs);
+                session_.reportWorkSpeedAdjustment(synced);
+                DiagnosticsLog::instance().addEntryf(
+                    "[ManualAdjust] Speed Settling timeout -> reconciled=%.1f (xf=%.2f slope=%.2f)",
+                    synced, speedSteady_.xFiltered, speedSteady_.slopeKmhPerSec);
             } else {
-                if (measured < speedHold_.stabilityMinVal) speedHold_.stabilityMinVal = measured;
-                if (measured > speedHold_.stabilityMaxVal) speedHold_.stabilityMaxVal = measured;
-                if ((speedHold_.stabilityMaxVal - speedHold_.stabilityMinVal) > kSpeedSettlingSpreadKmh) {
-                    speedHold_.stabilityWindowStartMs = nowMs;
-                    speedHold_.stabilityMinVal = measured;
-                    speedHold_.stabilityMaxVal = measured;
-                } else if (static_cast<uint32_t>(nowMs - speedHold_.stabilityWindowStartMs) >= kSpeedSettlingWindowMs) {
-                    const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
-                    const float avg = (speedHold_.stabilityMinVal + speedHold_.stabilityMaxVal) * 0.5f;
-                    float synced = std::round(avg * 10.0f) / 10.0f;
-                    if (synced < 0.8f) synced = 0.8f;
-                    if (synced > maxSpeed) synced = maxSpeed;
-                    controller_.observePhysicalSpeedAdjustment(synced, nowMs);
-                    session_.reportWorkSpeedAdjustment(synced);
-                    DiagnosticsLog::instance().addEntryf(
-                        "[ManualAdjust] Speed synced=%.1f (min=%.2f max=%.2f)",
-                        synced, speedHold_.stabilityMinVal, speedHold_.stabilityMaxVal);
-                    speedHold_.reset();
-                }
+                DiagnosticsLog::instance().addEntryf(
+                    "[ManualAdjust] Speed Settling watchdog timeout (last=%.2f)", snapshot.speed.speedKmh);
             }
-        } else {
-            speedHold_.stabilityWindowActive = false;
+            speedHold_.reset();
+        } else if (elapsedSinceRelease >= kSpeedSettlingDelayMs &&
+                   beltSpeedValid &&
+                   speedSteady_.steadySinceMs != 0 &&
+                   static_cast<uint32_t>(nowMs - speedSteady_.steadySinceMs) >= kSpeedSettlingWindowMs) {
+            const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
+            float synced = std::round(speedSteady_.xFiltered * 10.0f) / 10.0f;
+            if (synced < 0.8f) synced = 0.8f;
+            if (synced > maxSpeed) synced = maxSpeed;
+            controller_.observePhysicalSpeedAdjustment(synced, nowMs);
+            session_.reportWorkSpeedAdjustment(synced);
+            DiagnosticsLog::instance().addEntryf(
+                "[ManualAdjust] Speed synced=%.1f (xf=%.2f slope=%.2f)",
+                synced, speedSteady_.xFiltered, speedSteady_.slopeKmhPerSec);
+            speedHold_.reset();
+        }
+    } else if (speedHold_.phase == ManualAdjustPhase::Idle) {
+        // Safety-net reconciliation: after any physical adjustment (untrusted for learning),
+        // if belt has been steady (Cao-Rhinehart R <= 2.0) for >= 2.0 s and still diverges
+        // from displayed target by >= 0.35 km/h, reconcile automatically.
+        const auto curCtrl = controller_.getSnapshot();
+        if (beltSpeedValid &&
+            !curCtrl.busy &&
+            !dispatcher_.getStagedTargets().pendingSpeed &&
+            !curCtrl.speedCommandTrustedForLearning &&
+            curCtrl.physicalSpeedTargetValid &&
+            snapshot.csafe.qualifiedState == CsafeMachineState::InUse &&
+            speedSteady_.steadySinceMs != 0 &&
+            static_cast<uint32_t>(nowMs - speedSteady_.steadySinceMs) >= kIdleReconcileSteadyMs) {
+            const float diff = std::fabs(speedSteady_.xFiltered - curCtrl.acceptedPhysicalSpeedTargetKmh);
+            if (diff >= kIdleReconcileThresholdKmh) {
+                const float maxSpeed = calibration_.getMaxAchievableSpeedKmh();
+                float synced = std::round(speedSteady_.xFiltered * 10.0f) / 10.0f;
+                if (synced < 0.8f) synced = 0.8f;
+                if (synced > maxSpeed) synced = maxSpeed;
+                controller_.observePhysicalSpeedAdjustment(synced, nowMs);
+                session_.reportWorkSpeedAdjustment(synced);
+                DiagnosticsLog::instance().addEntryf(
+                    "[ManualAdjust] Idle reconcile=%.1f (was=%.1f xf=%.2f slope=%.2f)",
+                    synced, curCtrl.acceptedPhysicalSpeedTargetKmh, speedSteady_.xFiltered, speedSteady_.slopeKmhPerSec);
+            }
         }
     }
 

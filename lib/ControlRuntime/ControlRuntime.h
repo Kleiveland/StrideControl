@@ -182,14 +182,19 @@ public:
     static constexpr uint32_t kInclineHoldThresholdMs = 500;    // Incline hold threshold (~500 ms repeat start)
     static constexpr uint32_t kHoldUiFeedbackMs = 120;          // Early UI feedback while holding (> normal tap)
     static constexpr uint32_t kSameButtonRefractoryMs = 80;     // Debounce gap for split O1/O2 presses (30-58 ms observed)
-    static constexpr uint32_t kSpeedChatterGapMs = 160;         // Chatter gaps observed when holding Speed+/- (20-130 ms)
+    static constexpr uint32_t kSpeedChatterGapMs = 100;         // Only tight <100 ms gaps count as hold-chatter (taps are >=120 ms)
     static constexpr uint32_t kSpeedBurstWindowMs = 1000;       // Detect chattering T610 speed hold
-    static constexpr uint8_t  kSpeedBurstThreshold = 3;         // >= 3 presses in 1.0 s -> Settling sync
+    static constexpr uint8_t  kSpeedBurstThreshold = 4;         // >= 4 presses in 1.0 s -> Settling sync
     static constexpr uint32_t kInclineChatterGapMs = 100;       // Only tight <100 ms gaps count as hold-chatter (taps are >=120 ms)
-    static constexpr uint32_t kMaxHoldDurationMs = 15000;       // Watchdog if Released is lost
-    static constexpr uint32_t kSpeedSettlingDelayMs = 1500;     // Wait for T610 motor dead-time before stability window
-    static constexpr uint32_t kSpeedSettlingWindowMs = 1400;    // Must stay flat for 1.4 s (rejects slow ramp)
-    static constexpr float    kSpeedSettlingSpreadKmh = 0.15f;  // Max allowed p-p spread in flat window
+    static constexpr uint32_t kMaxHoldDurationMs = 30000;       // Watchdog if Released is lost (allows 1->25 km/h hold)
+    static constexpr uint32_t kSpeedSettlingDelayMs = 1100;     // Wait for T610 motor dead-time before steady-state check
+    static constexpr uint32_t kSpeedSettlingWindowMs = 600;     // Continuous steady duration (on top of 1.6 s MLR window)
+    static constexpr uint32_t kSpeedHoldRepeatMs = 120;         // Dead-reckoning autorepeat rate (~0.83 km/h/s verified up & down)
+    static constexpr uint32_t kSteadySamplePeriodMs = 200;      // 5 Hz sampling for 8-point Moving Linear Regression (1.6 s)
+    static constexpr float    kSteadyMaxSlopeKmhPerSec = 0.08f; // Rejects T610 0.21+ km/h/s ramp, accepts flat + footstrikes
+    static constexpr float    kSteadyMaxResidualKmh = 0.25f;    // Max deviation from regression line
+    static constexpr uint32_t kIdleReconcileSteadyMs = 2000;    // Continuous steady duration before idle safety-net reconcile
+    static constexpr float    kIdleReconcileThresholdKmh = 0.35f; // Min mismatch to trigger idle physical reconcile
     static constexpr uint32_t kSpeedSettlingTimeoutMs = 15000;  // Watchdog if belt never stabilizes
     static constexpr uint32_t kSpeedVerifyDelayMs = 2500;       // Closed-loop check after Completed speed command
     static constexpr float    kSpeedVerifyErrorKmh = 0.8f;      // Min mismatch to trigger closed-loop retry
@@ -245,6 +250,7 @@ private:
         ManualAdjustPhase phase = ManualAdjustPhase::Idle;
         bool isPlus = false;
         uint32_t pressedMs = 0;
+        uint32_t lastRepeatStepMs = 0;
         uint32_t settlingStartedMs = 0;
         bool stabilityWindowActive = false;
         uint32_t stabilityWindowStartMs = 0;
@@ -263,6 +269,7 @@ private:
             phase = ManualAdjustPhase::Idle;
             isPlus = false;
             pressedMs = 0;
+            lastRepeatStepMs = 0;
             settlingStartedMs = 0;
             stabilityWindowActive = false;
             stabilityWindowStartMs = 0;
@@ -271,6 +278,88 @@ private:
             suppressShortStep = false;
         }
     };
+
+    // 8-point Moving Linear Regression (MLR) steady-state detector at 5 Hz (1.6 s window).
+    // Immune to SpeedSensor low-pass autocorrelation (unlike variance-ratio R-statistic).
+    struct SteadyStateDetector {
+        static constexpr uint8_t kWindowN = 8; // 8 * 0.2 s = 1.6 s
+        // For x_i = 0..7: meanX = 3.5, sum((x_i - meanX)^2) = 42.0
+        static constexpr float kMeanX = 3.5f;
+        static constexpr float kDenomX = 42.0f;
+        static constexpr float kDtSec = 0.2f;
+
+        bool initialized = false;
+        uint32_t lastSampleMs = 0;
+        float buf[kWindowN]{};
+        uint8_t head = 0;
+        uint8_t count = 0;
+        float xFiltered = 0.0f;
+        float slopeKmhPerSec = 99.0f;
+        float maxResidualKmh = 99.0f;
+        uint32_t steadySinceMs = 0;
+
+        void reset() {
+            initialized = false;
+            lastSampleMs = 0;
+            head = 0;
+            count = 0;
+            xFiltered = 0.0f;
+            slopeKmhPerSec = 99.0f;
+            maxResidualKmh = 99.0f;
+            steadySinceMs = 0;
+        }
+
+        void update(float x, uint32_t nowMs) {
+            if (initialized && static_cast<uint32_t>(nowMs - lastSampleMs) < kSteadySamplePeriodMs) {
+                return;
+            }
+            initialized = true;
+            lastSampleMs = nowMs;
+            buf[head] = x;
+            head = (head + 1U) % kWindowN;
+            if (count < kWindowN) {
+                count++;
+                xFiltered = x;
+                steadySinceMs = 0;
+                return;
+            }
+
+            float sumY = 0.0f;
+            for (uint8_t i = 0; i < kWindowN; ++i) {
+                const uint8_t idx = (head + i) % kWindowN;
+                sumY += buf[idx];
+            }
+            const float meanY = sumY / static_cast<float>(kWindowN);
+            xFiltered = meanY;
+
+            float covXY = 0.0f;
+            for (uint8_t i = 0; i < kWindowN; ++i) {
+                const uint8_t idx = (head + i) % kWindowN;
+                covXY += (static_cast<float>(i) - kMeanX) * (buf[idx] - meanY);
+            }
+            const float slopePerStep = covXY / kDenomX;
+            slopeKmhPerSec = slopePerStep / kDtSec;
+
+            float maxRes = 0.0f;
+            for (uint8_t i = 0; i < kWindowN; ++i) {
+                const uint8_t idx = (head + i) % kWindowN;
+                const float pred = meanY + slopePerStep * (static_cast<float>(i) - kMeanX);
+                const float res = std::fabs(buf[idx] - pred);
+                if (res > maxRes) maxRes = res;
+            }
+            maxResidualKmh = maxRes;
+
+            const bool isSteadyNow =
+                (std::fabs(slopeKmhPerSec) <= kSteadyMaxSlopeKmhPerSec) &&
+                (maxResidualKmh <= kSteadyMaxResidualKmh);
+            if (isSteadyNow) {
+                if (steadySinceMs == 0) steadySinceMs = nowMs;
+            } else {
+                steadySinceMs = 0;
+            }
+        }
+    };
+    SteadyStateDetector speedSteady_{};
 
     struct SpeedVerifyState {
         bool active = false;

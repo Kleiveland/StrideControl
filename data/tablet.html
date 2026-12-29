@@ -1482,7 +1482,8 @@ const FEATURES = {
 };
 
 const SPEED_PROMPT_DURATION_MS = 15000; // firmware gives the user 15 s to answer a speed suggestion
-const TELEMETRY_POLL_MS = 500;
+const TELEMETRY_POLL_MS = 200;
+const TELEMETRY_ADJUST_POLL_MS = 120;
 const TELEMETRY_TIMEOUT_MS = 5000;
 const CONNECTION_HINT_AFTER_MS = 3000; // small yellow sign after this long without telemetry
 const CONNECTION_STALE_AFTER_MS = 6000; // numbers are dimmed and clocks freeze after this long
@@ -1936,6 +1937,9 @@ function pollPeriod() {
   if (document.hidden) return 3000;
   const T = state.T;
   if (!state.live || !T) return 1000;
+  if ((T.speedAdjustState && T.speedAdjustState !== 'idle') || (T.inclineAdjustState && T.inclineAdjustState !== 'idle')) {
+    return TELEMETRY_ADJUST_POLL_MS;
+  }
   const st = T.session && T.session.state,
     ms = T.csafe && T.csafe.machineState;
   return (st && st !== 'Idle') || (ms && ms !== 'READY') ? TELEMETRY_POLL_MS : 1000;
@@ -2401,7 +2405,7 @@ function updMan() {
     T.targetSpeedKmh >= 0.5;
   const manAdjTextS = belt ? manualAdjustText(T.speedAdjustState, 'fart') : '';
   const manAdjS = !!manAdjTextS;
-  const dispSpd = hasTgtS && !manAdjS ? T.targetSpeedKmh : spd;
+  const dispSpd = hasTgtS ? T.targetSpeedKmh : spd;
   const adjS =
     !manAdjS &&
     belt &&
@@ -2417,7 +2421,7 @@ function updMan() {
   setText(
     'm-fsub',
     manAdjS
-      ? manAdjTextS
+      ? manAdjTextS + (isFiniteNumber(spd) && Math.abs(dispSpd - spd) > 0.3 ? ' · Målt ' + formatSpeed(spd) : '')
       : adjS
         ? 'Målt ' + formatSpeed(spd) + ' ' + speedUnitLabel()
         : !mSpdDisp.autoKmh && isFiniteNumber(dispSpd) && dispSpd >= 0.5 && !ready
@@ -2972,7 +2976,7 @@ function updRun(force) {
     T.targetSpeedKmh >= 0.5;
   const manAdjTextS = !paused ? manualAdjustText(T.speedAdjustState, 'fart') : '';
   const manAdjS = !!manAdjTextS;
-  const dispSpd = hasTgtS && !manAdjS ? T.targetSpeedKmh : spd;
+  const dispSpd = hasTgtS ? T.targetSpeedKmh : spd;
   const adjS =
     !manAdjS &&
     hasTgtS &&
@@ -2988,7 +2992,7 @@ function updRun(force) {
   setText(
     'r-fsub',
     manAdjS
-      ? manAdjTextS
+      ? manAdjTextS + (isFiniteNumber(spd) && Math.abs(dispSpd - spd) > 0.3 ? ' · Målt ' + formatSpeed(spd) : '')
       : adjS
         ? 'Målt ' + formatSpeed(spd) + ' ' + speedUnitLabel()
         : !rSpdDisp.autoKmh && isFiniteNumber(dispSpd) && dispSpd >= 0.5 && !paused

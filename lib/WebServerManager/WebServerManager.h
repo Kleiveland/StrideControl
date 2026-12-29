@@ -15,6 +15,8 @@ const char* resetReasonToString(esp_reset_reason_t reason);
 esp_reset_reason_t getBootResetReason();
 int getBootResetCode();
 const char* getBootResetReasonName();
+void updatePanicBreadcrumb(uint32_t uptimeSec, uint32_t freeHeap, uint32_t maxAllocHeap,
+                           uint8_t csafeState, uint8_t sessionState, const char* tag);
 
 #if defined(STRIDECONTROL_TESTBENCH)
 class TestbenchControlRuntime;

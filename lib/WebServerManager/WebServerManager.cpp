@@ -23,8 +23,23 @@
 #endif
 
 #include <rom/rtc.h>
+#include <esp_heap_caps.h>
 
 namespace stridecontrol {
+
+struct PanicBreadcrumb {
+    uint32_t magic;
+    uint32_t uptimeSec;
+    uint32_t freeHeap;
+    uint32_t maxAllocHeap;
+    uint8_t csafeState;
+    uint8_t sessionState;
+    char tag[24];
+};
+static constexpr uint32_t kPanicBreadcrumbMagic = 0x54363130UL; // "T610"
+static RTC_NOINIT_ATTR PanicBreadcrumb s_rtcBreadcrumb;
+static PanicBreadcrumb s_prevBootBreadcrumb{};
+static bool s_prevBootBreadcrumbValid = false;
 
 static esp_reset_reason_t s_bootResetReason = ESP_RST_UNKNOWN;
 static int s_bootResetCode = 0;
@@ -34,6 +49,12 @@ static bool s_bootResetReasonCaptured = false;
 static void captureBootResetReason() {
     if (s_bootResetReasonCaptured) return;
     s_bootResetReasonCaptured = true;
+
+    if (s_rtcBreadcrumb.magic == kPanicBreadcrumbMagic) {
+        s_prevBootBreadcrumb = s_rtcBreadcrumb;
+        s_prevBootBreadcrumb.tag[sizeof(s_prevBootBreadcrumb.tag) - 1] = '\0';
+        s_prevBootBreadcrumbValid = true;
+    }
 
     s_bootResetReason = esp_reset_reason();
     s_bootResetCode = static_cast<int>(s_bootResetReason);
@@ -103,6 +124,23 @@ int getBootResetCode() {
 const char* getBootResetReasonName() {
     captureBootResetReason();
     return s_bootResetReasonName;
+}
+
+void updatePanicBreadcrumb(uint32_t uptimeSec, uint32_t freeHeap, uint32_t maxAllocHeap,
+                           uint8_t csafeState, uint8_t sessionState, const char* tag) {
+    captureBootResetReason();
+    s_rtcBreadcrumb.magic = kPanicBreadcrumbMagic;
+    s_rtcBreadcrumb.uptimeSec = uptimeSec;
+    s_rtcBreadcrumb.freeHeap = freeHeap;
+    s_rtcBreadcrumb.maxAllocHeap = maxAllocHeap;
+    s_rtcBreadcrumb.csafeState = csafeState;
+    s_rtcBreadcrumb.sessionState = sessionState;
+    if (tag) {
+        strncpy(s_rtcBreadcrumb.tag, tag, sizeof(s_rtcBreadcrumb.tag) - 1);
+        s_rtcBreadcrumb.tag[sizeof(s_rtcBreadcrumb.tag) - 1] = '\0';
+    } else {
+        s_rtcBreadcrumb.tag[0] = '\0';
+    }
 }
 
 namespace {
@@ -479,10 +517,20 @@ void WebServerManager::registerRoutes() {
         doc["uptime_s"] = static_cast<uint32_t>(millis() / 1000UL);
         doc["free_heap"] = ESP.getFreeHeap();
         doc["min_free_heap"] = ESP.getMinFreeHeap();
+        doc["max_alloc_heap"] = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
         doc["free_psram"] = ESP.getFreePsram();
         doc["wifi_rssi"] = WiFi.RSSI();
         doc["reset_reason"] = getBootResetReasonName();
         doc["reset_code"] = getBootResetCode();
+        if (s_prevBootBreadcrumbValid) {
+            JsonObject prev = doc["prev_boot"].to<JsonObject>();
+            prev["uptime_s"] = s_prevBootBreadcrumb.uptimeSec;
+            prev["free_heap"] = s_prevBootBreadcrumb.freeHeap;
+            prev["max_alloc_heap"] = s_prevBootBreadcrumb.maxAllocHeap;
+            prev["csafe_state"] = s_prevBootBreadcrumb.csafeState;
+            prev["session_state"] = s_prevBootBreadcrumb.sessionState;
+            prev["tag"] = s_prevBootBreadcrumb.tag;
+        }
 
         TaskHandle_t ctrlTask = xTaskGetHandle("TbControlTask");
         if (!ctrlTask) {

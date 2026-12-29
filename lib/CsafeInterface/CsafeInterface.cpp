@@ -822,7 +822,6 @@ bool CsafeInterface::isReady() const {
 
 bool CsafeInterface::sendShortCommand(uint8_t cmd) {
   if (impl_ == nullptr || impl_->opMutex == nullptr) return false;
-  if (cmd == kForbiddenAA || cmd == kForbiddenA5 || cmd == kForbidden9C) return false;
   MutexLock lock(impl_->opMutex, pdMS_TO_TICKS(200));
   if (!lock.isLocked() || !impl_->initialized || impl_->config.serial == nullptr) return false;
   const uint8_t frame[4] = {kFrameStart, cmd, cmd, kFrameEnd};
