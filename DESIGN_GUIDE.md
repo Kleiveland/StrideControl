@@ -141,7 +141,7 @@ During injection, the ESP32 isolates the physical keypad return sources (`MUTE` 
 ### 3.1 Speed Sensor (`SpeedSensor`)
 
 * **Signal:** Pin 7 ($11.4\text{ V}$ idle), $\approx 1.0\text{ Hz}$ at 1 km/h, $8.97\text{ Hz}$ at 10 km/h, $22.3\text{ Hz}$ at 25 km/h. Initial conversion: $\text{km/h} = \text{Hz} \times 1.1148 \times 1.03231$ (external reference `sensorCalibrationFactor = 1.03231`).
-* **Filtering:** `FALLING` ISR with `glitchRejectUs = 300` ($\mu\text{s}$), `pulseLockoutUs = 2000` ($\mu\text{s}$), and `elapsed < lastPulseIntervalUs / 4` to reject T610 partner/bounce edges. A 3-sample rolling median smooths display speed without affecting pulse-counted distance.
+* **Filtering:** `FALLING` ISR with `glitchRejectUs = 300` ($\mu\text{s}$), `pulseLockoutUs = 33000` ($\mu\text{s}$, $\approx 34.8\text{ km/h}$ physical ceiling), and `elapsed < refIntervalUs / 2` to reject T610 partner/bounce/mid-period noise edges. A 3-sample rolling median smooths display speed without affecting pulse-counted distance.
 * **Thresholds:** Effective zero epsilon $0.01\text{ km/h}$; belt-moving threshold $0.5\text{ km/h}$. Missing pulse timeout forces speed to zero; `RUNNING` with no pulses for $> 2\text{ s}$ logs a mismatch fault.
 
 ### 3.2 Incline Sensor (`InclineSensor`)
@@ -235,7 +235,7 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
 | `POST /api/v1/control/workout/finalize` | — | Finalizes session and triggers summary. |
 | `POST /api/v1/settings/workout` | `{"userId": <u8>, "workout": {...}}` | Create/update (max 4 KB). `409` if 16-workout limit reached. |
 | `POST /api/v1/settings/workout/delete` | `{"userId": <u8>, "workoutId": <u16>}` | Atomic delete. `409` if session is `Running`. |
-| `GET /api/v1/history?userId=<u8>` | Optional `&id=<entryId>` | Summary list (omits `laps`/`samples`) or full entry (`404` if missing). |
+| `GET /api/v1/history?userId=<u8>` | Optional `&id=<entryId>` | Summary list (omits `laps`/`samples`) or full entry (`404` if missing). **Full backups must fetch each entry with `&id=<entryId>`.** |
 | `POST /api/v1/history` | `{"userId": <u8>, "entry": {...}}` | Max **8192 B**, non-empty `entry.id` (deduplicated), retains **5 newest** by `startedAt` desc. `409` if `Running`. |
 
 ### 6.3 Settings, Workout & Text Editor Rules
@@ -246,11 +246,31 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
 * **Per-Step Progression:** `WorkoutStep` supports `speedProgressionPerRepKmh` on `WORK` steps ($-2.0$ to $+2.0\text{ km/h}$).
 * **Text Editor (`index.html`):** Supports Norwegian/English step names (`Oppvarming`, `Drag`, `Hvile`, `Nedjogg`), durations (`20s`, `2min30s`, `1h`, `800m`, `1km`), speed (`4:20/km` or `13,8km/t`), incline (`2%`), and progression (`+0,1km/t`). A `4x` line starts a repeating group; a blank line closes it.
 
+### 6.4 Visual Palette, Branding, Share Card & FIT Export
+
+* **Unified Zone Palette (`index.html` & `tablet.html`):**
+  * Warmup (`w`): `#FF9F0A` (orange, `--dw`)
+  * Work / Drag (`d`): `#EF3340` (red, `--dd` / `--red`)
+  * Rest / Pause / Transport (`r`): `#57C466` (green, `--dr`)
+  * Cooldown (`c`) & manual speed curve/area: `#32ADE6` (blue, `--dc`)
+  * Heart rate curve & marker (`■ Puls (bpm)`): `#FFFFFF`
+* **Logo & Branding:** `/sportsmaster.png` (`1139×124 px`, `18.9 KB`) is used across `index.html` (mobile header with `filter: brightness(0)`, share card) and `tablet.html` (summary canvas). **`StrideControl` must never appear** on exported Strava cards or FIT metadata (always `Sportsmaster T610`).
+* **Strava Share Card (`histImage()`, `1080×1350` PNG):**
+  * Dark flat `#0B0B0D` canvas with centered white `sportsmaster.png` logo (`480×52 px`) at bottom; no workout title/date/top logo.
+  * Left speed axis starts at `0 km/t` (step `4`); right HR axis uses the same dynamic `20`-bpm scale as `renderHistDetail()` (`hrLo`–`hrHi`, `+26 bpm` headroom), distributed evenly from baseline to top gridline.
+  * X-axis timestamps measure actual label widths (`≥ 24 px` gap) to prevent overlap; when a cooldown block exists, show its start timestamp and omit the end timestamp (keep the end timestamp on manual runs and workouts without cooldown).
+  * Short intervals (`≥ 15` drags, single block) show a 3-column progression row aligned left (`64`), center (`540`), right (`1016`) with average speed and HR (`X bpm`, no `ca.` prefix).
+  * Sharing uses Web Share API (`navigator.canShare({ files: [file] })` → `await navigator.share({ files: [file], title })`, ignoring `AbortError`) and falls back directly to `<a download>` + `URL.createObjectURL(blob)` (cleaned up via `URL.revokeObjectURL`) over HTTP / desktop.
+* **FIT 2.0 Export (`histExportFit()`, `index.html`):** Self-contained 1 Hz binary `.fit` generator (`sportsmaster-t610-YYYY-MM-DD.fit`, `sport = 1`, `sub_sport = 1`) including `grade` (field `9`), `step_length` (field `85`), `avg_step_length` (lap `120`, session `134`), `lap_trigger` (field `24`), `workout` (msg `26`), and `device_info` (msg `23`, `product_name = "Sportsmaster T610"`).
+
 ---
 
 ## 7. TODO / Pending Physical Validation
 
 * **T610 `14.4%` E6 / Pulse Count Observation:** Physical keypad step to `15%` stopped with `E6` at `14.4%` (cleared by power-cycle homing). Also observed `movementPulseCount = 3449 / 3273 / 3056` across `0→5→10→14.4%` with high `rejectedPulseCount` while belt was `IN_USE`.
+
+> **Completed (2026-12-29):**
+> * **High-Speed Pulse Spike Fix (`SpeedSensor`):** Raised `pulseLockoutUs` from `2000 µs` to `33000 µs` (`~34.8 km/h` physical ceiling) and tightened dynamic lockout from `refIntervalUs / 4` to `refIntervalUs / 2`. Live physical test up to `25.0 km/h` verified `session.maxSpeedKmh = 25.50 km/h` (down from `49.04 km/h`), zero double-pulse spikes (`accepted=1782`, `rejectedLockout=1918`).
 
 > **Completed (2026-12-27):**
 > * **IMU vs. Physical Incline (`InclineVerifier`):** Physically validated on T610: `0.0%` (`-0.001°`), `5.0%` (`+3.084°` vs `2.862°`, `+0.221°`), `10.0%` (`+5.923°` vs `5.711°`, `+0.212°`), `14.4%` (`+8.408°` vs `8.194°`, `+0.214°`), and `15.0%` (`+8.565°` vs `8.531°`, `+0.034°`, no `E6`). `InclineVerifierConfig` thresholds (`0.35°` / `0.90°`) confirmed.

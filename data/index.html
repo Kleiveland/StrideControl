@@ -3005,11 +3005,16 @@ function histExportFit() {
       const b = srcIdx + 1 < srcPts.length ? srcPts[srcIdx + 1] : null;
       if (b && b.t > a.t && t >= a.t && t <= b.t) {
         const f = (t - a.t) / (b.t - a.t);
-        v = a.v + (b.v - a.v) * f;
+        const sameLap = b.t < curLap.t1 || curLap === laps[laps.length - 1];
+        v = sameLap ? a.v + (b.v - a.v) * f : a.v;
         hr = a.hr > 0 && b.hr > 0 ? Math.round(a.hr + (b.hr - a.hr) * f) : (a.hr || b.hr);
         d = a.d + (b.d - a.d) * f;
-        inc = a.inc != null && b.inc != null ? a.inc + (b.inc - a.inc) * f : curLap.inc;
-        cad = a.cad > 0 && b.cad > 0 ? Math.round(a.cad + (b.cad - a.cad) * f) : (a.cad || b.cad);
+        inc = sameLap
+          ? (a.inc != null && b.inc != null ? a.inc + (b.inc - a.inc) * f : curLap.inc)
+          : (a.inc != null ? a.inc : curLap.inc);
+        cad = sameLap
+          ? (a.cad > 0 && b.cad > 0 ? Math.round(a.cad + (b.cad - a.cad) * f) : (a.cad || b.cad))
+          : a.cad;
       } else if (t < a.t) {
         v = a.v || curLap.v;
         hr = a.hr;
@@ -3065,25 +3070,34 @@ function histExportFit() {
     }
   }
 
-  // Helper: compute exact stats from a slice of records
-  const sliceStats = (arr) => {
+  // Helper: compute exact stats from a record slice (arr) with optional exact boundary distance/altitude/duration
+  const sliceStats = (arr, optDistM, optDurS, optAscentM) => {
     const d0 = arr.length ? arr[0].d : 0;
     const d1 = arr.length ? arr[arr.length - 1].d : 0;
-    const distM = Math.max(0, d1 - d0);
-    const durS = arr.length >= 2 ? Math.max(1, arr[arr.length - 1].t - arr[0].t) : 1;
+    const distM = optDistM != null ? Math.max(0, optDistM) : Math.max(0, d1 - d0);
+    const durS = optDurS != null ? Math.max(1, optDurS) : (arr.length >= 2 ? Math.max(1, arr[arr.length - 1].t - arr[0].t) : 1);
     const avgSpdMs = distM / durS;
     const maxSpdMs = arr.length ? Math.max.apply(null, arr.map((r) => r.v / 3.6)) : 0;
     const hrs = arr.filter((r) => r.hr > 0).map((r) => r.hr);
     const cads = arr.filter((r) => r.cad > 0).map((r) => r.cad);
     const sls = arr.filter((r) => r.stepLenMm10 !== 0xFFFF).map((r) => r.stepLenMm10);
+    const grs = arr.filter((r) => r.grade100 !== 0x7FFF).map((r) => r.grade100);
+    const ascentM = optAscentM != null
+      ? Math.max(0, Math.min(65534, Math.round(optAscentM)))
+      : (arr.length ? Math.max(0, Math.min(65534, Math.round(arr[arr.length - 1].alt - arr[0].alt))) : 0);
     return {
       distM,
+      ascentM,
       avgSpdMs,
       maxSpdMs: Math.max(avgSpdMs, maxSpdMs),
       avgHr: hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : 0xFF,
       maxHr: hrs.length ? Math.max.apply(null, hrs) : 0xFF,
+      minHr: hrs.length ? Math.min.apply(null, hrs) : 0xFF,
       avgCad: cads.length ? Math.round(cads.reduce((a, b) => a + b, 0) / cads.length) : 0xFF,
+      maxCad: cads.length ? Math.max.apply(null, cads) : 0xFF,
       avgStepLen: sls.length ? Math.round(sls.reduce((a, b) => a + b, 0) / sls.length) : 0xFFFF,
+      avgGrade: grs.length ? Math.max(-32768, Math.min(32766, Math.round(grs.reduce((a, b) => a + b, 0) / grs.length))) : 0x7FFF,
+      maxPosGrade: grs.length ? Math.max(0, Math.min(32766, Math.max.apply(null, grs))) : 0x7FFF,
     };
   };
 
@@ -3149,21 +3163,28 @@ function histExportFit() {
     pushBytes(buf);
   };
 
-  // Field definitions (official FIT SDK message & field numbers)
+  // Field definitions (official Garmin FIT SDK message & field numbers)
   const F_FILE_ID = [[0, 1, T_ENUM], [1, 2, T_U16], [2, 2, T_U16], [4, 4, T_U32], [8, 20, T_STR]];
   const F_DEV_INFO = [[253, 4, T_U32], [0, 1, T_U8], [2, 2, T_U16], [4, 2, T_U16], [27, 20, T_STR]];
   const F_WORKOUT = [[8, 32, T_STR]];
   const F_EVENT = [[253, 4, T_U32], [0, 1, T_ENUM], [1, 1, T_ENUM], [4, 1, T_U8]];
   const F_RECORD = [[253, 4, T_U32], [5, 4, T_U32], [73, 4, T_U32], [78, 4, T_U32], [9, 2, T_S16], [85, 2, T_U16], [3, 1, T_U8], [4, 1, T_U8]];
   const F_LAP = [
+    [254, 2, T_U16], // message_index
     [253, 4, T_U32], [2, 4, T_U32], [7, 4, T_U32], [8, 4, T_U32], [9, 4, T_U32],
-    [110, 4, T_U32], [111, 4, T_U32], [120, 2, T_U16], [15, 1, T_U8], [16, 1, T_U8], [17, 1, T_U8],
+    [21, 2, T_U16],  // total_ascent
+    [110, 4, T_U32], [111, 4, T_U32], [120, 2, T_U16],
+    [45, 2, T_S16], [48, 2, T_S16], // avg_grade, max_pos_grade
+    [15, 1, T_U8], [16, 1, T_U8], [17, 1, T_U8], [18, 1, T_U8], // avg/max HR, avg/max cadence
     [23, 1, T_ENUM], [24, 1, T_ENUM], [25, 1, T_ENUM], [39, 1, T_ENUM],
   ];
   const F_SESSION = [
     [253, 4, T_U32], [2, 4, T_U32], [5, 1, T_ENUM], [6, 1, T_ENUM],
     [7, 4, T_U32], [8, 4, T_U32], [9, 4, T_U32], [22, 2, T_U16],
-    [124, 4, T_U32], [125, 4, T_U32], [134, 2, T_U16], [16, 1, T_U8], [17, 1, T_U8], [18, 1, T_U8],
+    [124, 4, T_U32], [125, 4, T_U32], [134, 2, T_U16],
+    [52, 2, T_S16], [55, 2, T_S16], // avg_grade, max_pos_grade
+    [16, 1, T_U8], [17, 1, T_U8], [64, 1, T_U8], // avg/max/min HR
+    [18, 1, T_U8], [19, 1, T_U8], // avg/max cadence
     [25, 2, T_U16], [26, 2, T_U16], [0, 1, T_ENUM], [1, 1, T_ENUM], [28, 1, T_ENUM],
   ];
   const F_ACTIVITY = [[253, 4, T_U32], [0, 4, T_U32], [1, 2, T_U16], [2, 1, T_ENUM], [3, 1, T_ENUM], [4, 1, T_ENUM]];
@@ -3172,9 +3193,13 @@ function histExportFit() {
   writeDef(0, 0, F_FILE_ID);
   writeData(0, F_FILE_ID, [4, 255, 0, fitStartTs, 'Sportsmaster T610']);
 
-  // 2. device_info (msg 23)
+  // 2. device_info (msg 23) — primary device + optional HR strap if name is stored in entry
   writeDef(1, 23, F_DEV_INFO);
   writeData(1, F_DEV_INFO, [fitStartTs, 0, 255, 0, 'Sportsmaster T610']);
+  const hrDevName = e.hrName || e.hrDeviceName || '';
+  if (hrDevName) {
+    writeData(1, F_DEV_INFO, [fitStartTs, 1, 255, 0, String(hrDevName)]);
+  }
 
   // 3. workout (msg 26) — workout name
   if (e.workoutName) {
@@ -3201,7 +3226,7 @@ function histExportFit() {
     ]);
   });
 
-  // 6. lap (msg 19) — stats computed directly from records[l.t0 .. l.t1]
+  // 6. lap (msg 19) — strictly half-open [t0, t1) for instantaneous metrics (inclusive on last lap)
   writeDef(4, 19, F_LAP);
   const intensityMap = { d: 0, r: 1, w: 2, c: 3 };
   const isDistanceDrag = (l) => {
@@ -3214,22 +3239,33 @@ function histExportFit() {
     return false;
   };
   laps.forEach((l, li) => {
-    const slice = records.slice(l.t0, Math.min(records.length, l.t1 + 1));
-    const st = sliceStats(slice);
+    const isLast = li === laps.length - 1;
+    const iStart = Math.max(0, Math.min(records.length - 1, Math.round(l.t0)));
+    const iEndBoundary = Math.max(iStart, Math.min(records.length - 1, Math.round(l.t1)));
+    const slice = records.filter((r) => (isLast ? (r.t >= l.t0 && r.t <= l.t1) : (r.t >= l.t0 && r.t < l.t1)));
+    const lapDistM = records.length ? Math.max(0, records[iEndBoundary].d - records[iStart].d) : 0;
+    const lapAscentM = records.length ? Math.max(0, records[iEndBoundary].alt - records[iStart].alt) : 0;
+    const st = sliceStats(slice.length ? slice : records.slice(iStart, iStart + 1), lapDistM, l.sec, lapAscentM);
     const ms = Math.round(l.sec * 1000);
-    const trigger = li === laps.length - 1 ? 7 : isDistanceDrag(l) ? 1 : 2;
+    // FIT lap_trigger enum: 1 = time, 2 = distance, 7 = session_end
+    const trigger = isLast ? 7 : isDistanceDrag(l) ? 2 : 1;
     writeData(4, F_LAP, [
+      li, // message_index
       fitStartTs + l.t1,
       fitStartTs + l.t0,
       ms,
       ms,
       Math.round(st.distM * 100),
+      st.ascentM,
       Math.round(st.avgSpdMs * 1000),
       Math.round(st.maxSpdMs * 1000),
       st.avgStepLen,
+      st.avgGrade,
+      st.maxPosGrade,
       st.avgHr,
       st.maxHr,
       st.avgCad,
+      st.maxCad,
       intensityMap[l.k] != null ? intensityMap[l.k] : 0,
       trigger,
       1, // running
@@ -3242,9 +3278,9 @@ function histExportFit() {
   writeData(2, F_EVENT, [fitEndTs, 0, 4, 0]);
 
   // 8. session (msg 18) — stats computed directly from all records
-  const sessStats = sliceStats(records);
-  const totalMs = Math.round(totalSec * 1000);
   const totalAscent = Math.max(0, Math.min(65534, Math.round(records.length ? records[records.length - 1].alt : 0)));
+  const sessStats = sliceStats(records, null, totalSec, totalAscent);
+  const totalMs = Math.round(totalSec * 1000);
   writeDef(5, 18, F_SESSION);
   writeData(5, F_SESSION, [
     fitEndTs,
@@ -3254,13 +3290,17 @@ function histExportFit() {
     totalMs,
     totalMs,
     Math.round(sessStats.distM * 100),
-    totalAscent,
+    sessStats.ascentM,
     Math.round(sessStats.avgSpdMs * 1000),
     Math.round(sessStats.maxSpdMs * 1000),
     sessStats.avgStepLen,
+    sessStats.avgGrade,
+    sessStats.maxPosGrade,
     sessStats.avgHr,
     sessStats.maxHr,
+    sessStats.minHr,
     sessStats.avgCad,
+    sessStats.maxCad,
     0,
     laps.length,
     9, // session event

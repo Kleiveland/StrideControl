@@ -7,7 +7,7 @@ struct SpeedSensorConfig {
   gpio_num_t inputPin = GPIO_NUM_46;
   bool useInternalPullup = false;
   uint32_t glitchRejectUs = 300;
-  uint32_t pulseLockoutUs = 2000;
+  uint32_t pulseLockoutUs = 33000;
   uint32_t pulseTimeoutMs = 2000;
   float kmhPerHz = 1.1148f;
   float calibrationFactor = 1.03231f;

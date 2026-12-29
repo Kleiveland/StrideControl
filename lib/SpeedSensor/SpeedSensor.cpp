@@ -100,9 +100,9 @@ struct SpeedSensor::Impl {
         const uint32_t refIntervalUs = (isrData.intervalHistoryCount >= 3U)
                                            ? isrData.filteredIntervalUs()
                                            : isrData.lastPulseIntervalUs;
-        if (isrData.hasValidInterval && refIntervalUs > 0U && elapsed < (refIntervalUs / 4U)) {
-          // Suppress asymmetric double-pulse / slow PC817 edge bounce within the same revolution
-          // without ever dropping a real revolution pulse.
+        if (isrData.hasValidInterval && refIntervalUs > 0U && elapsed < (refIntervalUs / 2U)) {
+          // Suppress asymmetric double-pulse / mid-period noise edge within the same revolution
+          // without ever dropping a real revolution pulse (belt inertia prevents 2x speed jump in 1 rev).
           isrData.rejectedLockoutCount++;
         } else {
           isrData.lastPulseIntervalUs = elapsed;
