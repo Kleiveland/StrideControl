@@ -77,10 +77,10 @@ struct HoldAxisCalibration {
  * @brief Persistent hold-button calibration for Speed +/- and Incline +/-.
  */
 struct HoldCalibrationConfig {
-    HoldAxisCalibration speedUp     = HoldAxisCalibration(1100, 112); // Verified T610 defaults
-    HoldAxisCalibration speedDown   = HoldAxisCalibration(1100, 112); // Verified T610 defaults
-    HoldAxisCalibration inclineUp   = HoldAxisCalibration(500,  200); // Default until 3-step calibrated
-    HoldAxisCalibration inclineDown = HoldAxisCalibration(500,  200); // Default until 3-step calibrated
+    HoldAxisCalibration speedUp     = HoldAxisCalibration(1100, 112); // Verified T610 defaults (7 holds)
+    HoldAxisCalibration speedDown   = HoldAxisCalibration(1100, 113); // Verified T610 defaults (3 holds)
+    HoldAxisCalibration inclineUp   = HoldAxisCalibration(1038, 112); // Verified T610 defaults (3 holds)
+    HoldAxisCalibration inclineDown = HoldAxisCalibration(1100, 113); // Verified T610 defaults (3 holds)
     bool calibrated = false;
 };
 
