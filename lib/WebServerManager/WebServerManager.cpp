@@ -3167,10 +3167,16 @@ void WebServerManager::registerRoutes() {
             request->send(400, "application/json", "{\"error\":\"missing_body\"}");
             return;
         }
-        String* body = static_cast<String*>(request->_tempObject);
+        auto* buffer = static_cast<HttpBodyBuffer*>(request->_tempObject);
+        if (buffer->received != buffer->capacity) {
+            free(buffer);
+            request->_tempObject = nullptr;
+            request->send(400, "application/json", "{\"error\":\"incomplete_body\"}");
+            return;
+        }
         JsonDocument doc;
-        const DeserializationError err = deserializeJson(doc, *body);
-        delete body;
+        const DeserializationError err = deserializeJson(doc, buffer->data(), buffer->received);
+        free(buffer);
         request->_tempObject = nullptr;
         if (err) {
             request->send(400, "application/json", "{\"error\":\"invalid_json\"}");
