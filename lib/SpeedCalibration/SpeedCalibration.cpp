@@ -8,8 +8,25 @@ bool SpeedCalibration::setConfiguration(const SpeedConfig& config) {
     if (!validateCandidate(config)) {
         return false;
     }
+#if defined(ARDUINO_ARCH_ESP32) || defined(ESP_PLATFORM)
+    portENTER_CRITICAL(&mux_);
+#endif
     config_ = config;
+#if defined(ARDUINO_ARCH_ESP32) || defined(ESP_PLATFORM)
+    portEXIT_CRITICAL(&mux_);
+#endif
     return true;
+}
+
+SpeedConfig SpeedCalibration::getConfiguration() const {
+#if defined(ARDUINO_ARCH_ESP32) || defined(ESP_PLATFORM)
+    portENTER_CRITICAL(&mux_);
+    const SpeedConfig snap = config_;
+    portEXIT_CRITICAL(&mux_);
+    return snap;
+#else
+    return config_;
+#endif
 }
 
 SpeedCalibrationResult SpeedCalibration::calculateCommand(float desiredPhysicalSpeedKmh) const {
@@ -28,8 +45,10 @@ SpeedCalibrationResult SpeedCalibration::calculateCommand(float desiredPhysicalS
         return {desiredPhysicalSpeedKmh, 0.8f, SpeedCalibrationResultStatus::ClampedLow};
     }
 
+    const SpeedConfig cfg = getConfiguration();
+
     // 4. Uncalibrated Mode: Identity Fallback
-    if (!config_.commandMapValid || config_.pointCount < 2) {
+    if (!cfg.commandMapValid || cfg.pointCount < 2) {
         if (desiredPhysicalSpeedKmh > 25.0f) {
             return {desiredPhysicalSpeedKmh, 25.0f, SpeedCalibrationResultStatus::ClampedHigh};
         }
@@ -37,9 +56,9 @@ SpeedCalibrationResult SpeedCalibration::calculateCommand(float desiredPhysicalS
     }
 
     // 5. Calibrated Mode
-    const size_t count = config_.pointCount;
-    const float x0 = config_.points[0].measuredPhysicalSpeedKmh;
-    const float xLast = config_.points[count - 1].measuredPhysicalSpeedKmh;
+    const size_t count = cfg.pointCount;
+    const float x0 = cfg.points[0].measuredPhysicalSpeedKmh;
+    const float xLast = cfg.points[count - 1].measuredPhysicalSpeedKmh;
 
     // Case A: Below lowest calibrated point (desired < X_0) -> Identity clamped to [0.8, 25.0]
     if (desiredPhysicalSpeedKmh < x0) {
@@ -49,18 +68,18 @@ SpeedCalibrationResult SpeedCalibration::calculateCommand(float desiredPhysicalS
 
     // Case B: Above highest calibrated point (desired > X_{N-1}) -> Held at highest command
     if (desiredPhysicalSpeedKmh > xLast) {
-        const float cmd = clamp(config_.points[count - 1].treadmillCommandKmh, 0.8f, 25.0f);
+        const float cmd = clamp(cfg.points[count - 1].treadmillCommandKmh, 0.8f, 25.0f);
         return {desiredPhysicalSpeedKmh, cmd, SpeedCalibrationResultStatus::AboveCalibratedRange};
     }
 
     // Case C: Piecewise linear interpolation within [X_0, X_{N-1}]
     for (size_t i = 0; i < count - 1; ++i) {
-        const float segX0 = config_.points[i].measuredPhysicalSpeedKmh;
-        const float segX1 = config_.points[i + 1].measuredPhysicalSpeedKmh;
+        const float segX0 = cfg.points[i].measuredPhysicalSpeedKmh;
+        const float segX1 = cfg.points[i + 1].measuredPhysicalSpeedKmh;
 
         if (desiredPhysicalSpeedKmh >= segX0 && desiredPhysicalSpeedKmh <= segX1) {
-            const float segY0 = config_.points[i].treadmillCommandKmh;
-            const float segY1 = config_.points[i + 1].treadmillCommandKmh;
+            const float segY0 = cfg.points[i].treadmillCommandKmh;
+            const float segY1 = cfg.points[i + 1].treadmillCommandKmh;
 
             const float y = segY0 + ((segY1 - segY0) / (segX1 - segX0)) * (desiredPhysicalSpeedKmh - segX0);
 
@@ -75,7 +94,7 @@ SpeedCalibrationResult SpeedCalibration::calculateCommand(float desiredPhysicalS
     }
 
     // Safety fallback (should never be reached with monotonic points)
-    const float fallbackCmd = clamp(config_.points[count - 1].treadmillCommandKmh, 0.8f, 25.0f);
+    const float fallbackCmd = clamp(cfg.points[count - 1].treadmillCommandKmh, 0.8f, 25.0f);
     return {desiredPhysicalSpeedKmh, fallbackCmd, SpeedCalibrationResultStatus::AboveCalibratedRange};
 }
 
@@ -84,19 +103,19 @@ float SpeedCalibration::calculateCommandSpeedKmh(float desiredPhysicalSpeedKmh) 
 }
 
 float SpeedCalibration::getMaxAchievableSpeedKmh() const {
-    return config_.maxAchievableSpeedKmh;
+    return getConfiguration().maxAchievableSpeedKmh;
 }
 
 bool SpeedCalibration::isCommandMapValid() const {
-    return config_.commandMapValid;
+    return getConfiguration().commandMapValid;
 }
 
 bool SpeedCalibration::isMaxAchievableSpeedVerified() const {
-    return config_.maxAchievableSpeedVerified;
+    return getConfiguration().maxAchievableSpeedVerified;
 }
 
 uint8_t SpeedCalibration::getPointCount() const {
-    return config_.pointCount;
+    return getConfiguration().pointCount;
 }
 
 static void setValidationError(char* errBuf, size_t errBufLen, const char* msg) {

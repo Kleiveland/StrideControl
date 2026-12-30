@@ -2,6 +2,9 @@
 
 #include <cstdint>
 #include <cstddef>
+#if defined(ARDUINO_ARCH_ESP32) || defined(ESP_PLATFORM)
+#include <freertos/FreeRTOS.h>
+#endif
 #include "../SettingsService/SettingsServiceTypes.h"
 #include "SpeedCalibrationTypes.h"
 
@@ -35,8 +38,8 @@ public:
     // Direct float convenience wrapper (returns calculateCommand().treadmillCommandKmh)
     float calculateCommandSpeedKmh(float desiredPhysicalSpeedKmh) const;
 
-    // Configuration & validation
-    const SpeedConfig& getConfiguration() const { return config_; }
+    // Configuration & validation (returns thread-safe value copy)
+    SpeedConfig getConfiguration() const;
     static bool validateCandidate(const SpeedConfig& config, char* errBuf = nullptr, size_t errBufLen = 0);
 
     // Metadata & queries
@@ -50,6 +53,9 @@ public:
 private:
     static float clamp(float v, float minVal, float maxVal);
 
+#if defined(ARDUINO_ARCH_ESP32) || defined(ESP_PLATFORM)
+    mutable portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
+#endif
     SpeedConfig config_{};
 };
 

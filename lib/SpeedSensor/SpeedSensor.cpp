@@ -11,7 +11,7 @@ struct SpeedSensor::Impl {
   SpeedObservationMode mode = SpeedObservationMode::HardwareInterrupt;
   std::atomic<bool> ready{false};
   portMUX_TYPE isrMux = portMUX_INITIALIZER_UNLOCKED;
-  portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;
+  mutable portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;
 
   struct IsrData {
     uint64_t acceptedPulseCount = 0;
@@ -97,9 +97,12 @@ struct SpeedSensor::Impl {
       } else if (elapsed < config.pulseLockoutUs) {
         isrData.rejectedLockoutCount++;
       } else {
+        // Apply dynamic half-period noise-edge rejection ONLY once the 3-interval median filter
+        // is populated; during startup (intervalHistoryCount < 3) a missed pulse would otherwise
+        // double lastPulseIntervalUs and lock the sensor into a self-reinforcing 0.5x half-speed state.
         const uint32_t refIntervalUs = (isrData.intervalHistoryCount >= 3U)
                                            ? isrData.filteredIntervalUs()
-                                           : isrData.lastPulseIntervalUs;
+                                           : 0U;
         if (isrData.hasValidInterval && refIntervalUs > 0U && elapsed < (refIntervalUs / 2U)) {
           // Suppress asymmetric double-pulse / mid-period noise edge within the same revolution
           // without ever dropping a real revolution pulse (belt inertia prevents 2x speed jump in 1 rev).
@@ -171,11 +174,22 @@ struct SpeedSensor::Impl {
           result.state.speedKmh = 0.0f;
           result.state.status = SpeedSensorStatus::AwaitingInterval;
         } else {
+          // Read calibrationFactor under stateMux to synchronize against async_tcp updates.
+          portENTER_CRITICAL(&stateMux);
+          const float calFactor = config.calibrationFactor;
+          portEXIT_CRITICAL(&stateMux);
+
+          // Age-decay / staleness guard: prevent a sudden belt stop or sensor drop from
+          // publishing a frozen high speedKmh with measurementValid=true for a full 2000 ms.
+          const uint32_t decayStartUs = std::max<uint32_t>(effectiveIntervalUs * 3U, 400000U);
+          const uint32_t staleInvalidUs = std::max<uint32_t>(effectiveIntervalUs * 4U, 500000U);
+          const uint32_t activeIntervalUs = (ageUs > decayStartUs) ? ageUs : effectiveIntervalUs;
+
           result.state.signalPresent = true;
-          result.state.measurementValid = true;
-          result.state.pulseIntervalUs = effectiveIntervalUs;
-          result.state.frequencyHz = 1000000.0f / static_cast<float>(effectiveIntervalUs);
-          result.state.speedKmh = result.state.frequencyHz * config.kmhPerHz * config.calibrationFactor;
+          result.state.measurementValid = (ageUs <= staleInvalidUs);
+          result.state.pulseIntervalUs = activeIntervalUs;
+          result.state.frequencyHz = 1000000.0f / static_cast<float>(activeIntervalUs);
+          result.state.speedKmh = result.state.frequencyHz * config.kmhPerHz * calFactor;
           result.state.status = SpeedSensorStatus::Measuring;
         }
       }

@@ -217,70 +217,37 @@ bool SpeedLearningTracker::evaluateCrossPointConsistency(float measuredKmh, floa
         return false;
     }
 
-    const size_t count = activeConfig_.pointCount;
-    if (!activeConfig_.commandMapValid || count < 2) {
-        // Uncalibrated / single-point fallback: compare against nominal 1:1 factory identity
-        const float cPred = std::max(0.8f, std::min(25.0f, measuredKmh));
-        return std::fabs(commandKmh - cPred) <= config_.crossPointToleranceKmh;
-    }
-
-    const float cPred = predictCommand(activeConfig_, measuredKmh);
-    if (std::fabs(commandKmh - cPred) > config_.crossPointToleranceKmh) {
+    // Compare against immutable factory baseline (1:1 identity) rather than mutable NVS activeConfig_
+    // so a bad prior NVS entry (>0.40 km/h off) can never permanently lock out automatic recovery.
+    const float cFactory = std::max(0.8f, std::min(25.0f, measuredKmh));
+    if (std::fabs(commandKmh - cFactory) > config_.maxBaselineSafetyAbsKmh) {
         return false;
     }
 
-    const float x0 = activeConfig_.points[0].measuredPhysicalSpeedKmh;
-    const float y0 = activeConfig_.points[0].treadmillCommandKmh;
-    const float xLast = activeConfig_.points[count - 1].measuredPhysicalSpeedKmh;
-    const float yLast = activeConfig_.points[count - 1].treadmillCommandKmh;
+    const size_t count = activeConfig_.pointCount;
+    if (!activeConfig_.commandMapValid || count < 2) {
+        return true;
+    }
 
-    // Case 1: Interpolated between X_0 and X_{N-1}
-    if (measuredKmh >= x0 && measuredKmh <= xLast) {
-        for (size_t i = 0; i < count - 1; ++i) {
-            const float segX0 = activeConfig_.points[i].measuredPhysicalSpeedKmh;
-            const float segX1 = activeConfig_.points[i + 1].measuredPhysicalSpeedKmh;
-            if (measuredKmh >= segX0 && measuredKmh <= segX1) {
-                const float segY0 = activeConfig_.points[i].treadmillCommandKmh;
-                const float segY1 = activeConfig_.points[i + 1].treadmillCommandKmh;
-
-                if (measuredKmh - segX0 > 0.05f) {
-                    const float m1 = (commandKmh - segY0) / (measuredKmh - segX0);
-                    if (m1 < 0.75f || m1 > 1.35f) return false;
-                }
-                if (segX1 - measuredKmh > 0.05f) {
-                    const float m2 = (segY1 - commandKmh) / (segX1 - measuredKmh);
-                    if (m2 < 0.75f || m2 > 1.35f) return false;
-                }
-                return true;
+    // Verify local monotonicity / slope sanity against neighboring points outside the merge radius
+    // (skipping any existing point that this candidate itself is updating).
+    const float mergeTol = std::max(config_.hybridMergeAbsKmh, config_.hybridMergePct * measuredKmh);
+    for (size_t i = 0; i < count; ++i) {
+        const float px = activeConfig_.points[i].measuredPhysicalSpeedKmh;
+        const float py = activeConfig_.points[i].treadmillCommandKmh;
+        if (std::fabs(measuredKmh - px) <= mergeTol) {
+            continue;
+        }
+        const float dx = measuredKmh - px;
+        if (std::fabs(dx) > 0.05f) {
+            const float m = (commandKmh - py) / dx;
+            if (m < 0.75f || m > 1.35f) {
+                return false;
             }
         }
     }
 
-    // Case 2: Upper Extrapolation (measuredKmh > X_{N-1})
-    if (measuredKmh > xLast) {
-        const float xPen = activeConfig_.points[count - 2].measuredPhysicalSpeedKmh;
-        const float yPen = activeConfig_.points[count - 2].treadmillCommandKmh;
-        const float segDx = xLast - xPen;
-        if (segDx <= 0.001f) return false;
-
-        const float mUpper = (yLast - yPen) / segDx;
-        if (mUpper < 0.75f || mUpper > 1.35f) return false;
-        return commandKmh > yLast;
-    }
-
-    // Case 3: Lower Extrapolation (measuredKmh < X_0)
-    if (measuredKmh < x0) {
-        const float x1 = activeConfig_.points[1].measuredPhysicalSpeedKmh;
-        const float y1 = activeConfig_.points[1].treadmillCommandKmh;
-        const float segDx = x1 - x0;
-        if (segDx <= 0.001f) return false;
-
-        const float mLower = (y1 - y0) / segDx;
-        if (mLower < 0.75f || mLower > 1.35f) return false;
-        return commandKmh < y0;
-    }
-
-    return false;
+    return true;
 }
 
 
@@ -364,10 +331,13 @@ void SpeedLearningTracker::update(
         }
     }
 
-    // 7. Welford online update
+    // 7. Welford online update (keep commandedSpeedKmh paired as an online mean so mergeTol
+    //    never introduces a systematic offset bias between X and Y)
     cand.sampleCount++;
+    const float invN = 1.0f / static_cast<float>(cand.sampleCount);
+    cand.commandedSpeedKmh += (activeCommandedSpeedKmh - cand.commandedSpeedKmh) * invN;
     const float d1 = filteredSpeed - cand.measuredSpeedMeanKmh;
-    cand.measuredSpeedMeanKmh += d1 / static_cast<float>(cand.sampleCount);
+    cand.measuredSpeedMeanKmh += d1 * invN;
     const float d2 = filteredSpeed - cand.measuredSpeedMeanKmh;
     cand.measuredSpeedM2 += d1 * d2;
     cand.lastObservedMs = nowMs;
@@ -420,9 +390,14 @@ bool SpeedLearningTracker::checkBeltStoppedTrigger(
                 float newCmd = commandedKmh;
 
                 if (matchIdx >= 0) {
+                    const float prevMeas = tempConfig.points[matchIdx].measuredPhysicalSpeedKmh;
                     prevCmd = tempConfig.points[matchIdx].treadmillCommandKmh;
                     const float alpha = computeAdaptiveAlpha(conf, cand.updateCountLifetime);
-                    float delta = alpha * (commandedKmh - prevCmd);
+                    // Compensate for any X offset within mergeTol before computing Y error,
+                    // then blend BOTH X and Y symmetrically at the same alpha.
+                    const float dxMeas = measuredKmh - prevMeas;
+                    const float expectedCmdAtPrevX = commandedKmh - dxMeas;
+                    float delta = alpha * (expectedCmdAtPrevX - prevCmd);
                     delta = std::max(-config_.maxAdaptationStepKmh, std::min(config_.maxAdaptationStepKmh, delta));
 
                     // Dirty flag requirement (item 8): skip if EWMA delta is negligible (no NVS write)
@@ -430,8 +405,9 @@ bool SpeedLearningTracker::checkBeltStoppedTrigger(
                         continue;
                     }
 
-                    newCmd = prevCmd + delta;
-                    tempConfig.points[matchIdx].measuredPhysicalSpeedKmh = measuredKmh;
+                    const float newMeas = prevMeas + alpha * dxMeas;
+                    newCmd = prevCmd + delta + alpha * dxMeas;
+                    tempConfig.points[matchIdx].measuredPhysicalSpeedKmh = newMeas;
                     tempConfig.points[matchIdx].treadmillCommandKmh = newCmd;
                 } else {
                     // New-point insertion case:
