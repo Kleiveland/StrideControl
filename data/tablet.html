@@ -169,7 +169,7 @@ input{font:inherit;color:inherit}
     <div class="bar6" style="margin-bottom:6px"></div>
     <div style="flex:1;min-height:0;display:grid;grid-template-columns:7fr 5fr;gap:56px">
       <div class="rowk m-top-cell" style="border-top:0;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px;padding:12px 0 18px"><div style="display:flex;align-items:baseline;height:24px;line-height:1"><span class="lab">TID</span></div><span class="hero"><b id="m-tid" style="font-size:134px;line-height:0.92">00:00</b></span></div>
-      <div class="rowk m-top-cell" style="border-top:0;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px;padding:12px 0 18px"><div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;height:24px;line-height:1"><span class="lab">FART<i class="pdot p-unknown" id="m-pdot" style="display:none"></i></span><span class="s" id="m-fsub" style="font-size:22px;color:var(--mut);text-align:right"></span></div><span class="hero"><b id="m-fart" class="n" style="font-size:134px;line-height:0.92">–:––</b><i id="m-fu" style="font-size:40px">/km</i></span></div>
+      <div class="rowk m-top-cell" style="border-top:0;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px;padding:12px 0 18px"><div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;height:24px;line-height:1"><span class="lab">FART<i class="pdot p-unknown" id="m-pdot" style="display:none"></i></span><span class="s" id="m-fsub" style="font-size:22px;color:var(--mut);text-align:right"></span></div><span class="hero"><b id="m-fart" class="n" style="font-size:134px;line-height:0.92">0:00</b><i id="m-fu" style="font-size:40px">/km</i></span></div>
     </div>
     <div style="flex:1;min-height:0;display:grid;grid-template-columns:7fr 5fr;gap:56px;border-top:1px solid var(--line)">
       <div style="display:flex;align-items:stretch;min-height:0;min-width:0">
@@ -357,7 +357,7 @@ const formatIntOrDecimal = (n) => (Number.isInteger(n) ? String(n) : formatOneDe
 
 /** Speed in km/h -> pace "m:ss" per km. Returns placeholder when < 3.0 km/h or invalid. */
 function formatPace(kmh) {
-  if (!Number.isFinite(kmh) || kmh < 3.0) return '–:––';
+  if (!Number.isFinite(kmh) || kmh < 3.0) return '0:00';
   const seconds = Math.round(3600 / kmh);
   return Math.floor(seconds / 60) + ':' + pad2(seconds % 60);
 }
@@ -780,6 +780,15 @@ function refreshNumberField(id) {
 
 /** Speed as text in the unit the user prefers: "5:30" (pace) or "10,9" (km/h). */
 const formatSpeed = (kmh) => (state.showPace ? formatPace(kmh) : formatOneDecimal(kmh));
+function formatSpeedWithUnit(kmh) {
+  if (!Number.isFinite(kmh)) return '--';
+  if (state.showPace) {
+    if (kmh < 0.5) return '0:00 /km';
+    if (kmh < 3.0) return formatOneDecimal(kmh) + ' km/t';
+    return formatPace(kmh) + ' /km';
+  }
+  return formatOneDecimal(kmh) + ' km/t';
+}
 
 /** Unit label that goes with formatSpeed. */
 const speedUnitLabel = () => (state.showPace ? '/km' : 'km/t');
@@ -2460,9 +2469,9 @@ function updMan() {
   setText(
     'm-fsub',
     manAdjS
-      ? manAdjTextS + (isFiniteNumber(spd) && Math.abs(dispSpd - spd) > 0.3 ? ' · Målt ' + formatSpeed(spd) : '')
+      ? manAdjTextS + (isFiniteNumber(spd) && Math.abs(dispSpd - spd) > 0.3 ? ' · Målt ' + formatSpeedWithUnit(spd) : '')
       : adjS
-        ? 'Målt ' + formatSpeed(spd) + ' ' + speedUnitLabel()
+        ? 'Målt ' + formatSpeedWithUnit(spd)
         : !mSpdDisp.autoKmh && isFiniteNumber(dispSpd) && dispSpd >= 0.5 && !ready
           ? formatSpeedAlternate(dispSpd)
           : ''
@@ -2954,7 +2963,7 @@ function updRun(force) {
       up = tgt >= (spd || 0);
     setText('r-nl', up ? 'ØKER TIL' : 'SENKER TIL');
     setText('r-nn', ROLE[next.k === 'd' ? 'WORK' : next.k === 'r' ? 'REST' : 'COOLDOWN'][0]);
-    setText('r-nv1', formatSpeed(spd || 0) + ' til ' + formatSpeed(tgt));
+    setText('r-nv1', formatSpeedWithUnit(spd || 0) + ' til ' + formatSpeedWithUnit(tgt));
     setText('r-nu1', speedUnitLabel());
     setText(
       'r-nv2',
@@ -3032,9 +3041,9 @@ function updRun(force) {
   setText(
     'r-fsub',
     manAdjS
-      ? manAdjTextS + (isFiniteNumber(spd) && Math.abs(dispSpd - spd) > 0.3 ? ' · Målt ' + formatSpeed(spd) : '')
+      ? manAdjTextS + (isFiniteNumber(spd) && Math.abs(dispSpd - spd) > 0.3 ? ' · Målt ' + formatSpeedWithUnit(spd) : '')
       : adjS
-        ? 'Målt ' + formatSpeed(spd) + ' ' + speedUnitLabel()
+        ? 'Målt ' + formatSpeedWithUnit(spd)
         : !rSpdDisp.autoKmh && isFiniteNumber(dispSpd) && dispSpd >= 0.5 && !paused
           ? formatSpeedAlternate(dispSpd)
           : ''
