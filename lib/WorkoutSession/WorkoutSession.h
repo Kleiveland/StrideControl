@@ -162,6 +162,7 @@ private:
     static constexpr float kInclineMsPerPct = 3233.0f; // (49000+48000)/2/15, from DESIGN_GUIDE.md's measured full-range incline travel
 
     uint32_t estimateSpeedRampMs(float fromKmh, float toKmh) const;
+    void restoreNaturalPreFireTarget();
 
     uint32_t actualStepDurationsMs_[MAX_EXPANDED_WORKOUT_STEPS] = {};
     bool hasPriorStep_ = false; // False only before the very first step of a fresh session

@@ -491,6 +491,9 @@ void WorkoutSession::startStep(uint8_t stepIndex, uint32_t nowMs, double current
         snapshot_.appliedWorkSpeedShiftKmh = 0.0f;
     }
     preFireSent_ = false;
+    awaitingRestartSpeed_ = false;
+    snapshot_.awaitingRestartSpeed = false;
+    restartSpeedWaitStartMs_ = 0;
     snapshot_.rampPreFireActive = false;
     snapshot_.rampPreFireTargetStepIndex = UINT8_MAX;
     snapshot_.rampPreFireSpeedChanging = false;
@@ -499,22 +502,7 @@ void WorkoutSession::startStep(uint8_t stepIndex, uint32_t nowMs, double current
     userSkipActive_ = false;
     savedTargetDurationMs_ = 0;
     preFireLeadMs_ = 0;
-    if ((workout_->steps[stepIndex].role == StepRole::REST ||
-         workout_->steps[stepIndex].role == StepRole::WARMUP) &&
-        stepIndex + 1 < workout_->totalSteps &&
-        workout_->steps[stepIndex + 1].role == StepRole::WORK) {
-        preFireTargetStepIndex_ = stepIndex + 1;
-        const ExpandedStep& nextStep = workout_->steps[stepIndex + 1];
-        snapshot_.rampPreFireSpeedChanging = (nextStep.speedMode == SpeedMode::FIXED &&
-            std::abs(nextStep.targetSpeedKmh - workout_->steps[stepIndex].targetSpeedKmh) > 0.05f);
-        snapshot_.rampPreFireInclineChanging = (nextStep.setIncline &&
-            nextStep.targetInclinePct != workout_->steps[stepIndex].targetInclinePct);
-    } else {
-        preFireTargetStepIndex_ = UINT8_MAX;
-        snapshot_.rampPreFireSpeedChanging = false;
-        snapshot_.rampPreFireInclineChanging = false;
-    }
-    snapshot_.rampPreFireTargetStepIndex = preFireTargetStepIndex_;
+    restoreNaturalPreFireTarget();
     snapshot_.currentRole = workout_->steps[stepIndex].role;
     snapshot_.currentRep = workout_->steps[stepIndex].repNumber;
     snapshot_.totalRepsInGroup = workout_->steps[stepIndex].totalRepsInGroup;
@@ -814,6 +802,26 @@ void WorkoutSession::reportStepInclineAdjustment(float actualInclinePct) {
     snapshot_.targetInclinePct = rounded;
 }
 
+void WorkoutSession::restoreNaturalPreFireTarget() {
+    if (workout_ != nullptr &&
+        (snapshot_.currentStep.role == StepRole::REST ||
+         snapshot_.currentStep.role == StepRole::WARMUP) &&
+        snapshot_.currentStepIndex + 1 < workout_->totalSteps &&
+        workout_->steps[snapshot_.currentStepIndex + 1].role == StepRole::WORK) {
+        preFireTargetStepIndex_ = snapshot_.currentStepIndex + 1;
+        const ExpandedStep& nextStep = workout_->steps[preFireTargetStepIndex_];
+        snapshot_.rampPreFireSpeedChanging = (nextStep.speedMode == SpeedMode::FIXED &&
+            std::abs(nextStep.targetSpeedKmh - snapshot_.currentStep.targetSpeedKmh) > 0.05f);
+        snapshot_.rampPreFireInclineChanging = (nextStep.setIncline &&
+            nextStep.targetInclinePct != snapshot_.currentStep.targetInclinePct);
+    } else {
+        preFireTargetStepIndex_ = UINT8_MAX;
+        snapshot_.rampPreFireSpeedChanging = false;
+        snapshot_.rampPreFireInclineChanging = false;
+    }
+    snapshot_.rampPreFireTargetStepIndex = preFireTargetStepIndex_;
+}
+
 void WorkoutSession::acceptSpeedAdjustmentShift() {
     if (!snapshot_.speedAdjustmentPromptActive) {
         return;
@@ -823,6 +831,15 @@ void WorkoutSession::acceptSpeedAdjustmentShift() {
     snapshot_.speedAdjustmentPromptActive = false;
     pendingShiftPrompt_ = false;
     netWorkSpeedDeltaKmh_ = 0.0f;
+
+    // If pre-fire for the upcoming WORK step has already been emitted, re-emit with the
+    // newly shifted target speed so Arrival Gate does not stall waiting for the shifted speed.
+    if (preFireSent_ && workout_ != nullptr &&
+        preFireTargetStepIndex_ != UINT8_MAX &&
+        preFireTargetStepIndex_ < workout_->totalSteps &&
+        workout_->steps[preFireTargetStepIndex_].role == StepRole::WORK) {
+        emitStepCommandIntent(workout_->steps[preFireTargetStepIndex_], true);
+    }
 }
 
 void WorkoutSession::rejectSpeedAdjustmentShift() {
@@ -848,14 +865,21 @@ void WorkoutSession::update(
 
     // Check continuation-window timeout (uint32_t wraparound-safe)
     if (snapshot_.continuationWindowActive) {
-        const uint32_t elapsedMs = static_cast<uint32_t>(nowMs - continuationWindowStartedMs_);
-        if (elapsedMs >= config_.continuationWindowDurationMs) {
-            snapshot_.continuationWindowActive = false;
-            snapshot_.continuationWindowRemainingMs = 0;
-            finalizeSession(nowMs);
-            return;
+        if (isEmergencyStopped_) {
+            // Freeze continuation window while E-Stop is engaged so the session
+            // cannot auto-finalize while the user is recovering from an E-Stop.
+            const uint32_t remaining = std::min(snapshot_.continuationWindowRemainingMs, config_.continuationWindowDurationMs);
+            continuationWindowStartedMs_ = nowMs - (config_.continuationWindowDurationMs - remaining);
         } else {
-            snapshot_.continuationWindowRemainingMs = config_.continuationWindowDurationMs - elapsedMs;
+            const uint32_t elapsedMs = static_cast<uint32_t>(nowMs - continuationWindowStartedMs_);
+            if (elapsedMs >= config_.continuationWindowDurationMs) {
+                snapshot_.continuationWindowActive = false;
+                snapshot_.continuationWindowRemainingMs = 0;
+                finalizeSession(nowMs);
+                return;
+            } else {
+                snapshot_.continuationWindowRemainingMs = config_.continuationWindowDurationMs - elapsedMs;
+            }
         }
     }
 
@@ -1261,15 +1285,12 @@ bool WorkoutSession::suspend(uint32_t nowMs) {
         }
         userSkipActive_ = false;
         savedTargetDurationMs_ = 0;
-        preFireTargetStepIndex_ = UINT8_MAX;
-        snapshot_.rampPreFireTargetStepIndex = UINT8_MAX;
     }
     preFireSent_ = false;
     preFireLeadMs_ = 0;
     snapshot_.rampPreFireActive = false;
-    snapshot_.rampPreFireSpeedChanging = false;
-    snapshot_.rampPreFireInclineChanging = false;
     snapshot_.rampCancelable = false;
+    restoreNaturalPreFireTarget();
     beltHasStoppedSinceSuspend_ = false;
     csafeLeftInUseSinceSuspend_ = false;
     beltSeenMovingSinceStart_ = false;
@@ -1318,7 +1339,8 @@ bool WorkoutSession::resume(uint32_t nowMs) {
         }
     }
 
-    if (!awaitingRestartSpeed_ && snapshot_.currentStep.role == StepRole::WORK && effTarget >= 2.0f) {
+    if (!awaitingRestartSpeed_ && workout_ != &freeRunWorkout_ &&
+        snapshot_.currentStep.role == StepRole::WORK && effTarget >= 2.0f) {
         // On 1x Stop pause (where awaitingRestartSpeed_ is not holding stepElapsedMs_),
         // extend this drag's target duration by the estimated ramp time from a stopped belt
         // so the pause doesn't shorten full-pace running time. Skip when awaitingRestartSpeed_
@@ -1340,7 +1362,8 @@ bool WorkoutSession::resume(uint32_t nowMs) {
 
 bool WorkoutSession::cutDrag(uint32_t nowMs) {
     if (!initialized_ || !snapshot_.active || snapshot_.state != WorkoutSessionState::Running ||
-        snapshot_.currentStep.role != StepRole::WORK || workout_ == nullptr) {
+        snapshot_.currentStep.role != StepRole::WORK || workout_ == nullptr ||
+        workout_ == &freeRunWorkout_) {
         return false;
     }
 
@@ -1352,9 +1375,12 @@ bool WorkoutSession::cutDrag(uint32_t nowMs) {
     savedTargetDurationMs_ = 0;
     snapshot_.rampCancelable = false;
 
-    // Advance to the next REST (Hvile) step, or next valid step if no REST exists
+    // Advance to the next REST (Hvile) step within the same segment, or immediate next step
     uint8_t targetStepIndex = snapshot_.currentStepIndex + 1;
     for (uint8_t i = snapshot_.currentStepIndex + 1; i < workout_->totalSteps; ++i) {
+        if (workout_->steps[i].segmentId != snapshot_.currentStep.segmentId) {
+            break;
+        }
         if (workout_->steps[i].role == StepRole::REST) {
             targetStepIndex = i;
             break;
@@ -1372,7 +1398,8 @@ bool WorkoutSession::cutDrag(uint32_t nowMs) {
 
 bool WorkoutSession::skipToNextDrag(uint32_t nowMs) {
     if (!initialized_ || !snapshot_.active || snapshot_.state != WorkoutSessionState::Running ||
-        snapshot_.currentStep.role == StepRole::WORK || workout_ == nullptr) {
+        snapshot_.currentStep.role == StepRole::WORK || workout_ == nullptr ||
+        workout_ == &freeRunWorkout_ || userSkipActive_) {
         return false;
     }
 
@@ -1391,10 +1418,17 @@ bool WorkoutSession::skipToNextDrag(uint32_t nowMs) {
         return false; // No upcoming drag step to skip to
     }
 
+    // Distance-based steps do not use runtimeStepTargetDurationMs_ / Arrival Gate; advance directly.
+    if (snapshot_.currentStep.durationType == DurationType::METERS) {
+        startStep(targetStepIndex, nowMs, lastRunnerDistanceKm_);
+        return true;
+    }
+
     savedTargetDurationMs_ = runtimeStepTargetDurationMs_;
     userSkipActive_ = true;
 
     preFireTargetStepIndex_ = targetStepIndex;
+    snapshot_.rampPreFireTargetStepIndex = targetStepIndex;
     emitStepCommandIntent(workout_->steps[targetStepIndex], true);
     snapshot_.rampPreFireActive = true;
     preFireSent_ = true;
@@ -1414,16 +1448,13 @@ bool WorkoutSession::cancelRamp() {
     runtimeStepTargetDurationMs_ = savedTargetDurationMs_;
     snapshot_.stepRemainingMs = (savedTargetDurationMs_ > stepElapsedMs_) ? (savedTargetDurationMs_ - stepElapsedMs_) : 0;
 
-    preFireTargetStepIndex_ = UINT8_MAX;
     preFireSent_ = false;
     preFireLeadMs_ = 0;
     snapshot_.rampPreFireActive = false;
-    snapshot_.rampPreFireTargetStepIndex = UINT8_MAX;
-    snapshot_.rampPreFireSpeedChanging = false;
-    snapshot_.rampPreFireInclineChanging = false;
     userSkipActive_ = false;
     savedTargetDurationMs_ = 0;
     snapshot_.rampCancelable = false;
+    restoreNaturalPreFireTarget();
 
     clearPendingCommandIntent();
 
@@ -1456,6 +1487,20 @@ bool WorkoutSession::extendRest(uint32_t extensionSeconds) {
     if (!initialized_ || !snapshot_.active || snapshot_.state != WorkoutSessionState::Running ||
         snapshot_.currentStep.role != StepRole::REST || extensionSeconds == 0) {
         return false;
+    }
+
+    // If a user-initiated skip or automatic pre-fire already sent the next drag's speed,
+    // revert to REST speed so the runner does not spend the extra rest at drag speed.
+    if (userSkipActive_) {
+        cancelRamp();
+    } else if (preFireSent_) {
+        preFireSent_ = false;
+        preFireLeadMs_ = 0;
+        snapshot_.rampPreFireActive = false;
+        clearPendingCommandIntent();
+        if (snapshot_.currentStep.speedMode != SpeedMode::FREE || snapshot_.currentStep.setIncline) {
+            emitStepCommandIntent(snapshot_.currentStep, true);
+        }
     }
 
     runtimeStepTargetDurationMs_ += (extensionSeconds * 1000);
