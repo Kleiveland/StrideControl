@@ -341,6 +341,9 @@ SessionTelemetryInput TestbenchControlRuntime::provideSimulatedSessionTelemetry(
     input.sessionActive = sessSnap.active;
     input.sessionState = sessSnap.state;
     input.currentRole = sessSnap.currentRole;
+    input.totalValidatedDistanceKm = sessSnap.totalValidatedDistanceKm;
+    input.totalElevationMeters = sessSnap.totalElevationMeters;
+    input.totalElapsedTimeMs = sessSnap.totalElapsedTimeMs;
     return input;
 }
 

@@ -31,6 +31,9 @@ struct SessionTelemetryInput {
     bool sessionActive = false;
     WorkoutSessionState sessionState = WorkoutSessionState::Idle;
     StepRole currentRole = StepRole::WARMUP;
+    double totalValidatedDistanceKm = 0.0;
+    double totalElevationMeters = 0.0;
+    uint32_t totalElapsedTimeMs = 0;
 };
 using SessionTelemetryProvider = SessionTelemetryInput (*)(void* context);
 

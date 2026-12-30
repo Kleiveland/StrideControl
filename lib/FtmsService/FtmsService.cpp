@@ -411,14 +411,17 @@ size_t FtmsService::packTreadmillData(const ApplicationSnapshot& snapshot, uint8
     const float exportSpeedKmh = exportSpeedValid ? static_cast<float>(snapshot.runner.runnerSpeedKmh) : 0.0f;
     rawSpeed = saturatingRoundToUint16(exportSpeedKmh * 100.0f);
 
-    // Bit 2: Total Distance (uint24_t, 1 meter)
+    // Bit 2: Total Distance (uint24_t, 1 meter) — session-relative when a workout is active
     bool hasDistance = false;
     uint32_t rawDistanceM = 0;
-    if (snapshot.runner.distanceValid && std::isfinite(snapshot.runner.validatedDistanceKm) && snapshot.runner.validatedDistanceKm >= 0.0) {
+    if (snapshot.sessionActive && std::isfinite(snapshot.sessionValidatedDistanceKm) && snapshot.sessionValidatedDistanceKm >= 0.0) {
         hasDistance = true;
         flags |= (1U << 2);
-        double distMeters = snapshot.runner.validatedDistanceKm * 1000.0;
-        rawDistanceM = saturatingRoundToUint24(distMeters);
+        rawDistanceM = saturatingRoundToUint24(snapshot.sessionValidatedDistanceKm * 1000.0);
+    } else if (snapshot.runner.distanceValid && std::isfinite(snapshot.runner.validatedDistanceKm) && snapshot.runner.validatedDistanceKm >= 0.0) {
+        hasDistance = true;
+        flags |= (1U << 2);
+        rawDistanceM = 0;
     }
 
     // Bit 3: Inclination & Ramp Angle
@@ -436,6 +439,16 @@ size_t FtmsService::packTreadmillData(const ApplicationSnapshot& snapshot, uint8
         rawRampAngle = saturatingRoundToInt16(angleDeg * 10.0f, -750.0f, 750.0f);
     }
 
+    // Bit 4: Elevation Gain (uint16_t positive + uint16_t negative, 0.1 meter resolution)
+    bool hasElevationGain = false;
+    uint16_t rawPosElevGain = 0;
+    constexpr uint16_t rawNegElevGain = 0;
+    if (snapshot.sessionActive && std::isfinite(snapshot.sessionElevationMeters) && snapshot.sessionElevationMeters >= 0.0) {
+        hasElevationGain = true;
+        flags |= (1U << 4);
+        rawPosElevGain = saturatingRoundToUint16(static_cast<float>(snapshot.sessionElevationMeters * 10.0));
+    }
+
     // Bit 8: Heart Rate (uint8_t, BPM)
     bool hasHeartRate = false;
     uint8_t rawHeartRate = 0;
@@ -445,7 +458,18 @@ size_t FtmsService::packTreadmillData(const ApplicationSnapshot& snapshot, uint8
         rawHeartRate = snapshot.heartRate.heartRateBpm;
     }
 
-    size_t requiredLen = 4 + (hasDistance ? 3 : 0) + (hasIncline ? 4 : 0) + (hasHeartRate ? 1 : 0);
+    // Bit 10: Elapsed Time (uint16_t, 1 second resolution)
+    bool hasElapsedTime = false;
+    uint16_t rawElapsedSec = 0;
+    if (snapshot.sessionActive) {
+        hasElapsedTime = true;
+        flags |= (1U << 10);
+        const uint32_t sec = snapshot.sessionElapsedTimeMs / 1000U;
+        rawElapsedSec = (sec > 65535U) ? 65535U : static_cast<uint16_t>(sec);
+    }
+
+    size_t requiredLen = 4 + (hasDistance ? 3 : 0) + (hasIncline ? 4 : 0) +
+                         (hasElevationGain ? 4 : 0) + (hasHeartRate ? 1 : 0) + (hasElapsedTime ? 2 : 0);
     if (maxLen < requiredLen) {
         return 0;
     }
@@ -474,9 +498,23 @@ size_t FtmsService::packTreadmillData(const ApplicationSnapshot& snapshot, uint8
         outPayload[cursor++] = static_cast<uint8_t>((rawRampAngle >> 8) & 0xFF);
     }
 
+    // Positive Elevation Gain (2 bytes) & Negative Elevation Gain (2 bytes)
+    if (hasElevationGain) {
+        outPayload[cursor++] = static_cast<uint8_t>(rawPosElevGain & 0xFF);
+        outPayload[cursor++] = static_cast<uint8_t>((rawPosElevGain >> 8) & 0xFF);
+        outPayload[cursor++] = static_cast<uint8_t>(rawNegElevGain & 0xFF);
+        outPayload[cursor++] = static_cast<uint8_t>((rawNegElevGain >> 8) & 0xFF);
+    }
+
     // Heart Rate (1 byte)
     if (hasHeartRate) {
         outPayload[cursor++] = rawHeartRate;
+    }
+
+    // Elapsed Time (2 bytes, little-endian)
+    if (hasElapsedTime) {
+        outPayload[cursor++] = static_cast<uint8_t>(rawElapsedSec & 0xFF);
+        outPayload[cursor++] = static_cast<uint8_t>((rawElapsedSec >> 8) & 0xFF);
     }
 
     return cursor;

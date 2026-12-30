@@ -52,10 +52,13 @@ struct ApplicationSnapshot {
     CommandExecutionStatus commandExecutionStatus{};
     MaintenanceSnapshot maintenance{};
 
-    // Session Telemetry (e.g. for FTMS Training Status)
+    // Session Telemetry (e.g. for FTMS Training Status & Treadmill Data)
     bool sessionActive = false;
     WorkoutSessionState sessionState = WorkoutSessionState::Idle;
     StepRole currentRole = StepRole::WARMUP;
+    double sessionValidatedDistanceKm = 0.0;
+    double sessionElevationMeters = 0.0;
+    uint32_t sessionElapsedTimeMs = 0;
 };
 
 } // namespace stridecontrol

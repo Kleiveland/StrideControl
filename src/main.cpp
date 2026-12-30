@@ -199,6 +199,9 @@ static stridecontrol::SessionTelemetryInput provideProductionSessionTelemetry(vo
     input.sessionActive = sessSnap.active;
     input.sessionState = sessSnap.state;
     input.currentRole = sessSnap.currentRole;
+    input.totalValidatedDistanceKm = sessSnap.totalValidatedDistanceKm;
+    input.totalElevationMeters = sessSnap.totalElevationMeters;
+    input.totalElapsedTimeMs = sessSnap.totalElapsedTimeMs;
     return input;
 }
 #endif
@@ -462,8 +465,8 @@ void setup() {
     orchestratorDeps.sessionTelemetryProvider = &provideProductionSessionTelemetry;
     orchestratorDeps.sessionTelemetryProviderContext = &s_systemManager;
     orchestratorDeps.maintenanceService = &s_maintenanceService;
-    orchestratorDeps.bleManager = &s_bleManager;
-    orchestratorDeps.hrClient = &s_heartRateClient;
+    orchestratorDeps.bleManager = bleOk ? &s_bleManager : nullptr;
+    orchestratorDeps.hrClient = hrOk ? &s_heartRateClient : nullptr;
     orchestratorDeps.bleConfig = bleConfig;
     s_orchestrator.begin(orchestratorDeps);
 

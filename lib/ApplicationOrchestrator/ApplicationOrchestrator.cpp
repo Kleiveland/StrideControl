@@ -669,8 +669,7 @@ bool ApplicationOrchestrator::executePipelineStep(const ApplicationTickContext& 
     }
 
     if (deps_.inclineVerifier != nullptr) {
-        const InclineVerificationCommandInput cmdInput = readInclineCommandContext();
-        deps_.inclineVerifier->update(cmdInput, stagingSnapshot_.incline, stagingSnapshot_.imu, context.nowMs);
+        deps_.inclineVerifier->update(inclineHintCtx, stagingSnapshot_.incline, stagingSnapshot_.imu, context.nowMs);
         stagingSnapshot_.inclineVerifier = deps_.inclineVerifier->getState();
     } else {
         stagingSnapshot_.inclineVerifier = InclineVerifierState{};
@@ -682,6 +681,9 @@ bool ApplicationOrchestrator::executePipelineStep(const ApplicationTickContext& 
     stagingSnapshot_.sessionActive = sessInput.sessionActive;
     stagingSnapshot_.sessionState = sessInput.sessionState;
     stagingSnapshot_.currentRole = sessInput.currentRole;
+    stagingSnapshot_.sessionValidatedDistanceKm = sessInput.totalValidatedDistanceKm;
+    stagingSnapshot_.sessionElevationMeters = sessInput.totalElevationMeters;
+    stagingSnapshot_.sessionElapsedTimeMs = sessInput.totalElapsedTimeMs;
 
     // 6. Update Maintenance Odometer (Wear-Leveled RAM Accumulation)
     if (deps_.maintenanceService != nullptr) {
