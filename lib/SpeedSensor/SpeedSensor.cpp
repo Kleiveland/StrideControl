@@ -181,8 +181,10 @@ struct SpeedSensor::Impl {
 
           // Age-decay / staleness guard: prevent a sudden belt stop or sensor drop from
           // publishing a frozen high speedKmh with measurementValid=true for a full 2000 ms.
-          const uint32_t decayStartUs = std::max<uint32_t>(effectiveIntervalUs * 3U, 400000U);
-          const uint32_t staleInvalidUs = std::max<uint32_t>(effectiveIntervalUs * 4U, 500000U);
+          // Floor of 700 ms decay / 1000 ms invalid avoids dropping authority during low-speed
+          // Quick Start acceleration (where 2.25 km/h corresponds to ~508 ms inter-pulse age).
+          const uint32_t decayStartUs = std::max<uint32_t>(effectiveIntervalUs * 4U, 700000U);
+          const uint32_t staleInvalidUs = std::max<uint32_t>(effectiveIntervalUs * 6U, 1000000U);
           const uint32_t activeIntervalUs = (ageUs > decayStartUs) ? ageUs : effectiveIntervalUs;
 
           result.state.signalPresent = true;

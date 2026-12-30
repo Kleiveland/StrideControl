@@ -1934,9 +1934,20 @@ void WebServerManager::registerRoutes() {
 
 
     server_.on("/api/v1/diagnostics/log", HTTP_GET, [](AsyncWebServerRequest* request) {
-        AsyncResponseStream* stream = request->beginResponseStream("text/plain");
-        DiagnosticsLog::instance().dumpTo(*stream);
-        request->send(stream);
+        // Bound default tail and send as a single pre-formatted String response to avoid
+        // AsyncResponseStream realloc churn / TASK_WDT stalls on async_tcp.
+        size_t tail = 60;
+        if (request->hasParam("tail")) {
+            const long reqTail = strtol(request->getParam("tail")->value().c_str(), nullptr, 10);
+            if (reqTail > 0 && reqTail <= 150) {
+                tail = static_cast<size_t>(reqTail);
+            }
+        }
+        String body;
+        DiagnosticsLog::instance().formatTo(body, tail);
+        AsyncWebServerResponse* resp = request->beginResponse(200, "text/plain", body);
+        resp->addHeader("Cache-Control", "no-cache");
+        request->send(resp);
     });
 
     server_.on("/api/v1/diagnostics/hardware/capture", HTTP_GET, [](AsyncWebServerRequest* request) {

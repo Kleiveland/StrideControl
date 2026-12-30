@@ -66,9 +66,11 @@ SpeedCalibrationResult SpeedCalibration::calculateCommand(float desiredPhysicalS
         return {desiredPhysicalSpeedKmh, cmd, SpeedCalibrationResultStatus::BelowCalibratedRange};
     }
 
-    // Case B: Above highest calibrated point (desired > X_{N-1}) -> Held at highest command
+    // Case B: Above highest calibrated point (desired > X_{N-1}) -> preserve upper offset
+    // (or 1:1 slope) instead of clamping all faster targets down to the highest learned point.
     if (desiredPhysicalSpeedKmh > xLast) {
-        const float cmd = clamp(cfg.points[count - 1].treadmillCommandKmh, 0.8f, 25.0f);
+        const float upperOffset = cfg.points[count - 1].treadmillCommandKmh - xLast;
+        const float cmd = clamp(desiredPhysicalSpeedKmh + upperOffset, 0.8f, 25.0f);
         return {desiredPhysicalSpeedKmh, cmd, SpeedCalibrationResultStatus::AboveCalibratedRange};
     }
 

@@ -31,50 +31,57 @@ void DiagnosticsLog::addEntryf(const char* fmt, ...) {
     addEntry(buffer);
 }
 
-void DiagnosticsLog::dumpTo(Print& output) const {
-    // Determine current entry count and allocation requirements under lock
-    size_t total = 0;
-    size_t start = 0;
+void DiagnosticsLog::dumpTo(Print& output, size_t maxEntries) const {
+    String snap;
+    formatTo(snap, maxEntries);
+    if (snap.length() > 0) {
+        output.print(snap);
+    }
+}
+
+void DiagnosticsLog::formatTo(String& out, size_t maxEntries) const {
+    out = "";
+    struct LogCopy {
+        uint32_t ts;
+        char msg[kMaxEntryLength];
+    };
 
     portENTER_CRITICAL(&mux_);
-    total = count_;
-    start = (count_ < kMaxEntries) ? 0 : writeIndex_;
-    
-    // Allocate a lightweight temporary snapshot buffer on the stack if small,
-    // or allocate dynamically if entries can be up to 150. Given kMaxEntries = 150
-    // and kMaxEntryLength = 128 (~20KB), dynamic allocation or a static safe copy is needed.
+    const size_t total = count_;
     portEXIT_CRITICAL(&mux_);
 
     if (total == 0) {
         return;
     }
 
-    // Use a heap allocation or vector/buffer copy outside the critical section
-    struct LogCopy {
-        uint32_t ts;
-        char msg[kMaxEntryLength];
-    };
-
-    LogCopy* copyBuffer = new (std::nothrow) LogCopy[total];
+    const size_t want = (maxEntries > 0 && maxEntries < total) ? maxEntries : total;
+    LogCopy* copyBuffer = new (std::nothrow) LogCopy[want];
     if (copyBuffer == nullptr) {
         return;
     }
 
     portENTER_CRITICAL(&mux_);
     const size_t currentTotal = count_;
-    const size_t currentStart = (count_ < kMaxEntries) ? 0 : writeIndex_;
-    const size_t copyCount = (currentTotal < total) ? currentTotal : total;
+    const size_t currentStart = (currentTotal < kMaxEntries) ? 0 : writeIndex_;
+    const size_t copyCount = (currentTotal < want) ? currentTotal : want;
+    const size_t skip = (currentTotal > copyCount) ? (currentTotal - copyCount) : 0;
     for (size_t i = 0; i < copyCount; ++i) {
-        const size_t idx = (currentStart + i) % kMaxEntries;
+        const size_t idx = (currentStart + skip + i) % kMaxEntries;
         copyBuffer[i].ts = entryTimestampMs_[idx];
         std::memcpy(copyBuffer[i].msg, entries_[idx], kMaxEntryLength);
         copyBuffer[i].msg[kMaxEntryLength - 1] = '\0';
     }
     portEXIT_CRITICAL(&mux_);
 
-    // Perform blocking network I/O completely OUTSIDE the critical section
+    // Format into one pre-reserved String completely outside the critical section
+    out.reserve(copyCount * 88 + 64);
+    char line[kMaxEntryLength + 24];
     for (size_t i = 0; i < copyCount; ++i) {
-        output.printf("[%lu ms] %s\n", static_cast<unsigned long>(copyBuffer[i].ts), copyBuffer[i].msg);
+        const int n = snprintf(line, sizeof(line), "[%lu ms] %s\n",
+                               static_cast<unsigned long>(copyBuffer[i].ts), copyBuffer[i].msg);
+        if (n > 0) {
+            out += line;
+        }
     }
 
     delete[] copyBuffer;

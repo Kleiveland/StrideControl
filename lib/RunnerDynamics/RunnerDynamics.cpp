@@ -1633,7 +1633,16 @@ struct RunnerDynamics::Impl {
             }
 
             // 6. Effective Threshold & Saturation
-            float rawThreshold = std::max(config_.minimumImpactThresholdG, noiseFloorG_ * config_.noiseMultiplier);
+            // Speed-dependent minimum floor based on empty-belt T610 sweep (2026-12-30, F00=101):
+            //   <= 3 km/h: 0.012 g (preserves slow uphill walk detection at 1.92 km/h)
+            //   >= 15 km/h: 0.030 g (~1.55x above 0.0193 g empty-belt roller peaks at 15-18 km/h)
+            float speedMinThresholdG = config_.minimumImpactThresholdG;
+            if (beltSpeedKmh_ > 3.0f) {
+                const float frac = std::min(1.0f, (beltSpeedKmh_ - 3.0f) / 12.0f);
+                const float highMinG = std::max(config_.minimumImpactThresholdG, 0.030f);
+                speedMinThresholdG = config_.minimumImpactThresholdG + frac * (highMinG - config_.minimumImpactThresholdG);
+            }
+            float rawThreshold = std::max(speedMinThresholdG, noiseFloorG_ * config_.noiseMultiplier);
             if (rawThreshold >= config_.maximumEffectiveThresholdG) {
                 if (!thresholdSaturated_) {
                     thresholdSaturated_ = true;
@@ -1642,7 +1651,7 @@ struct RunnerDynamics::Impl {
                 effectiveThresholdG_ = config_.maximumEffectiveThresholdG;
             } else {
                 thresholdSaturated_ = false;
-                effectiveThresholdG_ = std::max(config_.minimumImpactThresholdG, rawThreshold);
+                effectiveThresholdG_ = std::max(speedMinThresholdG, rawThreshold);
             }
 
             // 7. Peak Detector State Machine (Dedicated lastEmittedPeakTimestampUs_ for refractory)

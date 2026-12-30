@@ -10,8 +10,10 @@ public:
     void addEntry(const char* message);
     void addEntryf(const char* fmt, ...);
 
-    // Writes all buffered entries, oldest to newest, to the given stream.
-    void dumpTo(Print& output) const;
+    // Writes up to maxEntries newest buffered entries (0 = all), oldest to newest, to the given stream.
+    void dumpTo(Print& output, size_t maxEntries = 0) const;
+    // Builds a single pre-allocated String snapshot (safe for async_tcp without chunk realloc churn).
+    void formatTo(String& out, size_t maxEntries = 0) const;
 
 private:
     DiagnosticsLog() = default;
