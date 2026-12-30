@@ -1330,13 +1330,14 @@ async function loadMaintenanceFromBackend(){
 }
 
 function envelope(scope){return{schema:'stridecontrol-backup',schemaVersion:1,scope,createdAt:new Date().toISOString(),machineConfiguration:{...active,...candidates()},maintenance:maintenance,users:scope==='machine'?[]:users}}
+function backupDateTag(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());}
 function downloadJson(name,o){const u=URL.createObjectURL(new Blob([JSON.stringify(o,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
 async function downloadFullBackup(){
   try{
     const res=await fetch('/api/v1/backup/export?scope=complete');
     if(!res.ok)throw Error('Status '+res.status);
     const doc=await res.json();
-    downloadJson('stridecontrol-complete-backup.json',doc);
+    downloadJson('sportsmastert610-complete-backup-'+backupDateTag()+'.json',doc);
     log('Komplett backup lastet ned fra ESP32');
   }catch(e){
     alert('Feil ved nedlasting av backup: '+e.message);
@@ -1347,15 +1348,15 @@ async function downloadMachineBackup(){
     const res=await fetch('/api/v1/backup/export?scope=machine');
     if(!res.ok)throw Error('Status '+res.status);
     const doc=await res.json();
-    downloadJson('stridecontrol-machine-calibration.json',doc);
+    downloadJson('sportsmastert610-machine-calibration-'+backupDateTag()+'.json',doc);
     log('Maskinbackup lastet ned fra ESP32');
   }catch(e){
     alert('Feil ved nedlasting av maskinbackup: '+e.message);
   }
 }
-function downloadUsersBackup(){downloadJson('stridecontrol-users-backup.json',envelope('users'))}
-function downloadSelectedUser(){downloadJson('stridecontrol-user-'+users[selectedUserIndex].id+'.json',{schema:'stridecontrol-user',schemaVersion:1,user:users[selectedUserIndex]})}
-function downloadDiagnostics(){downloadJson('stridecontrol-diagnostics.json',{schema:'stridecontrol-diagnostics',createdAt:new Date().toISOString(),live:{speed:$('speed').textContent,incline:$('incline').textContent,imu:$('imu').textContent,csafe:$('csafe').textContent},activeConfig:active,maintenance:maintenance})}
+function downloadUsersBackup(){downloadJson('sportsmastert610-users-backup-'+backupDateTag()+'.json',envelope('users'))}
+function downloadSelectedUser(){downloadJson('sportsmastert610-user-'+users[selectedUserIndex].id+'-'+backupDateTag()+'.json',{schema:'stridecontrol-user',schemaVersion:1,user:users[selectedUserIndex]})}
+function downloadDiagnostics(){downloadJson('sportsmastert610-diagnostics-'+backupDateTag()+'.json',{schema:'stridecontrol-diagnostics',createdAt:new Date().toISOString(),live:{speed:$('speed').textContent,incline:$('incline').textContent,imu:$('imu').textContent,csafe:$('csafe').textContent},activeConfig:active,maintenance:maintenance})}
 function openRestoreDialog(){$('restoreModal').classList.add('open');$('restoreEmpty').style.display='block';$('restorePreview').style.display='none';$('stageImportBtn').disabled=true;pendingImport=null}
 function closeRestoreDialog(){$('restoreModal').classList.remove('open')}
 function handleBackupFile(e){const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const o=JSON.parse(r.result);if(o.schema!=='stridecontrol-backup'||o.schemaVersion!==1)throw Error('Ugyldig schema');pendingImport=o;$('restoreEmpty').style.display='none';$('restorePreview').style.display='block';$('restoreMeta').innerHTML='<b>'+escapeHtml(f.name)+'</b><p>Scope: '+escapeHtml(o.scope)+' · '+(o.users?o.users.length:0)+' brukere</p>';$('restoreChanges').textContent='Maskinoppsett og brukerdata gjøres klare for kontroll.';$('stageImportBtn').disabled=false}catch(err){alert('Ugyldig backup: '+err.message)}};r.readAsText(f);e.target.value=''}
