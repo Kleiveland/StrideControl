@@ -2180,26 +2180,28 @@ function record(d) {
 // ===== Nedtelling 3-2-1-KJØR og smøreindikator =====
 let cdActive = false,
   cdLast = null,
-  cdLastQsTs = 0;
-function countdownCheck(ms, lastBtn) {
+  cdTimers = [];
+function cancelCountdown() {
+  for (const id of cdTimers) clearTimeout(id);
+  cdTimers = [];
+  cdActive = false;
+  const ov = byId('ovCount');
+  if (ov) ov.style.display = 'none';
+}
+function countdownCheck(ms) {
   if (cdLast === null) {
     cdLast = ms;
-    if (lastBtn && lastBtn.button === 'quick_start' && lastBtn.timestampMs > 0) {
-      cdLastQsTs = lastBtn.timestampMs;
-    }
     return;
   }
+  const activeCsafe = ms === 'STARTING' || ms === 'IN_USE';
+  if (cdActive && !activeCsafe) {
+    // T610 rejected Quick Start (e.g. belt still coasting: STARTING -> READY/MANUAL)
+    cancelCountdown();
+  }
   const prevWasStopped = cdLast !== 'IN_USE' && cdLast !== 'STARTING';
-  const qsFresh =
-    lastBtn &&
-    lastBtn.button === 'quick_start' &&
-    lastBtn.timestampMs > 0 &&
-    lastBtn.timestampMs !== cdLastQsTs;
-  if (qsFresh) cdLastQsTs = lastBtn.timestampMs;
   const entering =
     (ms === 'STARTING' && cdLast !== 'STARTING') ||
-    (ms === 'IN_USE' && prevWasStopped) ||
-    (qsFresh && (ms === 'STARTING' || ms === 'IN_USE'));
+    (ms === 'IN_USE' && prevWasStopped);
   cdLast = ms;
   if (!entering || cdActive) return;
   apiRequest('/api/v1/capabilities/speed', null, 'GET').then((r) => {
@@ -2217,19 +2219,22 @@ function countdownCheck(ms, lastBtn) {
     step = 1125;
   ov.style.display = 'flex';
   ov.textContent = '3';
-  setTimeout(() => {
-    ov.textContent = '2';
-  }, step);
-  setTimeout(() => {
-    ov.textContent = '1';
-  }, step * 2);
-  setTimeout(() => {
-    ov.textContent = 'KJØR!';
-  }, step * 3);
-  setTimeout(() => {
-    ov.style.display = 'none';
-    cdActive = false;
-  }, step * 4);
+  cdTimers = [
+    setTimeout(() => {
+      ov.textContent = '2';
+    }, step),
+    setTimeout(() => {
+      ov.textContent = '1';
+    }, step * 2),
+    setTimeout(() => {
+      ov.textContent = 'KJ\u00D8R!';
+    }, step * 3),
+    setTimeout(() => {
+      ov.style.display = 'none';
+      cdActive = false;
+      cdTimers = [];
+    }, step * 4),
+  ];
 }
 function lubeCheck(m) {
   let due = false;
@@ -2917,8 +2922,9 @@ function updRun(force) {
     state.runCntColor = live && !paused && !aborted && !resuming && role && ROLE_CNT_COL[role] ? ROLE_CNT_COL[role] : '';
     anchor('step', stepRem, live && st === 'Running' && !waitingSpd ? 'down' : 'paused', idx);
     const m0 = clockMs('step');
+    const waitingArrival = live && st === 'Running' && !paused && !aborted && !resuming && !waitingSpd && isFiniteNumber(stepRem) && stepRem <= 0 && !!next;
     setText('r-cnt', isFiniteNumber(m0) ? formatMinutesSeconds(Math.ceil(m0 / 1000) * 1000) : '--:--');
-    setText('r-cs', aborted ? 'Økta kan ikke fortsettes' : waitingSpd ? 'Venter på målfart' : '');
+    setText('r-cs', aborted ? 'Økta kan ikke fortsettes' : waitingSpd ? 'Venter på målfart' : waitingArrival ? 'Justerer fart …' : '');
     state.dragSoonEligible =
       live && !paused && !cont && !aborted && !waitingSpd && (role === 'REST' || role === 'WARMUP') && !!(next && next.k === 'd');
     syncDragSoon(m0);
@@ -4209,12 +4215,12 @@ holdActions.end = () => {
     }
   }, 1800);
 };
-holdActions.toman = () => {
-  // Cleanly end the paused structured interval on firmware without jumping to the summary screen,
-  // then switch directly to Manual mode so the next Quick Start starts a true FreeRun session.
+holdActions.toman = async () => {
+  // Cleanly end the paused structured interval on firmware BEFORE switching to Manual mode
+  // (avoids finalize/mode race where mode arrives while still Suspended), without showing summary.
   state.doneAck = true;
   state.intStarted = false;
-  sendCommand('/api/v1/control/workout/finalize');
+  await sendCommand('/api/v1/control/workout/finalize');
   setMode('man');
 };
 holdActions.fin = () => {

@@ -281,6 +281,8 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
 
 ## 7. TODO / Pending Physical Validation
 
+* **Speed-Dependent Impact Threshold (`RunnerDynamics`):** Empty-belt sweep (2026-12-30, `F00 = 101`) measured `noiseFloorG` / `maxPk` across speeds: `2 km/t` (`0.00124 / 0.01440 g`), `4 km/t` (`0.00173 / 0.01440 g`), `6.24 km/t` (`0.00201 / 0.01467 g`, **false `ACTIVE`**), `10.22 km/t` (`0.00206 / 0.01454 g`), `15.26 km/t` (`0.00522 / 0.01929 g`, **32 false impacts/8 s**), `18.28 km/t` (`0.00404 / 0.01892 g`). Implement linear speed-dependent `minimumImpactThresholdG`: `0.012 g` at `<= 3 km/h` → `0.030 g` at `>= 15 km/h` (keeps slow uphill walk detection at `1.92 km/h` while clearing empty-belt roller peaks with ~1.55× margin).
+* **`SpeedCalibration` `AboveCalibratedRange` Clamping Fix:** An auto-learned 2-point table (`4.23 → 4.20`, `10.29 → 10.25`, `commandMapValid = true`) clamped all higher targets (e.g. `15.0` → `10.2 km/t`) in `SpeedCalibration::calculateCommand()` (`AboveCalibratedRange`). Change extrapolation above the highest calibrated point to apply the upper offset / 1:1 identity (clamped to `[0.8, 25.0]`) instead of holding at the highest table command.
 * **T610 `14.4%` E6 / Pulse Count Observation:** Physical keypad step to `15%` stopped with `E6` at `14.4%` (cleared by power-cycle homing). Also observed `movementPulseCount = 3449 / 3273 / 3056` across `0→5→10→14.4%` with high `rejectedPulseCount` while belt was `IN_USE`.
 
 > **Completed (2026-12-29):**
