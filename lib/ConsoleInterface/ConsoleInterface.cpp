@@ -305,9 +305,29 @@ struct ConsoleInterface::Impl {
     return response;
   }
 
+  // Fast E-Stop poll callable from Core 1 ConsoleCommand tight loops so ConsolePanel (prio 2)
+  // starvation can never delay emergency stop detection or macro abort.
+  bool pollEstopFast() {
+    if (digitalRead(config.pins.estopIn) == LOW) {
+      if (!estopActive.exchange(true)) {
+        ICommandIntentSink* sink = nullptr;
+        portENTER_CRITICAL(&sinkMux);
+        sink = commandSink;
+        portEXIT_CRITICAL(&sinkMux);
+        if (sink) {
+          sink->onEmergencyStop(true);
+        }
+      }
+      abortRequested.store(true);
+      return true;
+    }
+    return false;
+  }
+
   bool waitFreshPhase(PhaseTracker& tracker, uint8_t target, uint32_t timeoutMs, uint8_t& last) {
     const uint32_t startMs = millis(); bool targetWasLeft = (tracker.valid != target);
     while (millis() - startMs < timeoutMs && !abortRequested.load()) {
+      if (pollEstopFast()) return false;
       const bool changed = updateTracker(tracker);
       if (isValidPhase(tracker.lastRaw) && tracker.lastRaw != target) targetWasLeft = true;
       if (changed && targetWasLeft && tracker.valid == target) return true;
@@ -324,6 +344,7 @@ struct ConsoleInterface::Impl {
     ConsoleOutcome result = ConsoleOutcome::NoResponse;
 
     while (static_cast<int32_t>(finalDeadline - millis()) > 0 && !abortRequested.load()) {
+      if (pollEstopFast()) return ConsoleOutcome::Aborted;
       updateTracker(tracker);
       if (isValidPhase(tracker.valid)) driveO2(o2Response(tracker.valid, micros() - tracker.validStartUs, ButtonId::Unknown), last);
       if (droppedEdges.load() != droppedBefore) return ConsoleOutcome::EdgeLoss;
@@ -376,6 +397,7 @@ struct ConsoleInterface::Impl {
     bool releasePending = false;
 
     while (!abortRequested.load()) {
+      if (pollEstopFast()) return ConsoleOutcome::Aborted;
       const uint8_t validBefore = tracker.valid;
       const bool changed = updateTracker(tracker);
       if (millis() - tracker.lastValidChangeMs > config.timing.phaseWatchdogMs) return ConsoleOutcome::WatchdogTimeout;
@@ -867,12 +889,12 @@ bool ConsoleInterface::begin(const ConsoleConfig& c, ConsoleExecutionMode mode) 
     return true;
   }
 
-  pinMode(c.pins.txsOe, OUTPUT); digitalWrite(c.pins.txsOe, LOW);
-  pinMode(c.pins.muteAll, OUTPUT); digitalWrite(c.pins.muteAll, HIGH);
-  pinMode(c.pins.speedPlusRelay, OUTPUT); digitalWrite(c.pins.speedPlusRelay, HIGH);
-  pinMode(c.pins.speedMinusRelay, OUTPUT); digitalWrite(c.pins.speedMinusRelay, HIGH);
-  pinMode(c.pins.inclinePlusSwitch, OUTPUT); digitalWrite(c.pins.inclinePlusSwitch, HIGH);
-  pinMode(c.pins.inclineMinusSwitch, OUTPUT); digitalWrite(c.pins.inclineMinusSwitch, HIGH);
+  digitalWrite(c.pins.txsOe, LOW); pinMode(c.pins.txsOe, OUTPUT);
+  digitalWrite(c.pins.muteAll, HIGH); pinMode(c.pins.muteAll, OUTPUT);
+  digitalWrite(c.pins.speedPlusRelay, HIGH); pinMode(c.pins.speedPlusRelay, OUTPUT);
+  digitalWrite(c.pins.speedMinusRelay, HIGH); pinMode(c.pins.speedMinusRelay, OUTPUT);
+  digitalWrite(c.pins.inclinePlusSwitch, HIGH); pinMode(c.pins.inclinePlusSwitch, OUTPUT);
+  digitalWrite(c.pins.inclineMinusSwitch, HIGH); pinMode(c.pins.inclineMinusSwitch, OUTPUT);
   pinMode(c.pins.buzzerIn, INPUT_PULLUP);
   pinMode(c.pins.estopIn, INPUT_PULLUP);
   for (int p : c.pins.o1) pinMode(p, INPUT);

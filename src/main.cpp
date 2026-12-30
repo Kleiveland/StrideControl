@@ -322,6 +322,22 @@ static ProductionTelemetryProvider s_telemetryProvider(s_orchestrator, s_systemM
 #endif
 
 void setup() {
+#if !defined(STRIDECONTROL_TESTBENCH)
+    // Pre-initialize X4 active-low relay/switch pins HIGH before OUTPUT to avoid a LOW glitch
+    // and shrink the boot open-loop window from ~4 s to < 10 ms.
+    {
+        const stridecontrol::ConsoleConfig preConsoleCfg{};
+        digitalWrite(preConsoleCfg.pins.speedPlusRelay, HIGH);
+        pinMode(preConsoleCfg.pins.speedPlusRelay, OUTPUT);
+        digitalWrite(preConsoleCfg.pins.speedMinusRelay, HIGH);
+        pinMode(preConsoleCfg.pins.speedMinusRelay, OUTPUT);
+        digitalWrite(preConsoleCfg.pins.inclinePlusSwitch, HIGH);
+        pinMode(preConsoleCfg.pins.inclinePlusSwitch, OUTPUT);
+        digitalWrite(preConsoleCfg.pins.inclineMinusSwitch, HIGH);
+        pinMode(preConsoleCfg.pins.inclineMinusSwitch, OUTPUT);
+    }
+#endif
+
     Serial.begin(115200);
     delay(1000);
 
