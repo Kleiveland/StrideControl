@@ -294,23 +294,30 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
     );
     portEXIT_CRITICAL(&speedLearningMux_);
 
-    SpeedConfig candidateCfg = calibration_.getConfiguration();
-    bool speedLearningTriggered = false;
-    portENTER_CRITICAL(&speedLearningMux_);
-    speedLearningTriggered = speedLearningTracker_.checkBeltStoppedTrigger(snapshot.speed.speedKmh, snapshot.csafe.qualifiedState, candidateCfg, nowMs);
-    portEXIT_CRITICAL(&speedLearningMux_);
-
-    if (speedLearningTriggered) {
-        char errBuf[64]{0};
-        if (SpeedCalibration::validateCandidate(candidateCfg, errBuf, sizeof(errBuf))) {
-            SettingsService::instance().saveSpeedConfig(candidateCfg);
-            calibration_.setConfiguration(candidateCfg);
+    SpeedConfig savedCfg{};
+    const bool speedLearningSaved = SettingsService::instance().updateSpeedConfigAtomic(
+        [&](SpeedConfig& latestCfg) -> bool {
+            bool triggered = false;
             portENTER_CRITICAL(&speedLearningMux_);
-            speedLearningTracker_.setActiveSpeedConfig(candidateCfg);
+            triggered = speedLearningTracker_.checkBeltStoppedTrigger(
+                snapshot.speed.speedKmh, snapshot.csafe.qualifiedState, latestCfg, nowMs);
             portEXIT_CRITICAL(&speedLearningMux_);
-            Serial.printf("[SpeedLearningTracker] Auto-learned calibration updated and saved to NVS (%u points)!\n", candidateCfg.pointCount);
-            DiagnosticsLog::instance().addEntryf("[SpeedLearning] Auto-learned calibration updated and saved to NVS (%u points)", candidateCfg.pointCount);
-        }
+            if (!triggered) {
+                return false;
+            }
+            char errBuf[64]{0};
+            return SpeedCalibration::validateCandidate(latestCfg, errBuf, sizeof(errBuf));
+        },
+        &savedCfg
+    );
+
+    if (speedLearningSaved) {
+        calibration_.setConfiguration(savedCfg);
+        portENTER_CRITICAL(&speedLearningMux_);
+        speedLearningTracker_.setActiveSpeedConfig(savedCfg);
+        portEXIT_CRITICAL(&speedLearningMux_);
+        Serial.printf("[SpeedLearningTracker] Auto-learned calibration updated and saved to NVS (%u points)!\n", savedCfg.pointCount);
+        DiagnosticsLog::instance().addEntryf("[SpeedLearning] Auto-learned calibration updated and saved to NVS (%u points)", savedCfg.pointCount);
     }
 
     // E-Stop Detection (authoritative hardware GPIO 18, independent of snapshot authority)
@@ -1579,12 +1586,16 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
 
     // --- Independent Speed Axis ---
     const uint32_t curBuzzerCount = console_.getBuzzerStartCount();
+    const bool outboundBusy = controller_.isBusy();
+    const bool inclineActive = (inclineHold_.phase != ManualAdjustPhase::Idle);
+    const bool speedActive = (speedHold_.phase != ManualAdjustPhase::Idle);
     if (speedHold_.phase == ManualAdjustPhase::Pressed || speedHold_.phase == ManualAdjustPhase::Holding) {
         if (curBuzzerCount != speedHold_.lastBuzzerCount) {
             speedHold_.lastBuzzerCount = curBuzzerCount;
-            // A buzzer beep > 250 ms after the previous anchor means T610 detected a brief switch
-            // contact bounce and restarted its initial hold delay (and stepped once on the beep).
-            if (static_cast<uint32_t>(nowMs - speedHold_.holdAnchorMs) >= kHoldMidBeepIgnoreMs) {
+            // Ignore buzzer beeps caused by concurrent incline hold or outbound tablet/workout commands
+            // so unrelated beeps never freeze Speed dead-reckoning for 1100 ms.
+            if (!inclineActive && !outboundBusy &&
+                static_cast<uint32_t>(nowMs - speedHold_.holdAnchorMs) >= kHoldMidBeepIgnoreMs) {
                 speedHold_.holdAnchorMs = nowMs;
                 speedHold_.lastRepeatStepMs = 0;
                 DiagnosticsLog::instance().addEntryf(
@@ -1682,7 +1693,9 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
     if (inclineHold_.phase == ManualAdjustPhase::Pressed || inclineHold_.phase == ManualAdjustPhase::Holding) {
         if (curBuzzerCount != inclineHold_.lastBuzzerCount) {
             inclineHold_.lastBuzzerCount = curBuzzerCount;
-            if (static_cast<uint32_t>(nowMs - inclineHold_.holdAnchorMs) >= kHoldMidBeepIgnoreMs) {
+            // Ignore buzzer beeps caused by concurrent speed hold or outbound commands.
+            if (!speedActive && !outboundBusy &&
+                static_cast<uint32_t>(nowMs - inclineHold_.holdAnchorMs) >= kHoldMidBeepIgnoreMs) {
                 inclineHold_.holdAnchorMs = nowMs;
                 inclineHold_.lastRepeatStepMs = 0;
                 DiagnosticsLog::instance().addEntryf(
@@ -1701,9 +1714,12 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
         const uint32_t sinceAnchorMs = static_cast<uint32_t>(nowMs - inclineHold_.holdAnchorMs);
         const HoldAxisCalibration& ax = inclineHold_.isPlus ? hcal.inclineUp : hcal.inclineDown;
         if (heldMs >= kMaxHoldDurationMs) {
-            // Watchdog: Released never arrived.
-            DiagnosticsLog::instance().addEntry("[ManualAdjust] Incline Holding watchdog timeout -> Idle");
-            inclineHold_.reset();
+            // Watchdog: Released never arrived. Transition to Settling so Incline reconciles
+            // against InclineSensor instead of staying stuck at 0.0% / 15.0%.
+            DiagnosticsLog::instance().addEntry("[ManualAdjust] Incline Holding watchdog timeout -> Settling reconcile");
+            inclineHold_.phase = ManualAdjustPhase::Settling;
+            inclineHold_.settlingStartedMs = nowMs;
+            inclineHold_.stabilityWindowActive = false;
         } else if (inclineHold_.lastRepeatStepMs == 0) {
             if (sinceAnchorMs >= ax.initialDelayMs) {
                 inclineHold_.lastRepeatStepMs = nowMs;
@@ -1716,9 +1732,25 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
     } else if (inclineHold_.phase == ManualAdjustPhase::Settling) {
         const uint32_t elapsedSinceRelease = static_cast<uint32_t>(nowMs - inclineHold_.settlingStartedMs);
         if (elapsedSinceRelease >= kInclineSettlingTimeoutMs) {
-            // Watchdog: incline never finished settling; do not commit uncertain target.
-            DiagnosticsLog::instance().addEntryf(
-                "[ManualAdjust] Incline Settling watchdog timeout (est=%.2f)", snapshot.incline.estimatedInclinePct);
+            // Watchdog: incline never finished settling; reconcile to trusted sensor reading if available.
+            if (snapshot.incline.initialized &&
+                snapshot.incline.positionTrusted &&
+                std::isfinite(snapshot.incline.estimatedInclinePct)) {
+                float rounded = std::round(snapshot.incline.estimatedInclinePct * 10.0f) / 10.0f;
+                if (rounded < 0.0f) rounded = 0.0f;
+                if (rounded > 15.0f) rounded = 15.0f;
+                const InclineDirectionHintSource source = inclineHold_.isPlus
+                    ? InclineDirectionHintSource::PhysicalInclinePlus
+                    : InclineDirectionHintSource::PhysicalInclineMinus;
+                controller_.observePhysicalInclineAdjustment(rounded, 0, source, nowMs);
+                session_.reportStepInclineAdjustment(rounded);
+                DiagnosticsLog::instance().addEntryf(
+                    "[ManualAdjust] Incline Settling timeout -> reconciled=%.1f%% (est=%.2f)",
+                    rounded, snapshot.incline.estimatedInclinePct);
+            } else {
+                DiagnosticsLog::instance().addEntryf(
+                    "[ManualAdjust] Incline Settling watchdog timeout (est=%.2f)", snapshot.incline.estimatedInclinePct);
+            }
             inclineHold_.reset();
             inclineHold_.burstCount = 0;
         } else if (elapsedSinceRelease >= kInclineSettlingDelayMs) {

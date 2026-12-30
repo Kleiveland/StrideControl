@@ -297,6 +297,58 @@ bool SettingsService::saveSpeedConfig(const SpeedConfig& config) {
     return ok;
 }
 
+bool SettingsService::updateSpeedConfigAtomic(const std::function<bool(SpeedConfig&)>& mutator, SpeedConfig* outSaved) {
+    if (!mutator) {
+        return false;
+    }
+    bool ok = false;
+    if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {
+        SpeedConfig cfg{};
+        Preferences prefs;
+        if (prefs.begin(kNvsNamespace, true)) {
+            cfg.maxAchievableSpeedKmh = prefs.getFloat("spd_max", 25.0f);
+            cfg.maxAchievableSpeedVerified = prefs.getBool("spd_max_v", false);
+            cfg.commandMapValid = prefs.getBool("spd_map_v", false);
+            cfg.sensorCalibrationFactor = prefs.getFloat("spd_cal_f", cfg.sensorCalibrationFactor);
+            cfg.kmhPerHz = prefs.getFloat("spd_khz", cfg.kmhPerHz);
+            cfg.pointCount = prefs.getUChar("spd_pts", 0);
+            if (cfg.pointCount > kMaxSpeedCalibrationPoints) {
+                cfg.pointCount = 0;
+                cfg.commandMapValid = false;
+            } else if (cfg.pointCount > 0) {
+                const size_t expectedBytes = cfg.pointCount * sizeof(SpeedCalibrationPoint);
+                const size_t readBytes = prefs.getBytes("spd_data", cfg.points.data(), expectedBytes);
+                if (readBytes != expectedBytes) {
+                    cfg.pointCount = 0;
+                    cfg.commandMapValid = false;
+                }
+            }
+            prefs.end();
+        }
+
+        if (mutator(cfg)) {
+            if (prefs.begin(kNvsNamespace, false)) {
+                prefs.putFloat("spd_max", cfg.maxAchievableSpeedKmh);
+                prefs.putBool("spd_max_v", cfg.maxAchievableSpeedVerified);
+                prefs.putBool("spd_map_v", cfg.commandMapValid);
+                prefs.putFloat("spd_cal_f", cfg.sensorCalibrationFactor);
+                prefs.putFloat("spd_khz", cfg.kmhPerHz);
+                prefs.putUChar("spd_pts", cfg.pointCount);
+                if (cfg.pointCount > 0) {
+                    prefs.putBytes("spd_data", cfg.points.data(), cfg.pointCount * sizeof(SpeedCalibrationPoint));
+                }
+                prefs.end();
+                if (outSaved != nullptr) {
+                    *outSaved = cfg;
+                }
+                ok = true;
+            }
+        }
+        xSemaphoreGive(mutex_);
+    }
+    return ok;
+}
+
 bool SettingsService::saveSpeedSensorCalibrationFactor(float factor) {
     bool ok = false;
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {

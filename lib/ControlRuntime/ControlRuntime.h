@@ -381,7 +381,11 @@ private:
         float targetKmh = 0.0f;
         float startMeasuredKmh = 0.0f;
 
-        void clear() { active = false; }
+        void clear() {
+            active = false;
+            retried = false;
+            targetKmh = 0.0f;
+        }
     };
     SpeedVerifyState speedVerify_{};
 

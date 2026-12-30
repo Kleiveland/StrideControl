@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <atomic>
 #include <freertos/FreeRTOS.h>
@@ -46,6 +47,7 @@ public:
     HoldCalibrationConfig getHoldCalibrationConfig();
     bool saveInclineConfig(const InclineConfig& config);
     bool saveSpeedConfig(const SpeedConfig& config);
+    bool updateSpeedConfigAtomic(const std::function<bool(SpeedConfig&)>& mutator, SpeedConfig* outSaved = nullptr);
     bool saveSpeedSensorCalibrationFactor(float factor);
     bool saveSpeedSensorKmhPerHz(float value);
     bool saveMaintenanceConfig(const MaintenanceConfig& config);

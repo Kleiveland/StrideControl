@@ -748,7 +748,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/quickstart", HTTP_POST, quickstartHandler);
     server_.on("/api/v1/control/quickstart", HTTP_POST, quickstartHandler);
 
     auto stopHandler = [this](AsyncWebServerRequest* request) {
@@ -765,7 +764,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/stop", HTTP_POST, stopHandler);
     server_.on("/api/v1/control/stop", HTTP_POST, stopHandler);
 
     auto pauseHandler = [this](AsyncWebServerRequest* request) {
@@ -782,7 +780,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/pause", HTTP_POST, pauseHandler);
     server_.on("/api/v1/control/pause", HTTP_POST, pauseHandler);
 
     auto resumeHandler = [this](AsyncWebServerRequest* request) {
@@ -799,7 +796,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/resume", HTTP_POST, resumeHandler);
     server_.on("/api/v1/control/resume", HTTP_POST, resumeHandler);
 
     auto finalizeHandler = [this](AsyncWebServerRequest* request) {
@@ -816,7 +812,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/workout/finalize", HTTP_POST, finalizeHandler);
     server_.on("/api/v1/control/workout/finalize", HTTP_POST, finalizeHandler);
 
     server_.on(
@@ -884,7 +879,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/workout/cancelramp", HTTP_POST, cancelRampHandler);
     server_.on("/api/v1/control/workout/cancelramp", HTTP_POST, cancelRampHandler);
 
     server_.on(
@@ -1031,7 +1025,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/speed", HTTP_POST, speedHandler, nullptr, commandBodyBuffer);
     server_.on("/api/v1/control/speed", HTTP_POST, speedHandler, nullptr, commandBodyBuffer);
 
     // POST /api/v1/control/button - virtual keyboard key injection (Proposal A)
@@ -1207,7 +1200,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/workout/select", HTTP_POST, workoutSelectHandler, nullptr, commandBodyBuffer);
     server_.on("/api/v1/control/workout/select", HTTP_POST, workoutSelectHandler, nullptr, commandBodyBuffer);
     server_.on("/api/settings/workout/select", HTTP_POST, workoutSelectHandler, nullptr, commandBodyBuffer);
     server_.on("/api/v1/settings/workout/select", HTTP_POST, workoutSelectHandler, nullptr, commandBodyBuffer);
@@ -1731,8 +1723,6 @@ void WebServerManager::registerRoutes() {
 
     server_.on("/api/v1/history", HTTP_POST, historyPostHandler, nullptr, historyBodyBuffer);
     server_.on("/api/v1/history", HTTP_GET, historyGetHandler);
-    server_.on("/api/history", HTTP_POST, historyPostHandler, nullptr, historyBodyBuffer);
-    server_.on("/api/history", HTTP_GET, historyGetHandler);
 
     auto setGuiModeHandler = [this](AsyncWebServerRequest* request) {
         if (request->getResponse() != nullptr) {
@@ -1796,7 +1786,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/mode", HTTP_POST, setGuiModeHandler, nullptr, commandBodyBuffer);
     server_.on("/api/v1/control/mode", HTTP_POST, setGuiModeHandler, nullptr, commandBodyBuffer);
 
     auto selectUserHandler = [this](AsyncWebServerRequest* request) {
@@ -1856,7 +1845,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/selectuser", HTTP_POST, selectUserHandler, nullptr, commandBodyBuffer);
     server_.on("/api/v1/control/selectuser", HTTP_POST, selectUserHandler, nullptr, commandBodyBuffer);
 
     auto inclineHandler = [this](AsyncWebServerRequest* request) {
@@ -1942,7 +1930,6 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"queue_full\"}");
         }
     };
-    server_.on("/api/control/incline", HTTP_POST, inclineHandler, nullptr, commandBodyBuffer);
     server_.on("/api/v1/control/incline", HTTP_POST, inclineHandler, nullptr, commandBodyBuffer);
 
 
@@ -2385,7 +2372,6 @@ void WebServerManager::registerRoutes() {
         serializeJson(doc, *stream);
         request->send(stream);
     };
-    server_.on("/api/capabilities/speed", HTTP_GET, capabilitiesSpeedHandler);
     server_.on("/api/v1/capabilities/speed", HTTP_GET, capabilitiesSpeedHandler);
 
     // GET /api/v1/calibration/speed: Return SpeedConfig (sensor factor, max speed, command points)
@@ -2576,30 +2562,41 @@ void WebServerManager::registerRoutes() {
             return;
         }
 
-        SpeedConfig candidate = SettingsService::instance().getSpeedConfig();
-        if (doc.containsKey("maxAchievableSpeedKmh")) {
-            candidate.maxAchievableSpeedKmh = doc["maxAchievableSpeedKmh"].as<float>();
-        }
-        if (doc.containsKey("maxAchievableSpeedVerified")) {
-            candidate.maxAchievableSpeedVerified = doc["maxAchievableSpeedVerified"].as<bool>();
-        }
-        if (doc.containsKey("commandMapValid")) {
-            candidate.commandMapValid = doc["commandMapValid"].as<bool>();
-        }
-        if (doc["points"].is<JsonArray>()) {
-            JsonArray arr = doc["points"].as<JsonArray>();
-            candidate.pointCount = std::min(arr.size(), kMaxSpeedCalibrationPoints);
-            for (size_t i = 0; i < candidate.pointCount; ++i) {
-                candidate.points[i].measuredPhysicalSpeedKmh = arr[i]["measuredPhysicalSpeedKmh"] | 0.0f;
-                candidate.points[i].treadmillCommandKmh = arr[i]["treadmillCommandKmh"] | 0.0f;
-            }
-        } else if (doc.containsKey("points") && doc["points"].isNull()) {
-            candidate.pointCount = 0;
-            candidate.commandMapValid = false;
-        }
-
         char errBuf[128] = {};
-        if (!SpeedCalibration::validateCandidate(candidate, errBuf, sizeof(errBuf))) {
+        bool validationFailed = false;
+        SpeedConfig savedCfg{};
+        const bool saved = SettingsService::instance().updateSpeedConfigAtomic(
+            [&](SpeedConfig& candidate) -> bool {
+                if (doc.containsKey("maxAchievableSpeedKmh")) {
+                    candidate.maxAchievableSpeedKmh = doc["maxAchievableSpeedKmh"].as<float>();
+                }
+                if (doc.containsKey("maxAchievableSpeedVerified")) {
+                    candidate.maxAchievableSpeedVerified = doc["maxAchievableSpeedVerified"].as<bool>();
+                }
+                if (doc.containsKey("commandMapValid")) {
+                    candidate.commandMapValid = doc["commandMapValid"].as<bool>();
+                }
+                if (doc["points"].is<JsonArray>()) {
+                    JsonArray arr = doc["points"].as<JsonArray>();
+                    candidate.pointCount = std::min(arr.size(), kMaxSpeedCalibrationPoints);
+                    for (size_t i = 0; i < candidate.pointCount; ++i) {
+                        candidate.points[i].measuredPhysicalSpeedKmh = arr[i]["measuredPhysicalSpeedKmh"] | 0.0f;
+                        candidate.points[i].treadmillCommandKmh = arr[i]["treadmillCommandKmh"] | 0.0f;
+                    }
+                } else if (doc.containsKey("points") && doc["points"].isNull()) {
+                    candidate.pointCount = 0;
+                    candidate.commandMapValid = false;
+                }
+                if (!SpeedCalibration::validateCandidate(candidate, errBuf, sizeof(errBuf))) {
+                    validationFailed = true;
+                    return false;
+                }
+                return true;
+            },
+            &savedCfg
+        );
+
+        if (validationFailed) {
             JsonDocument errDoc;
             errDoc["error"] = errBuf[0] != '\0' ? errBuf : "Validation failed";
             AsyncResponseStream* stream = request->beginResponseStream("application/json");
@@ -2608,18 +2605,16 @@ void WebServerManager::registerRoutes() {
             request->send(stream);
             return;
         }
-
-        const bool saved = SettingsService::instance().saveSpeedConfig(candidate);
         if (!saved) {
             request->send(500, "application/json", "{\"error\":\"Failed to save speed configuration\"}");
             return;
         }
 
         if (commandStager_ != nullptr) {
-            commandStager_->onSpeedConfigUpdated(candidate);
+            commandStager_->onSpeedConfigUpdated(savedCfg);
         }
         if (systemManager_ != nullptr) {
-            systemManager_->onSpeedConfigUpdated(candidate);
+            systemManager_->onSpeedConfigUpdated(savedCfg);
         }
 
         request->send(200, "application/json", "{\"status\":\"saved\"}");
