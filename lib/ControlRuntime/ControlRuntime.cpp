@@ -707,8 +707,11 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                         speedVerify_.retried = false;
                     }
                 }
+                const uint32_t verifyDelayMs = (speedVerify_.startMeasuredKmh < kSpeedVerifyLowSpeedThresholdKmh)
+                    ? kSpeedVerifyLowSpeedDelayMs
+                    : kSpeedVerifyDelayMs;
                 if (speedVerify_.active &&
-                    static_cast<uint32_t>(nowMs - speedVerify_.completedMs) >= kSpeedVerifyDelayMs) {
+                    static_cast<uint32_t>(nowMs - speedVerify_.completedMs) >= verifyDelayMs) {
                     speedVerify_.active = false;
                     if (snapshot.speed.measurementValid && std::isfinite(snapshot.speed.speedKmh)) {
                         const float meas = snapshot.speed.speedKmh;
@@ -719,8 +722,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                         if (err > kSpeedVerifyErrorKmh && progress < kSpeedVerifyMinProgressKmh && !speedVerify_.retried) {
                             speedVerify_.retried = true;
                             DiagnosticsLog::instance().addEntryf(
-                                "[SpeedVerify] Belt did not respond after 2.5s (meas=%.1f tgt=%.1f), retrying",
-                                meas, tgt);
+                                "[SpeedVerify] Belt did not respond after %.1fs (meas=%.1f tgt=%.1f), retrying",
+                                static_cast<float>(verifyDelayMs) / 1000.0f, meas, tgt);
                             controller_.resetAcceptedSpeedTarget();
                             controller_.submitSpeedTarget(tgt, nowMs);
                         } else if (err <= kSpeedVerifyErrorKmh || progress >= kSpeedVerifyMinProgressKmh) {
