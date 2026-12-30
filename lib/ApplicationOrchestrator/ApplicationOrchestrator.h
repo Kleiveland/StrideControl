@@ -127,6 +127,7 @@ public:
 
     HeartRateClient* getHeartRateClient() const { return deps_.hrClient; }
     RunnerDynamics* getRunnerDynamics() const { return deps_.runnerDynamics; }
+    ImuInterface* getImuInterface() const { return deps_.imuInterface; }
     const BleConfig& getBleConfig() const { return deps_.bleConfig; }
     void updateBleConfig(const BleConfig& cfg);
 

@@ -437,6 +437,12 @@ void setup() {
         if (attempt > 0) delay(50);
         imuOk = s_imuInterface.begin();
     }
+    if (imuOk) {
+        const float savedImuZero = stridecontrol::SettingsService::instance().getInclineConfig().imuZeroAngleDeg;
+        if (std::isfinite(savedImuZero) && savedImuZero >= -45.0f && savedImuZero <= 45.0f) {
+            s_imuInterface.applyZeroAngleDeg(savedImuZero);
+        }
+    }
     const bool csafeOk = s_csafeInterface.begin();
 
     stridecontrol::RunnerDynamicsConfig runnerConfig;

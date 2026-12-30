@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #ifndef STRIDECONTROL_INCLINECALIBRATIONTYPES_H
 #define STRIDECONTROL_INCLINECALIBRATIONTYPES_H
 
@@ -41,6 +41,7 @@ struct InclineConfig {
     bool commandMapValid = false;
     float maxAchievableInclinePct = 15.0f; // Confirmed real user-visible range is 0-15%
     bool maxAchievableInclineVerified = false;
+    float imuZeroAngleDeg = 0.0f;          // Persisted flat-deck (0%) IMU zero reference
     CalibrationSource source = CalibrationSource::Unknown;
     uint32_t calibratedAtMs = 0;
 };

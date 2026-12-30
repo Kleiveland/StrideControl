@@ -183,6 +183,7 @@ InclineConfig SettingsService::getInclineConfig() {
             prefs.getBytes("inc_data", cfg.points.data(), cfg.pointCount * sizeof(InclineCalibrationPoint));
             cfg.source = static_cast<CalibrationSource>(prefs.getUChar("inc_src", static_cast<uint8_t>(CalibrationSource::Unknown)));
             cfg.calibratedAtMs = prefs.getUInt("inc_cal_ms", 0);
+            cfg.imuZeroAngleDeg = prefs.getFloat("imu_zero", 0.0f);
             prefs.end();
         }
         xSemaphoreGive(mutex_);
@@ -267,6 +268,7 @@ bool SettingsService::saveInclineConfig(const InclineConfig& config) {
             }
             prefs.putUChar("inc_src", static_cast<uint8_t>(config.source));
             prefs.putUInt("inc_cal_ms", config.calibratedAtMs);
+            prefs.putFloat("imu_zero", config.imuZeroAngleDeg);
             prefs.end();
             ok = true;
         }

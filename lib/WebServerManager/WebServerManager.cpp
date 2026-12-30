@@ -3085,6 +3085,56 @@ void WebServerManager::registerRoutes() {
     };
     server_.on("/api/v1/commissioning/ramptest/start", HTTP_POST, rampTestStartHandler, nullptr, commandBodyBuffer);
 
+    // GET /api/v1/calibration/ramp
+    server_.on("/api/v1/calibration/ramp", HTTP_GET, [](AsyncWebServerRequest* request) {
+        const RampCalibrationConfig cfg = SettingsService::instance().getRampCalibrationConfig();
+        AsyncResponseStream* stream = request->beginResponseStream("application/json");
+        stream->addHeader("Access-Control-Allow-Origin", "*");
+        stream->addHeader("Cache-Control", "no-cache");
+        JsonDocument doc;
+        doc["calibrated"] = cfg.calibrated;
+        doc["deadTimeMs"] = cfg.deadTimeMs;
+        doc["loadMultiplier"] = cfg.loadMultiplier;
+        JsonArray accel = doc["accelMsPerKmh"].to<JsonArray>();
+        JsonArray decel = doc["decelMsPerKmh"].to<JsonArray>();
+        for (int i = 0; i < 3; ++i) {
+            accel.add(cfg.accelMsPerKmh[i]);
+            decel.add(cfg.decelMsPerKmh[i]);
+        }
+        serializeJson(doc, *stream);
+        request->send(stream);
+    });
+
+    // POST /api/v1/commissioning/imu/zero
+    server_.on("/api/v1/commissioning/imu/zero", HTTP_POST, [this](AsyncWebServerRequest* request) {
+        if (systemManager_ != nullptr) {
+            if (auto* orch = systemManager_->getOrchestrator()) {
+                const ApplicationSnapshot snap = orch->getSnapshot();
+                if (!snap.imu.deckAngleValid || !std::isfinite(snap.imu.relativeDeckAngleDeg)) {
+                    request->send(400, "application/json", "{\"error\":\"imu_angle_not_valid\"}");
+                    return;
+                }
+                const float newZeroDeg = snap.imu.relativeDeckAngleDeg + snap.imu.zeroAngleDeg;
+                if (!std::isfinite(newZeroDeg) || newZeroDeg < -45.0f || newZeroDeg > 45.0f) {
+                    request->send(400, "application/json", "{\"error\":\"imu_angle_out_of_range\"}");
+                    return;
+                }
+                InclineConfig incCfg = SettingsService::instance().getInclineConfig();
+                incCfg.imuZeroAngleDeg = newZeroDeg;
+                if (!SettingsService::instance().saveInclineConfig(incCfg)) {
+                    request->send(500, "application/json", "{\"error\":\"nvs_save_failed\"}");
+                    return;
+                }
+                orch->requestInclineCommissioningAction(false, true);
+                char buf[96];
+                snprintf(buf, sizeof(buf), "{\"status\":\"imu_zeroed\",\"imuZeroAngleDeg\":%.3f}", newZeroDeg);
+                request->send(200, "application/json", buf);
+                return;
+            }
+        }
+        request->send(503, "application/json", "{\"error\":\"orchestrator_unavailable\"}");
+    });
+
     // GET /api/v1/commissioning/ramptest/status
     server_.on("/api/v1/commissioning/ramptest/status", HTTP_GET, [this](AsyncWebServerRequest* request) {
         if (commandStager_ == nullptr) {
@@ -3672,6 +3722,7 @@ void WebServerManager::registerRoutes() {
         JsonObject incObj = doc["incline"].to<JsonObject>();
         incObj["maxAchievableInclinePct"] = inc.maxAchievableInclinePct;
         incObj["maxAchievableInclineVerified"] = inc.maxAchievableInclineVerified;
+        incObj["imuZeroAngleDeg"] = inc.imuZeroAngleDeg;
         incObj["commandMapValid"] = inc.commandMapValid;
         incObj["source"] = static_cast<uint8_t>(inc.source);
         incObj["calibratedAtMs"] = inc.calibratedAtMs;
@@ -3914,6 +3965,12 @@ void WebServerManager::registerRoutes() {
             if (iObj["maxAchievableInclineVerified"].is<bool>()) {
                 candIncline.maxAchievableInclineVerified = iObj["maxAchievableInclineVerified"].as<bool>();
             }
+            if (iObj["imuZeroAngleDeg"].is<float>()) {
+                const float z = iObj["imuZeroAngleDeg"].as<float>();
+                if (std::isfinite(z) && z >= -45.0f && z <= 45.0f) {
+                    candIncline.imuZeroAngleDeg = z;
+                }
+            }
             if (iObj["commandMapValid"].is<bool>()) {
                 candIncline.commandMapValid = iObj["commandMapValid"].as<bool>();
             }
@@ -4154,6 +4211,13 @@ void WebServerManager::registerRoutes() {
             }
             if (systemManager_ != nullptr) {
                 systemManager_->onSpeedConfigUpdated(candSpeed);
+            }
+        }
+        if (hasIncline && systemManager_ != nullptr) {
+            if (auto* orch = systemManager_->getOrchestrator()) {
+                if (auto* imu = orch->getImuInterface()) {
+                    imu->applyZeroAngleDeg(candIncline.imuZeroAngleDeg);
+                }
             }
         }
         if (hasHold && systemManager_ != nullptr) {
@@ -4559,6 +4623,11 @@ bool WebServerManager::rollbackToLastKnownGood(char* errBuf, size_t errBufLen) {
         systemManager_->onSpeedConfigUpdated(lastKnownGoodSnapshot_.speed);
         systemManager_->onMaintenanceConfigUpdated(lastKnownGoodSnapshot_.maintenance);
         systemManager_->getControlRuntime().onHoldConfigUpdated(lastKnownGoodSnapshot_.hold);
+        if (auto* orch = systemManager_->getOrchestrator()) {
+            if (auto* imu = orch->getImuInterface()) {
+                imu->applyZeroAngleDeg(lastKnownGoodSnapshot_.incline.imuZeroAngleDeg);
+            }
+        }
     }
 
     return allOk;
