@@ -643,7 +643,7 @@ void HeartRateClient::update(uint32_t nowMs) {
         : HeartRateClientTiming::SCAN_DURATION_MS;
 
     if (internalState_ == HeartRateInternalState::Scanning &&
-        (nowMs - stateEntryTimestampMs_ >= scanDuration)) {
+        static_cast<int32_t>(nowMs - stateEntryTimestampMs_) >= static_cast<int32_t>(scanDuration)) {
         scanStopMgr = bleManager_;
         wasDiscoveryTimeout = isDiscoveryScan_;
         isDiscoveryScan_ = false;
@@ -872,7 +872,13 @@ void HeartRateClient::update(uint32_t nowMs) {
         state_.sensorAddress[0] = '\0';
         state_.sensorName[0] = '\0';
         stateEntryTimestampMs_ = millis();
-        reconnectAttempts_++;
+        // Sensor was just seen advertising: cap backoff at 1 failure (3 s retry) on transient
+        // RF connect errors instead of inheriting a 15 s idle-scan backoff.
+        if (reconnectAttempts_ >= HeartRateClientTiming::RECONNECT_FAILURES_TIER1) {
+            reconnectAttempts_ = 1;
+        } else {
+            reconnectAttempts_++;
+        }
         metrics_.reconnectAttempts = reconnectAttempts_;
         logFailAttempts = reconnectAttempts_;
         logFailCooldownMs = calculateReconnectCooldownMs();
@@ -883,9 +889,11 @@ void HeartRateClient::update(uint32_t nowMs) {
         Serial.printf("[HRClient] Connection failed stage=%s err=%d (failure %u), cooldown %u ms\n",
                       failStage, lastErr, logFailAttempts, logFailCooldownMs);
         NimBLEDevice::deleteClient(localClient);
+        vTaskDelay(pdMS_TO_TICKS(50));
         if (pausedAdvForConnect && localScanMgr != nullptr) {
             localScanMgr->startAdvertising();
         }
+        return; // Do not fall through into CooldownWait check with stale nowMs
     }
 
     // 5. Cooldown / Retry (Only if a saved paired device is configured)
@@ -894,7 +902,7 @@ void HeartRateClient::update(uint32_t nowMs) {
     portENTER_CRITICAL(&mux_);
     const uint32_t currentCooldownMs = calculateReconnectCooldownMs();
     if (internalState_ == HeartRateInternalState::CooldownWait &&
-        (nowMs - stateEntryTimestampMs_ >= currentCooldownMs)) {
+        static_cast<int32_t>(nowMs - stateEntryTimestampMs_) >= static_cast<int32_t>(currentCooldownMs)) {
         if (config_.preferredHrMac[0] != '\0' && config_.autoConnectHr) {
             internalState_ = HeartRateInternalState::Scanning;
             state_.connectionState = HeartRateConnectionState::Scanning;
