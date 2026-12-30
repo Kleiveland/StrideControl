@@ -52,8 +52,8 @@ struct MaintenanceConfig {
  */
 struct RampCalibrationConfig {
     uint32_t deadTimeMs = 500;
-    float accelMsPerKmh[3] = {2000.0f, 800.0f, 1200.0f};
-    float decelMsPerKmh[3] = {1500.0f, 700.0f, 1000.0f};
+    float accelMsPerKmh[3] = {2046.0f, 1880.0f, 1917.0f}; // Measured on Sportsmaster T610
+    float decelMsPerKmh[3] = {3350.0f, 2355.0f, 2753.0f}; // Measured on Sportsmaster T610
     float loadMultiplier = 1.15f;
     bool calibrated = false;
     CalibrationSource source = CalibrationSource::Unknown;
