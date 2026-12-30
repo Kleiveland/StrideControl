@@ -136,6 +136,8 @@ public:
         report.maintenanceDistanceMeters = telem.snapshot.maintenance.totalDistanceMeters;
         report.maintenanceTimeSeconds = telem.snapshot.maintenance.totalTimeSeconds;
         report.maintenanceSavePending = telem.snapshot.maintenance.savePending;
+        report.speedAdjustState = "idle";
+        report.inclineAdjustState = "idle";
         runtime_.getLastPhysicalButton(
             report.lastPhysicalButtonName, report.lastPhysicalButtonAction,
             report.lastPhysicalButtonTimestampMs, report.lastPhysicalButtonDurationMs,

@@ -4209,7 +4209,14 @@ holdActions.end = () => {
     }
   }, 1800);
 };
-holdActions.toman = () => setMode('man');
+holdActions.toman = () => {
+  // Cleanly end the paused structured interval on firmware without jumping to the summary screen,
+  // then switch directly to Manual mode so the next Quick Start starts a true FreeRun session.
+  state.doneAck = true;
+  state.intStarted = false;
+  sendCommand('/api/v1/control/workout/finalize');
+  setMode('man');
+};
 holdActions.fin = () => {
   finalize();
   setTimeout(() => {
