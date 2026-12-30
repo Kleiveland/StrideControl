@@ -996,13 +996,13 @@ void WebServerManager::registerRoutes() {
                 JsonDocument doc;
                 DeserializationError err = deserializeJson(doc, buffer->data(), buffer->received);
                 if (!err) {
-                    if (doc.containsKey("speed")) {
+                    if (doc["speed"].is<JsonVariantConst>()) {
                         hasTarget = true;
                         targetSpeed = doc["speed"].as<float>();
-                    } else if (doc.containsKey("delta")) {
+                    } else if (doc["delta"].is<JsonVariantConst>()) {
                         hasDelta = true;
                         deltaSpeed = doc["delta"].as<float>();
-                    } else if (doc.containsKey("deltaSpeed")) {
+                    } else if (doc["deltaSpeed"].is<JsonVariantConst>()) {
                         hasDelta = true;
                         deltaSpeed = doc["deltaSpeed"].as<float>();
                     }
@@ -1153,11 +1153,11 @@ void WebServerManager::registerRoutes() {
                 JsonDocument doc;
                 DeserializationError err = deserializeJson(doc, buffer->data(), buffer->received);
                 if (!err) {
-                    if (doc.containsKey("userId")) {
+                    if (doc["userId"].is<JsonVariantConst>()) {
                         hasUserId = true;
                         userId = doc["userId"].as<uint8_t>();
                     }
-                    if (doc.containsKey("workoutId")) {
+                    if (doc["workoutId"].is<JsonVariantConst>()) {
                         hasWorkoutId = true;
                         workoutId = doc["workoutId"].as<uint16_t>();
                     }
@@ -1245,7 +1245,7 @@ void WebServerManager::registerRoutes() {
             free(buffer);
             request->_tempObject = nullptr;
 
-            if (err || !doc.containsKey("userId") || !doc.containsKey("workout")) {
+            if (err || !doc["userId"].is<JsonVariantConst>() || !doc["workout"].is<JsonVariantConst>()) {
                 request->send(400, "application/json", "{\"error\":\"Invalid or missing userId/workout\"}");
                 return;
             }
@@ -1390,7 +1390,7 @@ void WebServerManager::registerRoutes() {
         free(buffer);
         request->_tempObject = nullptr;
 
-        if (err || !doc.containsKey("userId") || !doc.containsKey("workoutId")) {
+        if (err || !doc["userId"].is<JsonVariantConst>() || !doc["workoutId"].is<JsonVariantConst>()) {
             request->send(400, "application/json", "{\"error\":\"Invalid or missing userId/workoutId\"}");
             return;
         }
@@ -1776,11 +1776,11 @@ void WebServerManager::registerRoutes() {
                 JsonDocument doc;
                 DeserializationError err = deserializeJson(doc, buffer->data(), buffer->received);
                 if (!err) {
-                    if (doc.containsKey("userId")) {
+                    if (doc["userId"].is<JsonVariantConst>()) {
                         hasUserId = true;
                         userId = doc["userId"].as<uint8_t>();
                     }
-                    if (doc.containsKey("isManual")) {
+                    if (doc["isManual"].is<JsonVariantConst>()) {
                         isManual = doc["isManual"].as<bool>();
                     }
                 }
@@ -1839,7 +1839,7 @@ void WebServerManager::registerRoutes() {
                 JsonDocument doc;
                 DeserializationError err = deserializeJson(doc, buffer->data(), buffer->received);
                 if (!err) {
-                    if (doc.containsKey("userId")) {
+                    if (doc["userId"].is<JsonVariantConst>()) {
                         hasUserId = true;
                         userId = doc["userId"].as<uint8_t>();
                     }
@@ -1901,13 +1901,13 @@ void WebServerManager::registerRoutes() {
                 JsonDocument doc;
                 DeserializationError err = deserializeJson(doc, buffer->data(), buffer->received);
                 if (!err) {
-                    if (doc.containsKey("incline")) {
+                    if (doc["incline"].is<JsonVariantConst>()) {
                         hasTarget = true;
                         targetIncline = doc["incline"].as<float>();
-                    } else if (doc.containsKey("delta")) {
+                    } else if (doc["delta"].is<JsonVariantConst>()) {
                         hasDelta = true;
                         deltaIncline = doc["delta"].as<float>();
-                    } else if (doc.containsKey("deltaIncline")) {
+                    } else if (doc["deltaIncline"].is<JsonVariantConst>()) {
                         hasDelta = true;
                         deltaIncline = doc["deltaIncline"].as<float>();
                     }
@@ -2524,9 +2524,9 @@ void WebServerManager::registerRoutes() {
         }
 
         float factor = 1.0f;
-        if (doc.containsKey("factor")) {
+        if (doc["factor"].is<JsonVariantConst>()) {
             factor = doc["factor"].as<float>();
-        } else if (doc.containsKey("systemSpeedKmh") && doc.containsKey("externalSpeedKmh")) {
+        } else if (doc["systemSpeedKmh"].is<JsonVariantConst>() && doc["externalSpeedKmh"].is<JsonVariantConst>()) {
             float sysSpd = doc["systemSpeedKmh"].as<float>();
             float extSpd = doc["externalSpeedKmh"].as<float>();
             if (!std::isfinite(sysSpd) || sysSpd <= 0.0f || !std::isfinite(extSpd) || extSpd <= 0.0f) {
@@ -2598,13 +2598,13 @@ void WebServerManager::registerRoutes() {
         SpeedConfig savedCfg{};
         const bool saved = SettingsService::instance().updateSpeedConfigAtomic(
             [&](SpeedConfig& candidate) -> bool {
-                if (doc.containsKey("maxAchievableSpeedKmh")) {
+                if (doc["maxAchievableSpeedKmh"].is<JsonVariantConst>()) {
                     candidate.maxAchievableSpeedKmh = doc["maxAchievableSpeedKmh"].as<float>();
                 }
-                if (doc.containsKey("maxAchievableSpeedVerified")) {
+                if (doc["maxAchievableSpeedVerified"].is<JsonVariantConst>()) {
                     candidate.maxAchievableSpeedVerified = doc["maxAchievableSpeedVerified"].as<bool>();
                 }
-                if (doc.containsKey("commandMapValid")) {
+                if (doc["commandMapValid"].is<JsonVariantConst>()) {
                     candidate.commandMapValid = doc["commandMapValid"].as<bool>();
                 }
                 if (doc["points"].is<JsonArray>()) {
@@ -2614,7 +2614,7 @@ void WebServerManager::registerRoutes() {
                         candidate.points[i].measuredPhysicalSpeedKmh = arr[i]["measuredPhysicalSpeedKmh"] | 0.0f;
                         candidate.points[i].treadmillCommandKmh = arr[i]["treadmillCommandKmh"] | 0.0f;
                     }
-                } else if (doc.containsKey("points") && doc["points"].isNull()) {
+                } else if (doc["points"].is<JsonVariantConst>() && doc["points"].isNull()) {
                     candidate.pointCount = 0;
                     candidate.commandMapValid = false;
                 }
@@ -2675,7 +2675,7 @@ void WebServerManager::registerRoutes() {
         DeserializationError err = deserializeJson(doc, buffer->data(), buffer->received);
         free(buffer);
         request->_tempObject = nullptr;
-        if (err || !doc.containsKey("bleStackEnabled")) {
+        if (err || !doc["bleStackEnabled"].is<JsonVariantConst>()) {
             request->send(400, "application/json", "{\"error\":\"Invalid or missing bleStackEnabled\"}");
             return;
         }
@@ -2779,7 +2779,7 @@ void WebServerManager::registerRoutes() {
         free(buffer);
         request->_tempObject = nullptr;
 
-        if (err || !doc.containsKey("address")) {
+        if (err || !doc["address"].is<JsonVariantConst>()) {
             request->send(400, "application/json", "{\"error\":\"Invalid JSON or missing address\"}");
             return;
         }
@@ -2791,7 +2791,7 @@ void WebServerManager::registerRoutes() {
         }
 
         uint8_t targetUserId = 0;
-        if (doc.containsKey("userId")) {
+        if (doc["userId"].is<JsonVariantConst>()) {
             targetUserId = doc["userId"].as<uint8_t>();
         } else if (telemetryProvider_ != nullptr) {
             TelemetryReport r{};
@@ -2872,7 +2872,7 @@ void WebServerManager::registerRoutes() {
             if (buffer->received > 0 && buffer->received <= buffer->capacity) {
                 JsonDocument doc;
                 if (!deserializeJson(doc, buffer->data(), buffer->received)) {
-                    if (doc.containsKey("userId")) {
+                    if (doc["userId"].is<JsonVariantConst>()) {
                         targetUserId = doc["userId"].as<uint8_t>();
                     }
                 }
@@ -3066,7 +3066,7 @@ void WebServerManager::registerRoutes() {
         free(buffer);
         request->_tempObject = nullptr;
 
-        if (err || !doc.containsKey("startSpeedKmh") || !doc.containsKey("targetSpeedKmh")) {
+        if (err || !doc["startSpeedKmh"].is<JsonVariantConst>() || !doc["targetSpeedKmh"].is<JsonVariantConst>()) {
             request->send(400, "application/json", "{\"error\":\"Invalid or missing startSpeedKmh or targetSpeedKmh\"}");
             return;
         }
@@ -3134,8 +3134,8 @@ void WebServerManager::registerRoutes() {
         free(buffer);
         request->_tempObject = nullptr;
 
-        if (err || !doc.containsKey("zone") || !doc.containsKey("direction") ||
-            !doc.containsKey("rampMsPerKmh") || !doc.containsKey("deadTimeMs")) {
+        if (err || !doc["zone"].is<JsonVariantConst>() || !doc["direction"].is<JsonVariantConst>() ||
+            !doc["rampMsPerKmh"].is<JsonVariantConst>() || !doc["deadTimeMs"].is<JsonVariantConst>()) {
             request->send(400, "application/json", "{\"error\":\"Invalid or missing parameters\"}");
             return;
         }
@@ -4254,7 +4254,7 @@ void WebServerManager::registerRoutes() {
 #if defined(STRIDECONTROL_TESTBENCH)
                 if (simRuntime_ != nullptr) {
                     bool targetState = true;
-                    if (doc.containsKey("active")) {
+                    if (doc["active"].is<JsonVariantConst>()) {
                         targetState = doc["active"].as<bool>();
                     } else {
                         // Toggle if no explicit active flag provided (e.g. clicking Emergency Stop in simulator UI)

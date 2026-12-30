@@ -157,7 +157,7 @@ function fmt(v){return Number(v).toFixed(1).replace('.',',')}
 function log(s){$('log').textContent=new Date().toLocaleTimeString()+'  '+s+'\n'+$('log').textContent}
 let hwPollTimer=null,hwPollInFlight=false;
 async function pollHardware(){
-  if(hwPollInFlight)return;
+  if(document.hidden||hwPollInFlight)return;
   hwPollInFlight=true;
   try{
     const res=await fetch('/api/v1/diagnostics/hardware',{cache:'no-cache'});
@@ -343,7 +343,7 @@ function updateOverview(data){
 
 let telemetryInFlight=false;
 async function fetchTelemetry(){
-  if(telemetryInFlight)return;
+  if(document.hidden||telemetryInFlight)return;
   telemetryInFlight=true;
   try{
     const res=await fetch('/api/v1/telemetry',{cache:'no-cache'});
@@ -1650,6 +1650,7 @@ loadHoldCalibration();
 loadDeadTimeStatus();
 fetchTelemetry();
 setInterval(()=>{if(!rampTestInProgress)fetchTelemetry();},1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!rampTestInProgress){fetchTelemetry();if(hwPollTimer)pollHardware();}});
 </script>
 </body>
 </html>
