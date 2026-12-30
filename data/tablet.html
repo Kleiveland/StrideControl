@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sportsmaster T610</title>
 <style>
-:root{--ink:#03000B;--mut:#6B6B76;--line:#E3E3E9;--surf:#EFEFF3;--surf2:#F4F4F7;--red:#F8283B;--dst:#D1001F;--fit:1}
+:root{--ink:#000000;--mut:#6B6B76;--line:#E3E3E9;--surf:#EFEFF3;--surf2:#F4F4F7;--red:#F8283B;--dst:#D1001F;--fit:1}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden;background:#fff}
 body{font:500 22px/1.2 Roboto,system-ui,-apple-system,'Segoe UI',sans-serif;color:var(--ink);font-variant-numeric:tabular-nums;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
@@ -222,7 +222,7 @@ input{font:inherit;color:inherit}
     <div style="display:flex;flex-direction:column;min-height:0">
       <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">ØKT IGJEN</span></span><span class="v"><b class="n" id="r-left" style="font-size:68px">--</b></span></div>
       <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">DISTANSE</span></span><span class="v"><b class="n" id="r-dist" style="font-size:68px">0.00</b><span class="u">km</span></span></div>
-      <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">FART<i class="pdot p-unknown" id="r-pdot" style="display:none"></i></span><span class="s" id="r-fsub"></span></span><span class="v"><b class="n" id="r-fart" style="font-size:68px">–:––</b><span class="u" id="r-fu">/km</span></span></div>
+      <div class="rowk" style="flex:1.3"><span class="l"><span class="lab">FART<i class="pdot p-unknown" id="r-pdot" style="display:none"></i></span><span class="s" id="r-fsub"></span></span><span class="v"><b class="n" id="r-fart" style="font-size:68px">0:00</b><span class="u" id="r-fu">/km</span></span></div>
       <div class="rowk" id="r-pr"><span class="l"><span class="lab">PULS</span></span><span class="v"><b class="n" id="r-puls" style="font-size:60px">--</b><span class="u">bpm</span></span></div>
       <div class="rowk"><span class="l"><span class="lab">STIGNING</span><span class="s" id="r-isub"></span></span><span class="v"><b class="n" id="r-inc" style="font-size:60px">0</b><span class="u">%</span></span></div>
       <div class="rowk" id="r-kr"><span class="l"><span class="lab">KLATRET</span></span><span class="v"><b class="n" id="r-klat" style="font-size:60px">0</b><span class="u">m</span></span></div>
@@ -240,9 +240,9 @@ input{font:inherit;color:inherit}
   </div>
 </section>
 
-<section id="s-done" class="scr" style="padding:0;background:#0B0B0D;gap:0">
+<section id="s-done" class="scr" style="padding:0;background:#000000;gap:0">
   <canvas id="d-canvas" width="1280" height="800" style="display:block;width:1280px;height:800px"></canvas>
-  <button class="btn" data-act="doneok" style="position:absolute;top:44px;right:48px;width:200px;height:62px;background:#FFFFFF;color:#0B0B0D;border-radius:4px;font-size:24px;font-weight:700;letter-spacing:.04em;gap:12px"><span>FERDIG</span><span>&#8250;</span></button>
+  <button class="btn" data-act="doneok" style="position:absolute;top:44px;right:48px;width:200px;height:62px;background:#FFFFFF;color:#000000;border-radius:4px;font-size:24px;font-weight:700;letter-spacing:.04em;gap:12px"><span>FERDIG</span><span>&#8250;</span></button>
 </section>
 
 <section id="s-setup" class="scr">
@@ -2367,15 +2367,15 @@ function manualAdjustText(st, noun) {
   return '';
 }
 
-function liveSpeedDisplay(spd, isPaused) {
-  if (isPaused || !isFiniteNumber(spd)) {
-    return { text: state.showPace ? '–:––' : '--', unit: speedUnitLabel(), autoKmh: false };
+function liveSpeedDisplay(spd, isPaused, isConnected) {
+  if (!isConnected || !isFiniteNumber(spd)) {
+    return { text: '--', unit: speedUnitLabel(), autoKmh: false };
   }
-  if (state.showPace && spd >= 0.5 && spd < 3.0) {
+  if (isPaused || spd < 0.5) {
+    return { text: state.showPace ? '0:00' : '0.0', unit: speedUnitLabel(), autoKmh: false };
+  }
+  if (state.showPace && spd < 3.0) {
     return { text: formatOneDecimal(spd), unit: 'km/t', autoKmh: true };
-  }
-  if (state.showPace && spd < 0.5) {
-    return { text: '–:––', unit: '/km', autoKmh: false };
   }
   return { text: formatSpeed(spd), unit: speedUnitLabel(), autoKmh: false };
 }
@@ -2451,7 +2451,7 @@ function updMan() {
     hasTgtS &&
     isFiniteNumber(spd) &&
     Math.abs(T.targetSpeedKmh - spd) > 0.5;
-  const mSpdDisp = liveSpeedDisplay(dispSpd, paused || (!belt && (!isFiniteNumber(spd) || spd < 0.5)));
+  const mSpdDisp = liveSpeedDisplay(dispSpd, paused || (!belt && (!isFiniteNumber(spd) || spd < 0.5)), live);
   setText('m-fart', mSpdDisp.text);
   setText('m-fu', mSpdDisp.unit);
   byId('m-fart').classList.toggle('chg', !!adjS);
@@ -3023,7 +3023,7 @@ function updRun(force) {
     isFiniteNumber(spd) &&
     Math.abs(T.targetSpeedKmh - spd) > 0.5 &&
     !paused;
-  const rSpdDisp = liveSpeedDisplay(dispSpd, paused);
+  const rSpdDisp = liveSpeedDisplay(dispSpd, paused, live);
   setText('r-fart', rSpdDisp.text);
   setText('r-fu', rSpdDisp.unit);
   byId('r-fart').classList.toggle('chg', !!adjS);
@@ -3586,7 +3586,7 @@ function renderDoneCanvas(o) {
     }
   }
 
-  g.fillStyle = '#0B0B0D';
+  g.fillStyle = '#000000';
   g.fillRect(0, 0, CW, CH);
 
   // Header
@@ -3780,7 +3780,7 @@ function renderDoneCanvas(o) {
     timelineSegs.forEach((sg, i) => {
       const x1 = X(sg.t0), x2 = X(sg.t1);
       g.fillStyle = sg.color; g.fillRect(x1, barY, Math.max(2, x2 - x1), barH);
-      if (i > 0) { g.fillStyle = '#0B0B0D'; g.fillRect(x1 - 1, barY, 2, barH); }
+      if (i > 0) { g.fillStyle = '#000000'; g.fillRect(x1 - 1, barY, 2, barH); }
     });
     g.restore();
 
