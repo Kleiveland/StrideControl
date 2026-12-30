@@ -27,6 +27,21 @@
 
 namespace stridecontrol {
 
+struct PsramJsonAllocator : ArduinoJson::Allocator {
+    void* allocate(size_t size) override {
+        void* p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        return p ? p : malloc(size);
+    }
+    void deallocate(void* pointer) override {
+        free(pointer);
+    }
+    void* reallocate(void* ptr, size_t new_size) override {
+        void* p = heap_caps_realloc(ptr, new_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        return p ? p : realloc(ptr, new_size);
+    }
+};
+static PsramJsonAllocator s_psramJsonAllocator;
+
 struct PanicBreadcrumb {
     uint32_t magic;
     uint32_t uptimeSec;
@@ -334,7 +349,7 @@ void WebServerManager::registerRoutes() {
             return;
         }
 
-        JsonDocument doc;
+        JsonDocument doc(&s_psramJsonAllocator);
         doc["timestampMs"] = report.timestampMs;
         doc["authority"] = report.authority;
         doc["connectionWarningActive"] = report.connectionWarningActive;
@@ -357,6 +372,7 @@ void WebServerManager::registerRoutes() {
         runner["cadenceSpm"] = report.runnerCadenceSpm;
         runner["cadenceValid"] = report.runnerCadenceValid;
         runner["presence"] = report.runnerPresence;
+        runner["distancePauseReason"] = report.runnerDistancePauseReason;
 
         JsonObject imu = doc["imu"].to<JsonObject>();
         imu["relativeAngleDeg"] = report.imuRelativeAngleDeg;
@@ -456,18 +472,25 @@ void WebServerManager::registerRoutes() {
             }
             time_t now = time(nullptr);
             if (!due && now > 1700000000 && m.lubricationIntervalDays > 0) {
-                int y = 0, mon = 0, d = 0;
-                if (sscanf(m.lastLubricationDate, "%d-%d-%d", &y, &mon, &d) == 3) {
-                    struct tm tmService {};
-                    tmService.tm_year = y - 1900;
-                    tmService.tm_mon = mon - 1;
-                    tmService.tm_mday = d;
-                    time_t serviceTime = mktime(&tmService);
-                    if (serviceTime != static_cast<time_t>(-1) && now >= serviceTime) {
-                        uint32_t elapsedDays = static_cast<uint32_t>((now - serviceTime) / 86400);
-                        if (elapsedDays >= m.lubricationIntervalDays) {
-                            due = true;
-                        }
+                static char s_cachedLubDate[16]{};
+                static time_t s_cachedLubTime = static_cast<time_t>(-1);
+                if (strncmp(s_cachedLubDate, m.lastLubricationDate, sizeof(s_cachedLubDate)) != 0) {
+                    strncpy(s_cachedLubDate, m.lastLubricationDate, sizeof(s_cachedLubDate) - 1);
+                    s_cachedLubDate[sizeof(s_cachedLubDate) - 1] = '\0';
+                    s_cachedLubTime = static_cast<time_t>(-1);
+                    int y = 0, mon = 0, d = 0;
+                    if (sscanf(s_cachedLubDate, "%d-%d-%d", &y, &mon, &d) == 3) {
+                        struct tm tmService {};
+                        tmService.tm_year = y - 1900;
+                        tmService.tm_mon = mon - 1;
+                        tmService.tm_mday = d;
+                        s_cachedLubTime = mktime(&tmService);
+                    }
+                }
+                if (s_cachedLubTime != static_cast<time_t>(-1) && now >= s_cachedLubTime) {
+                    uint32_t elapsedDays = static_cast<uint32_t>((now - s_cachedLubTime) / 86400);
+                    if (elapsedDays >= m.lubricationIntervalDays) {
+                        due = true;
                     }
                 }
             }
@@ -727,9 +750,6 @@ void WebServerManager::registerRoutes() {
         request->send(404, "text/plain", "Not Found");
     });
 #endif
-
-    // Static asset handler from LittleFS root (no cache so updated HTML is always fetched)
-    server_.serveStatic("/", LittleFS, "/").setCacheControl("no-cache, no-store, must-revalidate");
 
     // -------------------------------------------------------------------------
     // Control Command API Routes (Producer interface into ControlTask queue)
@@ -4445,6 +4465,19 @@ void WebServerManager::registerRoutes() {
         }
     );
 #endif // STRIDECONTROL_TESTBENCH
+
+    // Register static file handler LAST so /api/* routes never incur LittleFS lookups,
+    // and block direct static access to internal JSON/temp storage files.
+    server_.serveStatic("/", LittleFS, "/")
+        .setCacheControl("no-cache, no-store, must-revalidate")
+        .setFilter([](AsyncWebServerRequest* request) -> bool {
+            const String& url = request->url();
+            if (url.startsWith("/api/") || url == "/settings.json" || url == "/settings.tmp" ||
+                url == "/backup_export.tmp" || url.startsWith("/hist_")) {
+                return false;
+            }
+            return true;
+        });
 }
 
 void WebServerManager::captureLastKnownGoodSnapshot() {
