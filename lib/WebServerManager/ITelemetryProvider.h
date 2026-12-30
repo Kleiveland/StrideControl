@@ -37,6 +37,7 @@ struct TelemetryReport {
     bool runnerCadenceValid = false;
     double beltDistanceKm = 0.0;
     const char* runnerPresence = "UNKNOWN";
+    uint8_t runnerDistancePauseReason = 0;
     float imuRelativeAngleDeg = 0.0f;
     bool imuDeckAngleValid = false;
     bool imuDataValid = false;

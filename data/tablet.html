@@ -3229,6 +3229,18 @@ function histPost(o) {
   state.histId = id;
   const r1x = (v) => (v == null ? null : Math.round(v * 10) / 10);
   const rec = state.rec || {};
+  if (rec.pStart != null) {
+    const endT = rec.pLastT != null ? rec.pLastT : o.durMs;
+    const durS = Math.max(0, (endT - rec.pStart) / 1000);
+    rec.pauseS = (rec.pauseS || 0) + durS;
+    if (durS > 1.0) {
+      if (!rec.ev) rec.ev = [];
+      rec.ev.push([Math.round(rec.pStart / 1000), Math.round(durS * 10) / 10, rec.pReason || 0]);
+    }
+    rec.pStart = null;
+    rec.pReason = null;
+    rec.pLastT = null;
+  }
   const ev = capPauseEvents(rec.ev || [], 24);
   const pauseCount = rec.pauseCount || 0;
   const pauseS = Math.round((rec.pauseS || 0) * 10) / 10;

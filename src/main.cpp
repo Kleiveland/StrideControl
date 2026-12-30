@@ -94,6 +94,7 @@ public:
         } else {
             report.runnerPresence = stridecontrol::runnerPresenceName(runnerPresence);
         }
+        report.runnerDistancePauseReason = static_cast<uint8_t>(telem.snapshot.runner.distancePauseReason);
         report.droppedEventsCount = runtime_.getComposite().getDroppedEventsCount();
         report.heartRateBpm = telem.snapshot.heartRate.heartRateBpm;
         report.heartRateValid = telem.snapshot.heartRate.heartRateValid;
@@ -267,6 +268,7 @@ public:
         report.imuDataValid = snap.imu.dataValid;
         report.beltDistanceKm = snap.runner.validatedDistanceKm;
         report.runnerPresence = stridecontrol::runnerPresenceName(snap.runner.presence);
+        report.runnerDistancePauseReason = static_cast<uint8_t>(snap.runner.distancePauseReason);
         report.droppedEventsCount = 0;
         report.heartRateBpm = snap.heartRate.heartRateBpm;
         report.heartRateValid = snap.heartRate.heartRateValid;
