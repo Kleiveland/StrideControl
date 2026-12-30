@@ -623,9 +623,12 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                 const bool isBounce = (gapMs < kSameButtonRefractoryMs);
                 if (inclineHold_.phase == ManualAdjustPhase::Settling &&
                     inclineHold_.isPlus == isPlus &&
-                    gapMs < kInclineChatterGapMs) {
-                    // Continuation chatter pulse of an active hold: stay in Settling and refresh timer.
-                    inclineHold_.settlingStartedMs = eventTs;
+                    gapMs < kHoldChatterResumeGapMs) {
+                    // Brief (<220 ms) switch chatter dropout mid-hold:
+                    // resume Holding seamlessly WITHOUT resetting lastRepeatStepMs,
+                    // matching Speed +/- so dead-reckoning continues ticking instead of freezing.
+                    inclineHold_.phase = ManualAdjustPhase::Holding;
+                    inclineHold_.lastBuzzerCount = console_.getBuzzerStartCount();
                 } else if (inclineHold_.phase == ManualAdjustPhase::Idle || inclineHold_.phase == ManualAdjustPhase::Settling) {
                     // Publish direction hint immediately on Pressed (before motor pulses start)
                     // so InclineSensor always attributes movement direction and keeps positionTrusted.

@@ -307,8 +307,12 @@ struct ConsoleInterface::Impl {
 
   // Fast E-Stop poll callable from Core 1 ConsoleCommand tight loops so ConsolePanel (prio 2)
   // starvation can never delay emergency stop detection or macro abort.
+  // Uses direct GPIO.in register read (~4 ns, matching readAtomic/buzzerIsr) so O1/O2 phase
+  // timing is completely unaffected.
   bool pollEstopFast() {
-    if (digitalRead(config.pins.estopIn) == LOW) {
+    const uint32_t pin = static_cast<uint32_t>(config.pins.estopIn);
+    const bool estopLow = (pin < 32 ? ((GPIO.in >> pin) & 1U) : ((GPIO.in1.val >> (pin - 32)) & 1U)) == 0;
+    if (estopLow) {
       if (!estopActive.exchange(true)) {
         ICommandIntentSink* sink = nullptr;
         portENTER_CRITICAL(&sinkMux);
@@ -389,11 +393,9 @@ struct ConsoleInterface::Impl {
     if (!waitFreshPhase(tracker, start, 40, last)) return ConsoleOutcome::PhaseTimeout;
     
     const uint32_t seqBefore = eventSequence.load();
-    const uint32_t buzzerStartsBefore = buzzerStartCount.load(std::memory_order_relaxed);
     const uint32_t droppedBefore = droppedEdges.load();
     const uint32_t pressStartUs = micros();
     const uint32_t pressStartMs = millis();
-    const uint16_t maxHoldMs = static_cast<uint16_t>(std::min<uint32_t>(180U, static_cast<uint32_t>(holdMs) + 60U));
     bool releasePending = false;
 
     while (!abortRequested.load()) {
@@ -401,14 +403,7 @@ struct ConsoleInterface::Impl {
       const uint8_t validBefore = tracker.valid;
       const bool changed = updateTracker(tracker);
       if (millis() - tracker.lastValidChangeMs > config.timing.phaseWatchdogMs) return ConsoleOutcome::WatchdogTimeout;
-      const uint32_t heldMs = millis() - pressStartMs;
-      const bool buzzerStarted = (buzzerStartCount.load(std::memory_order_relaxed) != buzzerStartsBefore);
-      // Closed-loop buzzer-aware hold:
-      // - Release once buzzer ACK has started (after minimum 35ms debounce)
-      // - Or extend up to maxHoldMs (<= 180ms, well below 500ms repeat) if buzzer hasn't started yet
-      if ((buzzerStarted && heldMs >= 35U) || heldMs >= maxHoldMs) {
-        releasePending = true;
-      }
+      if (millis() - pressStartMs >= holdMs) releasePending = true;
       if (releasePending && changed && validBefore == target && tracker.valid != target) break;
       if (isValidPhase(tracker.valid)) driveO2(o2Response(tracker.valid, micros() - tracker.validStartUs, button), last);
     }
@@ -646,16 +641,24 @@ struct ConsoleInterface::Impl {
     }
 
     // 1. Execute Mode Step (InstantSpeed / InstantIncline)
-    AckMetrics modeAck{}; uint8_t modeAttempt = 0; ConsoleOutcome modeOutcome;
+    // Retry on NoResponse OR MergedMulti (e.g. T610 still finishing a startup or previous-command beep)
+    // with a 500 ms cooldown on MergedMulti so the buzzer settles cleanly before retrying.
+    AckMetrics modeAck{}; uint8_t modeAttempt = 0; ConsoleOutcome modeOutcome = ConsoleOutcome::NoResponse;
     do {
       modeAttempt++;
-      if (modeAttempt > 1 && !cooldownYield(t, last, config.timing.retryCooldownMs)) {
-        modeOutcome = abortRequested.load() ? ConsoleOutcome::Aborted : ConsoleOutcome::SyncFailure;
-        break;
+      if (modeAttempt > 1) {
+        const uint32_t waitMs = (modeOutcome == ConsoleOutcome::MergedMulti) ? 500U : config.timing.retryCooldownMs;
+        if (!cooldownYield(t, last, waitMs)) {
+          modeOutcome = abortRequested.load() ? ConsoleOutcome::Aborted : ConsoleOutcome::SyncFailure;
+          break;
+        }
       }
-      emitEvent(c, modeAttempt == 1 ? CommandStatus::StepStarted : CommandStatus::Retrying, ConsoleOutcome::NoResponse, p[0].button, 1, n, modeAttempt, 0, AckMetrics{}, modeAttempt == 1 ? "Sending mode" : "Retry NO_RESPONSE", norm);
+      emitEvent(c, modeAttempt == 1 ? CommandStatus::StepStarted : CommandStatus::Retrying,
+                modeAttempt == 1 ? ConsoleOutcome::NoResponse : modeOutcome, p[0].button, 1, n, modeAttempt, 0,
+                AckMetrics{}, modeAttempt == 1 ? "Sending mode" : "Retry mode", norm);
       modeAck = {}; modeOutcome = pressOwned(t, last, p[0].button, p[0].holdMs, modeAck);
-    } while (modeOutcome == ConsoleOutcome::NoResponse && modeAttempt <= config.timing.maxLocalRetries && !abortRequested.load());
+    } while ((modeOutcome == ConsoleOutcome::NoResponse || modeOutcome == ConsoleOutcome::MergedMulti) &&
+             modeAttempt <= (config.timing.maxLocalRetries + 1U) && !abortRequested.load());
 
     if (modeOutcome != ConsoleOutcome::NormalSingle || abortRequested.load()) {
       emitEvent(c, abortRequested.load() ? CommandStatus::Aborted : CommandStatus::Failed, abortRequested.load() ? ConsoleOutcome::Aborted : modeOutcome, p[0].button, 1, n, modeAttempt, 0, modeAck, "Mode selection failed", norm);
@@ -774,7 +777,16 @@ struct ConsoleInterface::Impl {
       enterOutcome = pressOwned(t, last, ButtonId::Enter, p[enterIdx].holdMs, enterAck);
     } while (enterOutcome == ConsoleOutcome::NoResponse && enterAttempt <= config.timing.maxLocalRetries && !abortRequested.load());
 
-    if (enterOutcome != ConsoleOutcome::NormalSingle || abortRequested.load()) {
+    // On Enter, T610 occasionally emits a single longer confirmation beep (~172 ms, NORMAL_LONG,
+    // seg=1, edg=2) even though it accepted the speed/incline target. Accept single-segment
+    // NORMAL_LONG up to 250 ms on Enter while keeping digits/CLR strictly NORMAL_SINGLE.
+    const bool enterAccepted =
+        (enterOutcome == ConsoleOutcome::NormalSingle) ||
+        (enterOutcome == ConsoleOutcome::NormalLong &&
+         enterAck.eventCount == 1 &&
+         enterAck.segmentCount == 1 &&
+         enterAck.envelopeUs <= 250000U);
+    if (!enterAccepted || abortRequested.load()) {
       emitEvent(c, abortRequested.load() ? CommandStatus::Aborted : CommandStatus::Failed, abortRequested.load() ? ConsoleOutcome::Aborted : enterOutcome, ButtonId::Enter, enterIdx + 1, n, enterAttempt, sequenceRestarts, enterAck, "Enter failed", norm);
       releaseOwnership();
       active.store(false);

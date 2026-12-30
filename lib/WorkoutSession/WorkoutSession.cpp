@@ -782,6 +782,8 @@ void WorkoutSession::reportWorkSpeedAdjustment(float actualSpeedKmh) {
         if (clamped > 25.0f) clamped = 25.0f;
         hasRuntimeSpeedOverride_ = true;
         runtimeSpeedOverrideKmh_ = clamped;
+        acknowledgedHasSpeed_ = true;
+        acknowledgedSpeedTargetKmh_ = clamped;
         snapshot_.hasSpeedTarget = true;
         snapshot_.targetSpeedKmh = clamped;
     }
@@ -806,6 +808,8 @@ void WorkoutSession::reportStepInclineAdjustment(float actualInclinePct) {
     if (rounded > 15.0f) rounded = 15.0f;
     hasRuntimeInclineOverride_ = true;
     runtimeInclineOverridePct_ = rounded;
+    acknowledgedHasIncline_ = true;
+    acknowledgedInclineTargetPct_ = rounded;
     snapshot_.hasInclineTarget = true;
     snapshot_.targetInclinePct = rounded;
 }
@@ -1323,7 +1327,11 @@ bool WorkoutSession::resume(uint32_t nowMs) {
         runtimeStepTargetDurationMs_ += rampMs;
     }
 
-    emitStepCommandIntent(snapshot_.currentStep, forceReissue);
+    if (forceReissue) {
+        // Only reissue speed/incline commands on 2x Stop / direct InUse->Ready / E-Stop.
+        // On 1x Stop (PAUSED), T610 preserves both speed and incline physically.
+        emitStepCommandIntent(snapshot_.currentStep, true);
+    }
     wasEmergencyStopped_ = false;
     snapshot_.wasEmergencyStopped = false;
     restartReissuePending_ = false;
