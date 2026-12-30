@@ -584,7 +584,7 @@ const pad2 = (n) => String(n).padStart(2, '0');
 const isFiniteNumber = (value) => typeof value === 'number' && isFinite(value);
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const roundToTenth = (value) => Math.round(value * 10) / 10;
-const formatOneDecimal = (n) => n.toFixed(1).replace('.', ',');
+const formatOneDecimal = (n) => n.toFixed(1);
 const formatIntOrDecimal = (n) => (Number.isInteger(n) ? String(n) : formatOneDecimal(n));
 
 function formatPace(kmh) {
@@ -1558,7 +1558,7 @@ const W = {
   pend: null,
 };
 const okName = (n) => !!n && !!String(n).trim() && !/^bruker\s*\d+$/i.test(String(n).trim());
-const kmTxt = (k) => (k == null ? '–' : k.toFixed(2).replace('.', ','));
+const kmTxt = (k) => (k == null ? '–' : k.toFixed(2));
 const isInUse = (id) =>
   !!W.active &&
   W.active.userId === W.uid &&
@@ -1788,7 +1788,7 @@ editorHooks.afterListRendered = () => {
 const cellDur = (o) =>
   o.dm === 'm'
     ? o.dv >= 1000 && o.dv % 100 === 0
-      ? String(o.dv / 1000).replace('.', ',') + 'km'
+      ? String(o.dv / 1000) + 'km'
       : o.dv + 'm'
     : fmtDur(o.dv);
 
@@ -1860,7 +1860,7 @@ function trowHtml(key, o, k, ro, inGrp, fix) {
     dis +
     ' autocomplete="off">' +
     '<input data-c="vp" value="' +
-    (vpOk && o.vp ? (o.vp > 0 ? '+' : '-') + String(Math.abs(o.vp)).replace('.', ',') : '') +
+    (vpOk && o.vp ? (o.vp > 0 ? '+' : '-') + String(Math.abs(o.vp)) : '') +
     '" placeholder="' +
     (vpOk ? '0' : '') +
     '" aria-label="Økning per gjentakelse"' +
@@ -1913,7 +1913,7 @@ function cellText(o, k, c) {
   if (c === 'dur') return cellDur(o);
   if (c === 'spd') return o.sm === 'fast' ? spText(o.v) : '';
   if (c === 'inc') return o.im === 'fast' ? o.i + '%' : '';
-  if (c === 'vp') return o.vp ? (o.vp > 0 ? '+' : '-') + String(Math.abs(o.vp)).replace('.', ',') : '';
+  if (c === 'vp') return o.vp ? (o.vp > 0 ? '+' : '-') + String(Math.abs(o.vp)) : '';
   return '';
 }
 
@@ -2370,7 +2370,7 @@ function fmtDur(s) {
 }
 
 function spText(v) {
-  const kmt = String(v).replace('.', ',') + 'km/t';
+  const kmt = String(v) + 'km/t';
   if (!state.showPace) return kmt;
   const sec = Math.round(3600 / v),
     p = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + '/km';
@@ -2381,13 +2381,13 @@ function stepLine(st, typ) {
   const dur =
     st.dm === 'm'
       ? st.dv >= 1000 && st.dv % 100 === 0
-        ? String(st.dv / 1000).replace('.', ',') + 'km'
+        ? String(st.dv / 1000) + 'km'
         : st.dv + 'm'
       : fmtDur(st.dv);
   let t = '- ' + TYPE_NAME[typ] + ' ' + dur;
   if (st.sm === 'fast') t += ' ' + spText(st.v);
   if (st.im === 'fast') t += ' ' + st.i + '%';
-  if (typ === 'd' && st.vp) t += ' ' + (st.vp > 0 ? '+' : '') + String(st.vp).replace('.', ',') + 'km/t';
+  if (typ === 'd' && st.vp) t += ' ' + (st.vp > 0 ? '+' : '') + String(st.vp) + 'km/t';
   return t;
 }
 
@@ -2747,7 +2747,7 @@ function renderHistDetail() {
   const hasHr = hrPts.length >= 2 || s.avgHr > 0;
   const hasDrags = rawLaps.some((l) => l && l[1] === 'd');
   const isManual = e.mode === 'manual' || rawLaps.length <= 1 || !hasDrags;
-  const fmt1 = (v) => (Number.isFinite(v) ? v.toFixed(1).replace('.', ',') : '–');
+  const fmt1 = (v) => (Number.isFinite(v) ? v.toFixed(1) : '–');
   const fmtMS = (sec) => { const s0 = Math.max(0, Math.round(sec || 0)); return Math.floor(s0 / 60) + ':' + pad2(s0 % 60); };
   const MONTHS = ['januar', 'februar', 'mars', 'april', 'mai', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'desember'];
   const fmtDate = (ts) => { const d = new Date(ts || Date.now()); return d.getDate() + '. ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear(); };
@@ -2896,7 +2896,7 @@ function renderHistDetail() {
   let bottomHtml = '';
   if (!isManual && laps.length) {
     bottomHtml = '<div class="hd-laps"><div class="hd-lap h' + (showIncCol ? ' inc' : '') + '"><span>Runde</span><span>Tid</span><span>Dist.</span><span>Fart</span>' + (showIncCol ? '<span>Stig.</span>' : '') + '<span>Puls</span><span>Maks</span></div>' +
-      laps.map((l) => '<div class="hd-lap' + (showIncCol ? ' inc' : '') + (l.k === 'r' ? ' rest' : '') + '"><span>' + escapeHtml(l.name) + '</span><span>' + fmtMS(l.sec) + '</span><span>' + (l.distM != null ? kmTxt(l.distM / 1000) : '–') + '</span><span>' + (l.v ? fmt1(l.v) : '–') + '</span>' + (showIncCol ? '<span>' + (l.inc >= 0.5 ? fmt1(l.inc).replace(',0', '') + '%' : '–') + '</span>' : '') + '<span>' + (l.hr || '–') + '</span><span>' + (l.maxHr || '–') + '</span></div>').join('') +
+      laps.map((l) => '<div class="hd-lap' + (showIncCol ? ' inc' : '') + (l.k === 'r' ? ' rest' : '') + '"><span>' + escapeHtml(l.name) + '</span><span>' + fmtMS(l.sec) + '</span><span>' + (l.distM != null ? kmTxt(l.distM / 1000) : '–') + '</span><span>' + (l.v ? fmt1(l.v) : '–') + '</span>' + (showIncCol ? '<span>' + (l.inc >= 0.5 ? fmt1(l.inc).replace('.0', '') + '%' : '–') + '</span>' : '') + '<span>' + (l.hr || '–') + '</span><span>' + (l.maxHr || '–') + '</span></div>').join('') +
       '</div>';
   } else {
     const st = [];
@@ -2906,7 +2906,7 @@ function renderHistDetail() {
     }
     if (s.maxKmh > 0.5) st.push('Maksfart ' + fmt1(s.maxKmh) + ' km/t');
     const mi = smp.reduce((m, q) => (Array.isArray(q) && q.length >= 6 && Number.isFinite(q[5]) ? Math.max(m, q[5] / 10) : m), 0);
-    if (mi >= 1.0) st.push('Maks stigning ' + fmt1(mi).replace(',0', '') + ' %');
+    if (mi >= 1.0) st.push('Maks stigning ' + fmt1(mi).replace('.0', '') + ' %');
     if (st.length) bottomHtml = '<div class="hd-mstats">' + st.join('   ·   ') + '</div>';
   }
 
@@ -3390,7 +3390,7 @@ function histImage() {
   c.width = CW;
   c.height = CH;
 
-  const fmt1 = (v) => (Number.isFinite(v) ? v.toFixed(1).replace('.', ',') : '–');
+  const fmt1 = (v) => (Number.isFinite(v) ? v.toFixed(1) : '–');
   const fmtPace = (kmh) => {
     if (!Number.isFinite(kmh) || kmh < 0.5) return '';
     const ps = Math.round(3600 / kmh);
@@ -3561,7 +3561,7 @@ function histImage() {
         b.shortLabel = lbl.shortLabel;
       } else if (b.type === 'transport') {
         const av = wAvg(b.laps, (l) => (l.v > 0 ? l.v : null));
-        b.fullLabel = av ? fmt1(av).replace(',0', '') + ' km/t' : 'Pause';
+        b.fullLabel = av ? fmt1(av).replace('.0', '') + ' km/t' : 'Pause';
       }
     });
 
