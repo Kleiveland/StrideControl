@@ -324,6 +324,20 @@ void TreadmillController::resetAcceptedSpeedTarget() {
     snapshot_.speedCommandTrustedForLearning = false;
 }
 
+void TreadmillController::resetAcceptedInclineTarget(uint32_t timestampMs) {
+    if (!initialized_) {
+        return;
+    }
+    snapshot_.acceptedInclineTargetPct = 0.0f;
+    snapshot_.inclineTargetValid = true;
+    snapshot_.acceptedInclineTargetSequence++;
+    if (snapshot_.acceptedInclineTargetSequence == 0) {
+        snapshot_.acceptedInclineTargetSequence++;
+    }
+    snapshot_.acceptedInclineTargetTimestampMs = timestampMs;
+    snapshot_.lastUpdateTimestampMs = timestampMs;
+}
+
 void TreadmillController::invalidateSpeedLearningTrust(uint32_t timestampMs) {
     if (!initialized_) {
         return;

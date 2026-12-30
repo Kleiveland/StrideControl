@@ -720,6 +720,26 @@ void WorkoutSession::registerPhysicalStop(uint32_t nowMs) {
     }
 }
 
+void WorkoutSession::registerDirectResetStop(uint32_t nowMs) {
+    if (!initialized_ || !snapshot_.active) {
+        return;
+    }
+    if (physicalStopCount_ >= 2) {
+        registerPhysicalStop(nowMs);
+        return;
+    }
+    // Rapid double-Stop caused CSAFE to jump directly InUse -> Ready between polls.
+    // Treat as full 2x Stop reset so resume() forces target reissue (not stuck at 1.0 km/h / 0%).
+    physicalStopCount_ = 2;
+    snapshot_.physicalStopCount = 2;
+    suspend(nowMs);
+    clearPendingCommandIntent();
+    restartReissuePending_ = true;
+    continuationWindowStartedMs_ = nowMs;
+    snapshot_.continuationWindowActive = true;
+    snapshot_.continuationWindowRemainingMs = config_.continuationWindowDurationMs;
+}
+
 bool WorkoutSession::dismissContinuationWindow() {
     if (!initialized_ || !snapshot_.continuationWindowActive) {
         return false;
@@ -1069,9 +1089,17 @@ void WorkoutSession::update(
         // Active step progression (hold step countdown after E-stop / 2x-stop restart
         // until the belt actually reaches target speed, with a 25 s safety ceiling).
         if (awaitingRestartSpeed_) {
-            const float tgtSpd = (hasRuntimeSpeedOverride_ && runtimeSpeedOverrideKmh_ > 0.0f)
-                ? runtimeSpeedOverrideKmh_
-                : snapshot_.currentStep.targetSpeedKmh;
+            float tgtSpd = 0.0f;
+            if (hasRuntimeSpeedOverride_ && runtimeSpeedOverrideKmh_ > 0.0f) {
+                tgtSpd = runtimeSpeedOverrideKmh_;
+            } else if (snapshot_.currentStep.speedMode == SpeedMode::FIXED) {
+                tgtSpd = snapshot_.currentStep.targetSpeedKmh;
+                if (snapshot_.currentStep.role == StepRole::WORK) {
+                    tgtSpd += speedAdjustmentShiftAppliedKmh_;
+                    if (tgtSpd < 0.8f) tgtSpd = 0.8f;
+                    if (tgtSpd > 25.0f) tgtSpd = 25.0f;
+                }
+            }
             const bool speedReached =
                 tgtSpd < 2.0f ||
                 (applicationSnapshot.speed.measurementValid &&
@@ -1133,7 +1161,13 @@ void WorkoutSession::update(
                     if (kArrivalGateEnabled && preFireTargetStepIndex_ != UINT8_MAX && preFireTargetStepIndex_ < workout_->totalSteps) {
                         const ExpandedStep& nextStep = workout_->steps[preFireTargetStepIndex_];
                         if (nextStep.speedMode == SpeedMode::FIXED) {
-                            const float speedDelta = std::abs(applicationSnapshot.speed.speedKmh - nextStep.targetSpeedKmh);
+                            float expectedSpd = nextStep.targetSpeedKmh;
+                            if (nextStep.role == StepRole::WORK) {
+                                expectedSpd += speedAdjustmentShiftAppliedKmh_;
+                                if (expectedSpd < 0.8f) expectedSpd = 0.8f;
+                                if (expectedSpd > 25.0f) expectedSpd = 25.0f;
+                            }
+                            const float speedDelta = std::abs(applicationSnapshot.speed.speedKmh - expectedSpd);
                             if (speedDelta > kArrivalSpeedToleranceKmh) {
                                 canAdvance = false;
                             }
@@ -1215,6 +1249,22 @@ bool WorkoutSession::suspend(uint32_t nowMs) {
     }
     snapshot_.state = WorkoutSessionState::Suspended;
     snapshot_.suspended = true;
+    if (userSkipActive_) {
+        if (savedTargetDurationMs_ > runtimeStepTargetDurationMs_) {
+            runtimeStepTargetDurationMs_ = savedTargetDurationMs_;
+            snapshot_.stepRemainingMs = (savedTargetDurationMs_ > stepElapsedMs_)
+                ? (savedTargetDurationMs_ - stepElapsedMs_) : 0;
+        }
+        userSkipActive_ = false;
+        savedTargetDurationMs_ = 0;
+        preFireTargetStepIndex_ = UINT8_MAX;
+        snapshot_.rampPreFireTargetStepIndex = UINT8_MAX;
+    }
+    preFireSent_ = false;
+    preFireLeadMs_ = 0;
+    snapshot_.rampPreFireActive = false;
+    snapshot_.rampPreFireSpeedChanging = false;
+    snapshot_.rampPreFireInclineChanging = false;
     snapshot_.rampCancelable = false;
     beltHasStoppedSinceSuspend_ = false;
     csafeLeftInUseSinceSuspend_ = false;
@@ -1238,12 +1288,16 @@ bool WorkoutSession::resume(uint32_t nowMs) {
     beltSeenMovingSinceStart_ = false;
     autoSuspendedOnLowSpeed_ = false;
 
-    if (snapshot_.currentStep.role == StepRole::WORK) {
-        // Extend this drag's target duration by the estimated time needed to ramp back up to
-        // target speed from a stopped belt, so the pause doesn't shorten the real, full-pace
-        // running time of the drag.
-        const uint32_t rampMs = estimateSpeedRampMs(0.0f, snapshot_.currentStep.targetSpeedKmh);
-        runtimeStepTargetDurationMs_ += rampMs;
+    float effTarget = 0.0f;
+    if (hasRuntimeSpeedOverride_ && runtimeSpeedOverrideKmh_ > 0.0f) {
+        effTarget = runtimeSpeedOverrideKmh_;
+    } else if (snapshot_.currentStep.speedMode == SpeedMode::FIXED) {
+        effTarget = snapshot_.currentStep.targetSpeedKmh;
+        if (snapshot_.currentStep.role == StepRole::WORK) {
+            effTarget += speedAdjustmentShiftAppliedKmh_;
+            if (effTarget < 0.8f) effTarget = 0.8f;
+            if (effTarget > 25.0f) effTarget = 25.0f;
+        }
     }
 
     // Confirmed T610 Test A/B/C (applies to both FreeRun and structured workouts):
@@ -1254,14 +1308,21 @@ bool WorkoutSession::resume(uint32_t nowMs) {
     if (forceReissue &&
         workout_ != &freeRunWorkout_ &&
         snapshot_.currentStep.durationType == DurationType::TIME_SECONDS) {
-        const float effTarget = (hasRuntimeSpeedOverride_ && runtimeSpeedOverrideKmh_ > 0.0f)
-            ? runtimeSpeedOverrideKmh_
-            : snapshot_.currentStep.targetSpeedKmh;
         if (effTarget >= 2.0f) {
             awaitingRestartSpeed_ = true;
             restartSpeedWaitStartMs_ = nowMs;
         }
     }
+
+    if (!awaitingRestartSpeed_ && snapshot_.currentStep.role == StepRole::WORK && effTarget >= 2.0f) {
+        // On 1x Stop pause (where awaitingRestartSpeed_ is not holding stepElapsedMs_),
+        // extend this drag's target duration by the estimated ramp time from a stopped belt
+        // so the pause doesn't shorten full-pace running time. Skip when awaitingRestartSpeed_
+        // is active (2x Stop / E-Stop) to avoid double ramp compensation.
+        const uint32_t rampMs = estimateSpeedRampMs(0.0f, effTarget);
+        runtimeStepTargetDurationMs_ += rampMs;
+    }
+
     emitStepCommandIntent(snapshot_.currentStep, forceReissue);
     wasEmergencyStopped_ = false;
     snapshot_.wasEmergencyStopped = false;

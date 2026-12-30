@@ -49,6 +49,7 @@ public:
 
     // Stop hierarchy handlers
     void registerPhysicalStop(uint32_t nowMs);
+    void registerDirectResetStop(uint32_t nowMs);
     bool dismissContinuationWindow();
     void registerEmergencyStop(uint32_t nowMs);
     void registerEmergencyStopCleared();

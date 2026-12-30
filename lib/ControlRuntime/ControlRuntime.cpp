@@ -323,6 +323,8 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
             inclineHold_.reset();
             inclineTracker_.abort(nowMs);
             dispatcher_.clearAllTargets();
+            controller_.resetAcceptedSpeedTarget();
+            controller_.resetAcceptedInclineTarget(nowMs);
             session_.registerEmergencyStop(nowMs);
             DiagnosticsLog::instance().addEntryf("[Safety] Emergency Stop engaged at %lu ms", static_cast<unsigned long>(nowMs));
             Serial.printf("[Safety] Emergency Stop engaged at %lu ms\n", static_cast<unsigned long>(nowMs));
@@ -367,17 +369,19 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                          snapshot.csafe.qualifiedState == CsafeMachineState::Ready) {
                     speedHold_.reset();
                     inclineHold_.reset();
+                    controller_.resetAcceptedInclineTarget(nowMs);
                     if (!estopEngaged) {
                         session_.registerPhysicalStop(nowMs);
                     }
                 }
-                // Physical Stop 3: InUse -> Ready (Direct reset / intentional stop)
+                // Physical Stop 3: InUse -> Ready (Direct reset / rapid 2x Stop between CSAFE polls)
                 else if (previousCsafeQualifiedState_ == CsafeMachineState::InUse &&
                          snapshot.csafe.qualifiedState == CsafeMachineState::Ready) {
                     speedHold_.reset();
                     inclineHold_.reset();
+                    controller_.resetAcceptedInclineTarget(nowMs);
                     if (!estopEngaged) {
-                        session_.registerPhysicalStop(nowMs);
+                        session_.registerDirectResetStop(nowMs);
                     }
                 }
                 previousCsafeQualifiedState_ = snapshot.csafe.qualifiedState;
@@ -548,18 +552,21 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                 }
             } else if (btnEvent.button == ButtonId::QuickStart) {
                 // Physical QuickStart is handled by treadmill hardware independently.
-                // On T610, QuickStart always restarts at 1.0 km/h and drives incline toward 0% (Down).
-                // Sync controller's physical speed baseline to 1.0 km/h so resumed interval targets
-                // (e.g. SetSpeed 4.0 after double-stop) never short-circuit to 0 relay pulses.
-                if (snapshot.speed.speedKmh < 0.5f ||
-                    (csafeValid && snapshot.csafe.qualifiedState == CsafeMachineState::Ready)) {
+                // Only when starting from READY/STARTING (belt reset) does T610 restart at 1.0 km/h
+                // and drive incline toward 0% (Down). From PAUSED (1x Stop), T610 preserves both
+                // speed and incline, so do not overwrite speed target or emit a false Down hint.
+                const bool isBeltResetStart = csafeValid &&
+                    (snapshot.csafe.qualifiedState == CsafeMachineState::Ready ||
+                     snapshot.csafe.qualifiedState == CsafeMachineState::Starting);
+                if (isBeltResetStart) {
                     controller_.observePhysicalSpeedAdjustment(1.0f, eventTs);
+                    controller_.observePhysicalInclineAdjustment(
+                        0.0f,
+                        static_cast<uint8_t>(InclineDirection::Down),
+                        InclineDirectionHintSource::PhysicalQuickStart,
+                        eventTs
+                    );
                 }
-                controller_.publishInclineDirectionHint(
-                    static_cast<uint8_t>(InclineDirection::Down),
-                    InclineDirectionHintSource::PhysicalQuickStart,
-                    eventTs
-                );
             } else if (btnEvent.button == ButtonId::SpeedPlus || btnEvent.button == ButtonId::SpeedMinus) {
                 if (rampTestTracker_.active() || estopEngagedNow) continue;
                 speedVerify_.clear();
@@ -1331,6 +1338,7 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 // Submits directly through ConsoleInterface so it joins the existing command
                 // queue and respects controller busy/idle state the same way any other command.
                 if (!rampTestTracker_.active()) {
+                    controller_.invalidateSpeedLearningTrust(cmdNowMs);
                     TreadmillCommand tCmd{};
                     tCmd.type = CommandType::PressButton;
                     tCmd.button = cmd.data.pressButton.button;
