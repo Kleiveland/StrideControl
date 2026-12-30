@@ -1112,11 +1112,13 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 // Anchor on the staged batch target when multiple StepSpeed commands arrive in one tick;
                 // otherwise prefer accepted target or fall back to observed belt speed.
                 const float observedSpd = (orchestrator_ != nullptr) ? orchestrator_->getSnapshot().speed.speedKmh : 0.0f;
+                const StagedTargets stagedBefore = dispatcher_.getStagedTargets();
                 const float beltMovingThreshold = session_.getConfig().beltMovingThresholdKmh;
-                const bool usedObserved = (!hasStagedSpeedInBatch && acceptedTarget <= beltMovingThreshold);
+                const bool usedDispatcherStaged = (!hasStagedSpeedInBatch && stagedBefore.pendingSpeed);
+                const bool usedObserved = (!hasStagedSpeedInBatch && !usedDispatcherStaged && acceptedTarget <= beltMovingThreshold);
                 const float currentSpd = hasStagedSpeedInBatch
                     ? stagedSpeedInBatch
-                    : (usedObserved ? observedSpd : acceptedTarget);
+                    : (usedDispatcherStaged ? stagedBefore.speedKmh : (usedObserved ? observedSpd : acceptedTarget));
 
                 DiagnosticsLog::instance().addEntryf(
                     "[StepSpeed] delta=%.2f: accepted=%.2f, observed=%.2f, threshold=%.2f, staged=%d -> baseline=%.2f (%s)",
@@ -1155,9 +1157,10 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
             }
             case ControlCommandType::StepIncline: {
                 inclineHold_.reset();
+                const StagedTargets stagedIncBefore = dispatcher_.getStagedTargets();
                 const float currentInc = hasStagedInclineInBatch
                     ? stagedInclineInBatch
-                    : controller_.getSnapshot().acceptedInclineTargetPct;
+                    : (stagedIncBefore.pendingIncline ? stagedIncBefore.inclinePct : controller_.getSnapshot().acceptedInclineTargetPct);
                 TargetContext ctx;
                 if (session_.isActive()) {
                     ctx.origin = TargetOrigin::SessionManualAdjustment;
@@ -1220,7 +1223,12 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                     dispatcher_.clearWorkoutTargets();
                     if (beforeSnap.currentStep.speedMode == SpeedMode::FREE) {
                         const float currentSpd = (orchestrator_ != nullptr) ? orchestrator_->getSnapshot().speed.speedKmh : 0.0f;
-                        controller_.submitSpeedTarget(currentSpd, cmdNowMs);
+                        TargetContext ctx;
+                        ctx.origin = TargetOrigin::SessionManualAdjustment;
+                        ctx.sessionGeneration = session_.getSessionGeneration();
+                        ctx.stepIndex = session_.getCurrentStepIndex();
+                        ctx.timestampMs = cmdNowMs;
+                        dispatcher_.stageSpeedTarget(currentSpd, ctx);
                     }
                 }
                 break;

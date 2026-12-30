@@ -850,7 +850,18 @@ struct ConsoleInterface::Impl {
         }
       }
 
-      if (active.load()) { cand = rep = ButtonId::Unknown; vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+      if (active.load()) {
+        if (rep != ButtonId::Unknown) {
+          uint32_t now = millis();
+          PhysicalButtonEvent e{rep, PhysicalButtonAction::Released, now, now - pressed, co1, co2};
+          xQueueSend(physicalEventQueue, &e, 0);
+          DiagnosticsLog::instance().addEntryf(
+              "[Panel] %s Released (command active) dur=%lums", buttonName(rep), static_cast<unsigned long>(now - pressed));
+        }
+        cand = rep = ButtonId::Unknown;
+        vTaskDelay(pdMS_TO_TICKS(10));
+        continue;
+      }
       uint8_t o1, o2; readAtomic(o1, o2); uint32_t now = millis(); ButtonId ob = decodePhysical(o1, o2);
       if (ob != ButtonId::Unknown) {
         if (ob != cand) { cand = ob; since = now; co1 = o1; co2 = o2; }
