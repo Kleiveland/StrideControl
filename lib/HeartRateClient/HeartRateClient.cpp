@@ -235,15 +235,11 @@ void HeartRateClient::end() {
 }
 
 void HeartRateClient::updateConfig(const BleConfig& config) {
-    BleManager* localMgr = nullptr;
-    bool revertProfile = false;
-    bool shouldDisconnect = false;
     portENTER_CRITICAL(&mux_);
     config_ = config;
     if (isDiscoveryScan_) {
         isDiscoveryScan_ = false;
-        revertProfile = true;
-        localMgr = bleManager_;
+        pendingRevertScanProfile_ = true;
     }
 
     const bool isCurrentlyConnected = (state_.connectionState == HeartRateConnectionState::Connected ||
@@ -254,7 +250,7 @@ void HeartRateClient::updateConfig(const BleConfig& config) {
         const char* currentAddr = (state_.connectedAddress[0] != '\0') ? state_.connectedAddress : pendingConnectAddress_;
         if (config_.preferredHrMac[0] == '\0' || !config_.autoConnectHr ||
             (currentAddr[0] != '\0' && strcasecmp(config_.preferredHrMac, currentAddr) != 0)) {
-            shouldDisconnect = true;
+            pendingDisconnect_ = true;
         }
     }
 
@@ -265,14 +261,6 @@ void HeartRateClient::updateConfig(const BleConfig& config) {
         stateEntryTimestampMs_ = millis() - HeartRateClientTiming::RECONNECT_COOLDOWN_MS;
     }
     portEXIT_CRITICAL(&mux_);
-
-    if (revertProfile && localMgr != nullptr) {
-        localMgr->setScanProfile(BleScanProfile::Background);
-    }
-
-    if (shouldDisconnect) {
-        disconnect();
-    }
 }
 
 BleConfig HeartRateClient::getConfig() const {
@@ -296,93 +284,35 @@ size_t HeartRateClient::getScanResults(BleScanResult* outResults, size_t maxResu
 }
 
 void HeartRateClient::startScan() {
-    BleManager* localMgr = nullptr;
+    // Non-blocking: defer actual NimBLE/BleManager scan start to BleLifecycle in update().
     portENTER_CRITICAL(&mux_);
-    const bool init = state_.initialized;
-    const bool shuttingDown = isShuttingDown_;
-    const bool trans = isTransitioningLifecycle_;
-    portEXIT_CRITICAL(&mux_);
-
-    if (!init || shuttingDown || trans ||
-        internalState_ == HeartRateInternalState::Connecting ||
-        internalState_ == HeartRateInternalState::ConnectedStreaming) {
-        return;
-    }
-    portENTER_CRITICAL(&mux_);
-    scanResultCount_ = 0;
-    isDiscoveryScan_ = true;
-    localMgr = bleManager_;
-    portEXIT_CRITICAL(&mux_);
-
-    if (localMgr == nullptr) {
-        return;
-    }
-
-    bool ok = localMgr->startScan(BleScanProfile::Discovery);
-
-    portENTER_CRITICAL(&mux_);
-    if (ok && !isShuttingDown_) {
-        state_.connectionState = HeartRateConnectionState::Scanning;
-        internalState_ = HeartRateInternalState::Scanning;
-        stateEntryTimestampMs_ = millis();
-    } else {
-        isDiscoveryScan_ = false;
+    if (state_.initialized && !isShuttingDown_ && !isTransitioningLifecycle_ &&
+        internalState_ != HeartRateInternalState::Connecting &&
+        internalState_ != HeartRateInternalState::ConnectedStreaming) {
+        scanResultCount_ = 0;
+        pendingStopScan_ = false;
+        pendingStartDiscoveryScan_ = true;
     }
     portEXIT_CRITICAL(&mux_);
 }
 
 void HeartRateClient::stopScan() {
-    BleManager* localMgr = nullptr;
+    // Non-blocking: defer actual NimBLE/BleManager scan stop to BleLifecycle in update().
     portENTER_CRITICAL(&mux_);
-    if (!state_.initialized || isShuttingDown_ || isTransitioningLifecycle_) {
-        portEXIT_CRITICAL(&mux_);
-        return;
-    }
-    const bool wasDiscovery = isDiscoveryScan_;
-    isDiscoveryScan_ = false;
-    localMgr = bleManager_;
-    portEXIT_CRITICAL(&mux_);
-
-    if (localMgr != nullptr) {
-        if (wasDiscovery) {
-            localMgr->setScanProfile(BleScanProfile::Background);
-        }
-        localMgr->stopScan();
-    }
-
-    portENTER_CRITICAL(&mux_);
-    if (internalState_ == HeartRateInternalState::Scanning && !connectPending_) {
-        state_.connectionState = HeartRateConnectionState::Disconnected;
-        internalState_ = HeartRateInternalState::Idle;
+    if (state_.initialized && !isShuttingDown_ && !isTransitioningLifecycle_) {
+        pendingStartDiscoveryScan_ = false;
+        pendingStopScan_ = true;
     }
     portEXIT_CRITICAL(&mux_);
 }
 
 void HeartRateClient::disconnect() {
-    ::NimBLEClient* localClient = nullptr;
+    // Non-blocking: defer NimBLEClient::disconnect() to BleLifecycle in update().
     portENTER_CRITICAL(&mux_);
-    if (!state_.initialized || isShuttingDown_ || isTransitioningLifecycle_) {
-        portEXIT_CRITICAL(&mux_);
-        return;
+    if (state_.initialized && !isShuttingDown_ && !isTransitioningLifecycle_) {
+        pendingDisconnect_ = true;
     }
-    localClient = client_;
-    internalState_ = HeartRateInternalState::Disconnecting;
-    state_.heartRateValid = false;
     portEXIT_CRITICAL(&mux_);
-
-    if (localClient != nullptr && localClient->isConnected()) {
-        localClient->disconnect();
-    } else {
-        portENTER_CRITICAL(&mux_);
-        state_.connectionState = HeartRateConnectionState::Disconnected;
-        state_.heartRateValid = false;
-        state_.connectedAddress[0] = '\0';
-        state_.sensorAddress[0] = '\0';
-        state_.sensorName[0] = '\0';
-        internalState_ = HeartRateInternalState::Idle;
-        hrChar_ = nullptr;
-        portEXIT_CRITICAL(&mux_);
-    }
 }
 
 void HeartRateClient::handleScanResult(const BleScanResult& result) {
@@ -526,6 +456,88 @@ void HeartRateClient::handleNotification(const uint8_t* pData, size_t length) {
 }
 
 void HeartRateClient::update(uint32_t nowMs) {
+    // 0. Process Deferred External Requests (serialized on BleLifecycle Core 0)
+    bool doDisconnect = false;
+    bool doStopScan = false;
+    bool wasDiscoveryOnStop = false;
+    bool doRevertProfile = false;
+    bool doStartDiscovery = false;
+    ::NimBLEClient* deferredDisconnectClient = nullptr;
+    BleManager* deferredMgr = nullptr;
+    portENTER_CRITICAL(&mux_);
+    if (state_.initialized && !isShuttingDown_ && !isTransitioningLifecycle_) {
+        deferredMgr = bleManager_;
+        if (pendingDisconnect_) {
+            pendingDisconnect_ = false;
+            doDisconnect = true;
+            deferredDisconnectClient = client_;
+            internalState_ = HeartRateInternalState::Disconnecting;
+            state_.heartRateValid = false;
+        }
+        if (pendingStopScan_) {
+            pendingStopScan_ = false;
+            doStopScan = true;
+            wasDiscoveryOnStop = isDiscoveryScan_;
+            isDiscoveryScan_ = false;
+        }
+        if (pendingRevertScanProfile_) {
+            pendingRevertScanProfile_ = false;
+            doRevertProfile = true;
+        }
+        if (pendingStartDiscoveryScan_) {
+            pendingStartDiscoveryScan_ = false;
+            if (internalState_ != HeartRateInternalState::Connecting &&
+                internalState_ != HeartRateInternalState::ConnectedStreaming) {
+                isDiscoveryScan_ = true;
+                doStartDiscovery = true;
+            }
+        }
+    }
+    portEXIT_CRITICAL(&mux_);
+
+    if (doDisconnect) {
+        if (deferredDisconnectClient != nullptr && deferredDisconnectClient->isConnected()) {
+            deferredDisconnectClient->disconnect();
+        } else {
+            portENTER_CRITICAL(&mux_);
+            state_.connectionState = HeartRateConnectionState::Disconnected;
+            state_.heartRateValid = false;
+            state_.connectedAddress[0] = '\0';
+            state_.sensorAddress[0] = '\0';
+            state_.sensorName[0] = '\0';
+            internalState_ = HeartRateInternalState::Idle;
+            hrChar_ = nullptr;
+            portEXIT_CRITICAL(&mux_);
+        }
+    }
+    if (doStopScan && deferredMgr != nullptr) {
+        if (wasDiscoveryOnStop) {
+            deferredMgr->setScanProfile(BleScanProfile::Background);
+        }
+        deferredMgr->stopScan();
+        portENTER_CRITICAL(&mux_);
+        if (internalState_ == HeartRateInternalState::Scanning && !connectPending_) {
+            state_.connectionState = HeartRateConnectionState::Disconnected;
+            internalState_ = HeartRateInternalState::Idle;
+        }
+        portEXIT_CRITICAL(&mux_);
+    }
+    if (doRevertProfile && deferredMgr != nullptr) {
+        deferredMgr->setScanProfile(BleScanProfile::Background);
+    }
+    if (doStartDiscovery && deferredMgr != nullptr) {
+        const bool ok = deferredMgr->startScan(BleScanProfile::Discovery);
+        portENTER_CRITICAL(&mux_);
+        if (ok && !isShuttingDown_) {
+            state_.connectionState = HeartRateConnectionState::Scanning;
+            internalState_ = HeartRateInternalState::Scanning;
+            stateEntryTimestampMs_ = nowMs;
+        } else {
+            isDiscoveryScan_ = false;
+        }
+        portEXIT_CRITICAL(&mux_);
+    }
+
     // 1. Ingest Pending Disconnect Event (tear down client cleanly; never reuse NimBLEClient across reconnects)
     ::NimBLEClient* clientToDeleteOnDisconnect = nullptr;
     portENTER_CRITICAL(&mux_);
@@ -622,6 +634,9 @@ void HeartRateClient::update(uint32_t nowMs) {
     // 3b. Scan Duration Watchdog (Enforce bounded scan window; never scan continuously)
     BleManager* scanStopMgr = nullptr;
     bool wasDiscoveryTimeout = false;
+    bool logBgScanTimeout = false;
+    uint32_t logBgAttempts = 0;
+    uint32_t logBgCooldownMs = 0;
     portENTER_CRITICAL(&mux_);
     const uint32_t scanDuration = isDiscoveryScan_
         ? HeartRateClientTiming::DISCOVERY_SCAN_DURATION_MS
@@ -641,12 +656,9 @@ void HeartRateClient::update(uint32_t nowMs) {
                 stateEntryTimestampMs_ = nowMs;
                 reconnectAttempts_++;
                 metrics_.reconnectAttempts = reconnectAttempts_;
-                const uint32_t nextCooldownMs = calculateReconnectCooldownMs();
-                stridecontrol::DiagnosticsLog::instance().addEntryf(
-                    "[HRClient] Background scan timed out (failure %u), cooldown %u ms",
-                    reconnectAttempts_, nextCooldownMs);
-                Serial.printf("[HRClient] Background scan timed out (failure %u), cooldown %u ms\n",
-                              reconnectAttempts_, nextCooldownMs);
+                logBgScanTimeout = true;
+                logBgAttempts = reconnectAttempts_;
+                logBgCooldownMs = calculateReconnectCooldownMs();
             } else {
                 // User just ran a discovery scan: reset backoff and reconnect immediately
                 reconnectAttempts_ = 0;
@@ -660,6 +672,14 @@ void HeartRateClient::update(uint32_t nowMs) {
         }
     }
     portEXIT_CRITICAL(&mux_);
+
+    if (logBgScanTimeout) {
+        stridecontrol::DiagnosticsLog::instance().addEntryf(
+            "[HRClient] Background scan timed out (failure %u), cooldown %u ms",
+            logBgAttempts, logBgCooldownMs);
+        Serial.printf("[HRClient] Background scan timed out (failure %u), cooldown %u ms\n",
+                      logBgAttempts, logBgCooldownMs);
+    }
 
     if (scanStopMgr != nullptr) {
         if (wasDiscoveryTimeout) {
@@ -727,6 +747,8 @@ void HeartRateClient::update(uint32_t nowMs) {
             if (pausedAdvForConnect && localScanMgr != nullptr) {
                 localScanMgr->startAdvertising();
             }
+            uint32_t logAttempts = 0;
+            uint32_t logCooldownMs = 0;
             portENTER_CRITICAL(&mux_);
             hrChar_ = nullptr;
             internalState_ = HeartRateInternalState::CooldownWait;
@@ -734,13 +756,14 @@ void HeartRateClient::update(uint32_t nowMs) {
             stateEntryTimestampMs_ = nowMs;
             reconnectAttempts_++;
             metrics_.reconnectAttempts = reconnectAttempts_;
-            const uint32_t nextCooldownMs = calculateReconnectCooldownMs();
+            logAttempts = reconnectAttempts_;
+            logCooldownMs = calculateReconnectCooldownMs();
+            portEXIT_CRITICAL(&mux_);
             stridecontrol::DiagnosticsLog::instance().addEntryf(
                 "[HRClient] Client creation failed (failure %u), cooldown %u ms",
-                reconnectAttempts_, nextCooldownMs);
+                logAttempts, logCooldownMs);
             Serial.printf("[HRClient] Client creation failed (failure %u), cooldown %u ms\n",
-                          reconnectAttempts_, nextCooldownMs);
-            portEXIT_CRITICAL(&mux_);
+                          logAttempts, logCooldownMs);
             return;
         }
 
@@ -784,6 +807,7 @@ void HeartRateClient::update(uint32_t nowMs) {
                             }
 
                             const uint32_t connectedNowMs = millis();
+                            bool logConnected = false;
                             portENTER_CRITICAL(&mux_);
                             if (!isShuttingDown_ && state_.initialized) {
                                 hrChar_ = localChar;
@@ -802,13 +826,17 @@ void HeartRateClient::update(uint32_t nowMs) {
                                 state_.batteryPercentValid = batValid;
                                 reconnectAttempts_ = 0;
                                 metrics_.reconnectAttempts = 0;
+                                logConnected = true;
+                            }
+                            portEXIT_CRITICAL(&mux_);
+
+                            if (logConnected) {
                                 stridecontrol::DiagnosticsLog::instance().addEntryf(
                                     "[HRClient] Connected to %s (%s) bat=%d%%(%d), reset reconnect attempts to 0",
                                     localTargetName, localTargetAddress, (int)batPct, batValid ? 1 : 0);
                                 Serial.printf("[HRClient] Connected to %s (%s) bat=%d%%(%d), reset reconnect attempts to 0\n",
                                               localTargetName, localTargetAddress, (int)batPct, batValid ? 1 : 0);
                             }
-                            portEXIT_CRITICAL(&mux_);
 
                             // Resume server advertising now that central connect/subscribe is complete.
                             if (pausedAdvForConnect && localScanMgr != nullptr) {
@@ -833,6 +861,8 @@ void HeartRateClient::update(uint32_t nowMs) {
         if (localClient->isConnected()) {
             localClient->disconnect();
         }
+        uint32_t logFailAttempts = 0;
+        uint32_t logFailCooldownMs = 0;
         portENTER_CRITICAL(&mux_);
         if (client_ == localClient) client_ = nullptr;
         hrChar_ = nullptr;
@@ -844,13 +874,14 @@ void HeartRateClient::update(uint32_t nowMs) {
         stateEntryTimestampMs_ = millis();
         reconnectAttempts_++;
         metrics_.reconnectAttempts = reconnectAttempts_;
-        const uint32_t nextCooldownMs = calculateReconnectCooldownMs();
+        logFailAttempts = reconnectAttempts_;
+        logFailCooldownMs = calculateReconnectCooldownMs();
+        portEXIT_CRITICAL(&mux_);
         stridecontrol::DiagnosticsLog::instance().addEntryf(
             "[HRClient] Connection failed stage=%s err=%d (failure %u), cooldown %u ms",
-            failStage, lastErr, reconnectAttempts_, nextCooldownMs);
+            failStage, lastErr, logFailAttempts, logFailCooldownMs);
         Serial.printf("[HRClient] Connection failed stage=%s err=%d (failure %u), cooldown %u ms\n",
-                      failStage, lastErr, reconnectAttempts_, nextCooldownMs);
-        portEXIT_CRITICAL(&mux_);
+                      failStage, lastErr, logFailAttempts, logFailCooldownMs);
         NimBLEDevice::deleteClient(localClient);
         if (pausedAdvForConnect && localScanMgr != nullptr) {
             localScanMgr->startAdvertising();

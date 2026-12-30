@@ -119,6 +119,12 @@ private:
     bool authEncrypted_{false};
     bool authBonded_{false};
 
+    // Deferred requests from external tasks (e.g. async_tcp) executed on BleLifecycle in update()
+    bool pendingStartDiscoveryScan_{false};
+    bool pendingStopScan_{false};
+    bool pendingDisconnect_{false};
+    bool pendingRevertScanProfile_{false};
+
     uint32_t lastDataReceivedMs_{0};
     uint32_t stateEntryTimestampMs_{0};
 
