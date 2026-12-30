@@ -117,11 +117,21 @@ bool TreadmillController::submitSpeedTarget(
         reqId = ++nextRequestId_;
     }
 
+    float currentConsoleSpeedKmh = 0.0f;
+    if (snapshot_.correctedConsoleSpeedValid) {
+        currentConsoleSpeedKmh = snapshot_.correctedConsoleSpeedKmh;
+    } else if (snapshot_.physicalSpeedTargetValid) {
+        const SpeedCalibrationResult curCal = calibration_.calculateCommand(snapshot_.acceptedPhysicalSpeedTargetKmh);
+        currentConsoleSpeedKmh = (curCal.status != SpeedCalibrationResultStatus::InvalidInput)
+            ? curCal.treadmillCommandKmh
+            : snapshot_.acceptedPhysicalSpeedTargetKmh;
+    }
+
     TreadmillCommand cmd{};
     cmd.requestId = reqId;
     cmd.type = CommandType::SetSpeed;
     cmd.value = calResult.treadmillCommandKmh;
-    cmd.currentValue = snapshot_.physicalSpeedTargetValid ? snapshot_.acceptedPhysicalSpeedTargetKmh : 0.0f;
+    cmd.currentValue = currentConsoleSpeedKmh;
     cmd.button = ButtonId::Unknown;
 
     if (!console_.submit(cmd, 0)) {

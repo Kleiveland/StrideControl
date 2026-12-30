@@ -89,6 +89,17 @@ public:
     );
 
     /**
+     * @brief Lightweight RAM-only pre-check for the 50 Hz loop. Advances the belt-stopped
+     *        debounce timer and returns true only when candidates exist and the 3 s debounce
+     *        has elapsed, avoiding unnecessary NVS/mutex access when idle or running.
+     */
+    bool isBeltStoppedCommitReady(
+        float measuredSpeedKmh,
+        CsafeMachineState csafeState,
+        uint32_t nowMs
+    );
+
+    /**
      * @brief Evaluates whether the belt has reached stationary state to trigger auto-commit.
      * @return true if an automatic EWMA calibration update was committed to activeConfigInOut.
      */

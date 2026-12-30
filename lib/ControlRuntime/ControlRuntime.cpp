@@ -294,22 +294,31 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
     );
     portEXIT_CRITICAL(&speedLearningMux_);
 
+    bool learningCommitReady = false;
+    portENTER_CRITICAL(&speedLearningMux_);
+    learningCommitReady = speedLearningTracker_.isBeltStoppedCommitReady(
+        snapshot.speed.speedKmh, snapshot.csafe.qualifiedState, nowMs);
+    portEXIT_CRITICAL(&speedLearningMux_);
+
     SpeedConfig savedCfg{};
-    const bool speedLearningSaved = SettingsService::instance().updateSpeedConfigAtomic(
-        [&](SpeedConfig& latestCfg) -> bool {
-            bool triggered = false;
-            portENTER_CRITICAL(&speedLearningMux_);
-            triggered = speedLearningTracker_.checkBeltStoppedTrigger(
-                snapshot.speed.speedKmh, snapshot.csafe.qualifiedState, latestCfg, nowMs);
-            portEXIT_CRITICAL(&speedLearningMux_);
-            if (!triggered) {
-                return false;
-            }
-            char errBuf[64]{0};
-            return SpeedCalibration::validateCandidate(latestCfg, errBuf, sizeof(errBuf));
-        },
-        &savedCfg
-    );
+    bool speedLearningSaved = false;
+    if (learningCommitReady) {
+        speedLearningSaved = SettingsService::instance().updateSpeedConfigAtomic(
+            [&](SpeedConfig& latestCfg) -> bool {
+                bool triggered = false;
+                portENTER_CRITICAL(&speedLearningMux_);
+                triggered = speedLearningTracker_.checkBeltStoppedTrigger(
+                    snapshot.speed.speedKmh, snapshot.csafe.qualifiedState, latestCfg, nowMs);
+                portEXIT_CRITICAL(&speedLearningMux_);
+                if (!triggered) {
+                    return false;
+                }
+                char errBuf[64]{0};
+                return SpeedCalibration::validateCandidate(latestCfg, errBuf, sizeof(errBuf));
+            },
+            &savedCfg
+        );
+    }
 
     if (speedLearningSaved) {
         calibration_.setConfiguration(savedCfg);

@@ -343,6 +343,33 @@ void SpeedLearningTracker::update(
     cand.lastObservedMs = nowMs;
 }
 
+bool SpeedLearningTracker::isBeltStoppedCommitReady(
+    float measuredSpeedKmh,
+    CsafeMachineState csafeState,
+    uint32_t nowMs
+) {
+    if (candidateCount_ == 0) {
+        stationaryActive_ = false;
+        stationarySinceMs_ = 0;
+        return false;
+    }
+
+    const bool beltStationary = (measuredSpeedKmh < 0.5f) && (csafeState != CsafeMachineState::InUse);
+    if (!beltStationary) {
+        stationaryActive_ = false;
+        stationarySinceMs_ = 0;
+        return false;
+    }
+
+    if (!stationaryActive_) {
+        stationaryActive_ = true;
+        stationarySinceMs_ = nowMs;
+        return false;
+    }
+
+    return (nowMs - stationarySinceMs_) >= 3000;
+}
+
 bool SpeedLearningTracker::checkBeltStoppedTrigger(
     float measuredSpeedKmh,
     CsafeMachineState csafeState,
