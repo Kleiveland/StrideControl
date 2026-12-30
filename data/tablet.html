@@ -1524,7 +1524,7 @@ const state = {
   T: null, live: false, lastOk: 0, lastTs: 0, capabilities: { minSpeedKmh: 0.8, maxSpeedKmh: 25, deadTimeMs: 3000 },
   showPace: storage.get('sc_pace_v1') !== '0', showManIncline: storage.get('sc_man_inc_v1') === '1', workouts: [], selId: null,
   doneAck: false, lastState: null, suspendedAt: null, intStarted: false,
-  t0: Date.now(), stale: false, noAuth: false,
+  t0: Date.now(), stale: false, noAuth: false, noAuthSince: 0,
   clocks: { man: null, tot: null, step: null, cont: null }, off: null, offW: [], fw: null, t1: 0,
   futSec: null, rec: null, doneData: null, dx: 't', prevMs: null, recentUsers: null,
 };
@@ -2026,10 +2026,15 @@ function onTelemetry(d) {
   byId('ovStop').style.display =
     d.estopActive === true || (d.session && d.session.isEmergencyStopped === true) ? 'flex' : 'none';
   if (d.authority !== true) {
-    state.noAuth = true;
-    setLive(false);
+    state.lastOk = Date.now();
+    if (!state.noAuthSince) state.noAuthSince = Date.now();
+    const prolonged = Date.now() - state.noAuthSince >= 2500;
+    state.noAuth = prolonged;
+    if (prolonged) setLive(false);
+    else renderWarn();
     return;
   }
+  state.noAuthSince = 0;
   state.noAuth = false;
   state.T = d;
   state.lastOk = Date.now();
