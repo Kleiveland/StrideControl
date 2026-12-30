@@ -155,8 +155,10 @@ function maintenanceDateValue(){const value=$('lastLubricationDateInput').value;
 function renderMaintenance(){const totalH=finiteNumberValue('editTotalHours')??0,totalKm=finiteNumberValue('editTotalKm')??0,intervalH=Math.max(1,finiteNumberValue('lubricationHours')||50),intervalDays=Math.max(1,finiteNumberValue('lubricationDays')||60),lastDate=maintenanceDateValue(),serviceH=finiteNumberValue('lubricationHoursAtService'),configured=!!lastDate&&serviceH!==null&&serviceH>=0&&serviceH<=totalH,now=new Date(),elapsedDays=configured?Math.max(0,Math.floor((now-lastDate)/86400000)):null,hoursSince=configured?Math.max(0,totalH-serviceH):null,remainingH=configured?Math.max(0,intervalH-hoursSince):null,remainingDays=configured?Math.max(0,intervalDays-elapsedDays):null,due=configured&&(hoursSince>=intervalH||elapsedDays>=intervalDays);maintenance.totalTimeSeconds=Math.round(totalH*3600);maintenance.totalDistanceMeters=Math.round(totalKm*1000);maintenance.lubricationConfigured=configured;maintenance.lastLubricationTimeSeconds=configured?Math.round(serviceH*3600):null;maintenance.lastLubricationDate=configured?$('lastLubricationDateInput').value:null;$('totalHours').textContent=Math.floor(totalH)+' t '+Math.round((totalH%1)*60)+' min';$('totalKm').textContent=Math.round(totalKm).toLocaleString('nb-NO')+' km';$('lubricationNotSet').style.display=configured?'none':'block';if(!configured){$('sinceLubrication').textContent='Ikke registrert';$('lastLubricationBasis').textContent='Dato og gyldig timeteller mangler';$('lubricationRemaining').textContent='MÅ REGISTRERES';$('lubricationRemaining').className='bad';$('reminderBasis').textContent='Commissioning er ikke fullført';$('lubricationBaselineResult').textContent='Ingen smøring registrert.';$('maintenanceSaveSummary').innerHTML='Driftstid: '+Math.floor(totalH)+' t '+Math.round((totalH%1)*60)+' min<br>Kjørelengde: '+Math.round(totalKm).toLocaleString('nb-NO')+' km<br>Siste smøring: ikke registrert';return;}$('sinceLubrication').textContent=fmt(hoursSince)+' t · '+elapsedDays+' dager';$('lastLubricationBasis').textContent='Sist smurt '+lastDate.toLocaleDateString('nb-NO')+' ved '+fmt(serviceH)+' t';$('lubricationRemaining').textContent=due?'SMØRING PÅKREVD':'OK';$('lubricationRemaining').className=due?'bad':'good';$('reminderBasis').textContent=due?(hoursSince>=intervalH?'Timegrensen er nådd':'Datogrensen er nådd'):(fmt(remainingH)+' t eller '+remainingDays+' dager igjen');$('lubricationBaselineResult').textContent='Lagres som dato '+lastDate.toLocaleDateString('nb-NO')+' og timeteller '+fmt(serviceH)+' timer.';$('maintenanceSaveSummary').innerHTML='Driftstid: '+Math.floor(totalH)+' t '+Math.round((totalH%1)*60)+' min<br>Kjørelengde: '+Math.round(totalKm).toLocaleString('nb-NO')+' km<br>Sist smurt: '+lastDate.toLocaleDateString('nb-NO')+' ved '+fmt(serviceH)+' t';}
 function fmt(v){return Number(v).toFixed(1).replace('.',',')}
 function log(s){$('log').textContent=new Date().toLocaleTimeString()+'  '+s+'\n'+$('log').textContent}
-let hwPollTimer=null;
+let hwPollTimer=null,hwPollInFlight=false;
 async function pollHardware(){
+  if(hwPollInFlight)return;
+  hwPollInFlight=true;
   try{
     const res=await fetch('/api/v1/diagnostics/hardware',{cache:'no-cache'});
     if(!res.ok)return;
@@ -181,7 +183,7 @@ async function pollHardware(){
     $('hw-x4-state').textContent='X4:1 Speed- (38)='+x4.speedMinus38+'  |  X4:2 Speed+ (39)='+x4.speedPlus39+'  |  X4:3 Inc+ (1)='+x4.inclinePlus1+'  |  X4:4 Inc- (21)='+x4.inclineMinus21;
     const lb=d.lastPhysicalButton||{};
     $('hw-last-btn').textContent='Siste fysiske knapp: '+(lb.name||'none')+' ('+(lb.action||'-')+') | varighet: '+(lb.durationMs||0)+' ms | antall: '+(lb.count||0);
-  }catch(e){}
+  }catch(e){}finally{hwPollInFlight=false;}
 }
 function toggleHwPoll(){
   if(hwPollTimer){clearInterval(hwPollTimer);hwPollTimer=null;$('hw-poll-btn').textContent='Start auto-poll';}
@@ -1087,7 +1089,10 @@ async function armDeadTimeMeasurement(){
   }
 }
 
+let deadTimePollInFlight=false;
 async function pollDeadTimeStatus(){
+  if(deadTimePollInFlight)return;
+  deadTimePollInFlight=true;
   try{
     const res = await fetch('/api/v1/calibration/deadtime/status', {cache:'no-cache'});
     if(!res.ok) return;
@@ -1104,6 +1109,8 @@ async function pollDeadTimeStatus(){
     }
   }catch(e){
     console.warn('Feil under polling av dødtid:', e);
+  }finally{
+    deadTimePollInFlight=false;
   }
 }
 

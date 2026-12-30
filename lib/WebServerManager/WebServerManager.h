@@ -34,6 +34,7 @@ public:
         InclineConfig incline{};
         MaintenanceConfig maintenance{};
         RampCalibrationConfig ramp{};
+        HoldCalibrationConfig hold{};
         bool bleStackEnabled{true};
         SystemSettingsPtr settings{nullptr};
     };

@@ -436,7 +436,7 @@ void WebServerManager::registerRoutes() {
         csafe["linkStatus"] = csafeLinkStatusName(report.csafe.linkStatus);
         csafe["fresh"] = report.csafe.machineStateFresh;
 
-        MaintenanceConfig m = SettingsService::instance().getMaintenanceConfig();
+        MaintenanceConfig m = SettingsService::instance().getCachedMaintenanceConfig();
         JsonObject maintenance = doc["maintenance"].to<JsonObject>();
         maintenance["distanceMeters"] = report.maintenanceDistanceMeters;
         maintenance["timeSeconds"] = report.maintenanceTimeSeconds;
@@ -720,6 +720,13 @@ void WebServerManager::registerRoutes() {
     server_.on("/commissioning.html", HTTP_GET, [](AsyncWebServerRequest* request) {
         request->redirect("/service.html");
     });
+
+#if !defined(STRIDECONTROL_TESTBENCH)
+    // Block simulator UI from static serving in production firmware
+    server_.on("/simulator.html", HTTP_GET, [](AsyncWebServerRequest* request) {
+        request->send(404, "text/plain", "Not Found");
+    });
+#endif
 
     // Static asset handler from LittleFS root (no cache so updated HTML is always fetched)
     server_.serveStatic("/", LittleFS, "/").setCacheControl("no-cache, no-store, must-revalidate");
@@ -1038,27 +1045,34 @@ void WebServerManager::registerRoutes() {
             request->send(503, "application/json", "{\"error\":\"control_runtime_unavailable\"}");
             return;
         }
-        const char* btnStr = nullptr;
+        char btnBuf[32] = {};
         if (request->_tempObject) {
             auto* buffer = static_cast<HttpBodyBuffer*>(request->_tempObject);
             if (buffer->received == buffer->capacity && buffer->received > 0) {
                 JsonDocument doc;
                 if (!deserializeJson(doc, buffer->data(), buffer->received)) {
-                    btnStr = doc["button"] | "";
+                    const char* parsed = doc["button"] | "";
+                    if (parsed[0] != '\0') {
+                        strncpy(btnBuf, parsed, sizeof(btnBuf) - 1);
+                        btnBuf[sizeof(btnBuf) - 1] = '\0';
+                    }
                 }
             }
             free(buffer);
             request->_tempObject = nullptr;
         }
-        if (btnStr == nullptr || btnStr[0] == '\0') {
-            if (request->hasParam("button")) {
-                btnStr = request->getParam("button")->value().c_str();
+        if (btnBuf[0] == '\0' && request->hasParam("button")) {
+            const AsyncWebParameter* p = request->getParam("button");
+            if (p != nullptr) {
+                strncpy(btnBuf, p->value().c_str(), sizeof(btnBuf) - 1);
+                btnBuf[sizeof(btnBuf) - 1] = '\0';
             }
         }
-        if (btnStr == nullptr || btnStr[0] == '\0') {
+        if (btnBuf[0] == '\0') {
             request->send(400, "application/json", "{\"error\":\"missing button parameter\"}");
             return;
         }
+        const char* btnStr = btnBuf;
         ButtonId btnId = ButtonId::Unknown;
         if      (strcmp(btnStr, "Num0")           == 0) btnId = ButtonId::Num0;
         else if (strcmp(btnStr, "Num1")           == 0) btnId = ButtonId::Num1;
@@ -1609,13 +1623,22 @@ void WebServerManager::registerRoutes() {
             return;
         }
 
-        if (LittleFS.exists(path)) {
-            LittleFS.remove(path);
-        }
+        // Atomic replacement: LittleFS rename replaces an existing target atomically without
+        // removing the old file first (eliminates zero-file power-loss window).
         if (!LittleFS.rename(tmpPath, path)) {
-            LittleFS.remove(tmpPath);
-            request->send(500, "application/json", "{\"error\":\"Atomic rename failed\"}");
-            return;
+            char bakPath[40];
+            snprintf(bakPath, sizeof(bakPath), "/hist_%u.bak", static_cast<unsigned>(userId));
+            LittleFS.remove(bakPath);
+            bool movedOld = LittleFS.exists(path) ? LittleFS.rename(path, bakPath) : true;
+            if (!movedOld || !LittleFS.rename(tmpPath, path)) {
+                if (movedOld && LittleFS.exists(bakPath) && !LittleFS.exists(path)) {
+                    LittleFS.rename(bakPath, path);
+                }
+                LittleFS.remove(tmpPath);
+                request->send(500, "application/json", "{\"error\":\"Atomic rename failed\"}");
+                return;
+            }
+            LittleFS.remove(bakPath);
         }
 
         JsonDocument respDoc;
@@ -1952,7 +1975,7 @@ void WebServerManager::registerRoutes() {
         readBus(curO1, curO2);
         uint32_t stateStartUs = micros();
         const uint32_t startUs = stateStartUs;
-        while ((micros() - startUs) < 40000UL) {
+        while ((micros() - startUs) < 2000UL) {
             uint8_t n1 = 0, n2 = 0;
             readBus(n1, n2);
             hist[n1 & 0x1F]++;
@@ -1965,7 +1988,7 @@ void WebServerManager::registerRoutes() {
         }
         if (edgeCount < 40) edges[edgeCount++] = {curO1, curO2, micros() - stateStartUs};
         doc["ok"] = true;
-        doc["captureWindowMs"] = 40;
+        doc["captureWindowMs"] = 2;
         JsonArray pins = doc["o1Pins"].to<JsonArray>();
         for (int i = 0; i < 5; ++i) pins.add(kO1[i]);
         JsonArray hArr = doc["o1Histogram"].to<JsonArray>();
@@ -1989,65 +2012,33 @@ void WebServerManager::registerRoutes() {
         request->send(stream);
     });
 
-    server_.on("/api/v1/diagnostics/hardware/i2cscan", HTTP_GET, [](AsyncWebServerRequest* request) {
+    server_.on("/api/v1/diagnostics/hardware/i2cscan", HTTP_GET, [this](AsyncWebServerRequest* request) {
         AsyncResponseStream* stream = request->beginResponseStream("application/json");
         JsonDocument doc;
 #if defined(STRIDECONTROL_TESTBENCH)
         doc["ok"] = false;
         doc["error"] = "testbench";
 #else
+        // Avoid direct unsynchronized Wire I2C transactions from async_tcp while Core 0 owns the IMU bus.
         doc["ok"] = true;
         doc["sda"] = 47;
         doc["scl"] = 48;
+        doc["cached"] = true;
         JsonArray found = doc["found"].to<JsonArray>();
-        for (uint8_t addr = 0x03; addr <= 0x77; ++addr) {
-            Wire.beginTransmission(addr);
-            if (Wire.endTransmission() == 0) {
-                JsonObject o = found.add<JsonObject>();
-                char hx[8];
-                snprintf(hx, sizeof(hx), "0x%02X", addr);
-                o["addr"] = hx;
-                if (addr == 0x6A || addr == 0x6B) {
-                    Wire.beginTransmission(addr);
-                    Wire.write(0x0F);
-                    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(addr, static_cast<uint8_t>(1)) == 1) {
-                        uint8_t who = Wire.read();
-                        char wh[8];
-                        snprintf(wh, sizeof(wh), "0x%02X", who);
-                        o["whoAmI"] = wh;
-                        o["isLsm6dsox"] = (who == 0x6C);
-                        auto readRegs = [&](uint8_t reg, uint8_t* out, uint8_t len) -> bool {
-                            Wire.beginTransmission(addr);
-                            Wire.write(reg);
-                            if (Wire.endTransmission(false) != 0) return false;
-                            if (Wire.requestFrom(addr, len) != len) return false;
-                            for (uint8_t i = 0; i < len; ++i) out[i] = Wire.read();
-                            return true;
-                        };
-                        uint8_t b = 0;
-                        char rhex[8];
-                        if (readRegs(0x10, &b, 1)) { snprintf(rhex, sizeof(rhex), "0x%02X", b); o["ctrl1Xl"] = rhex; }
-                        if (readRegs(0x1E, &b, 1)) { snprintf(rhex, sizeof(rhex), "0x%02X", b); o["statusReg"] = rhex; }
-                        if (readRegs(0x0A, &b, 1)) { snprintf(rhex, sizeof(rhex), "0x%02X", b); o["fifoCtrl4"] = rhex; }
-                        uint8_t fs[2]{};
-                        if (readRegs(0x3A, fs, 2)) {
-                            o["fifoDiff"] = static_cast<uint16_t>(fs[0] | ((fs[1] & 0x03) << 8));
-                            o["fifoStatus2"] = fs[1];
-                        }
-                        uint8_t xl[6]{};
-                        if (readRegs(0x28, xl, 6)) {
-                            const int16_t rx = static_cast<int16_t>(xl[0] | (xl[1] << 8));
-                            const int16_t ry = static_cast<int16_t>(xl[2] | (xl[3] << 8));
-                            const int16_t rz = static_cast<int16_t>(xl[4] | (xl[5] << 8));
-                            // Sensitivity for 8g full-scale = 0.244 mg/LSB
-                            const float gx = rx * 0.000244f;
-                            const float gy = ry * 0.000244f;
-                            const float gz = rz * 0.000244f;
-                            o["rawX"] = rx; o["rawY"] = ry; o["rawZ"] = rz;
-                            o["axG"] = gx; o["ayG"] = gy; o["azG"] = gz;
-                            o["magG"] = sqrtf(gx * gx + gy * gy + gz * gz);
-                        }
-                    }
+        if (systemManager_ != nullptr) {
+            if (auto* orch = systemManager_->getOrchestrator()) {
+                const auto snap = orch->getSnapshot();
+                if (snap.imu.initialized && snap.imu.connected) {
+                    JsonObject o = found.add<JsonObject>();
+                    o["addr"] = "0x6A";
+                    o["whoAmI"] = "0x6C";
+                    o["isLsm6dsox"] = true;
+                    o["sampleSequence"] = snap.imu.sampleSequence;
+                    o["i2cReadErrorCount"] = snap.imu.i2cReadErrorCount;
+                    o["axG"] = snap.imu.accelLongitudinalG;
+                    o["ayG"] = snap.imu.accelVerticalG;
+                    o["azG"] = snap.imu.accelLateralG;
+                    o["magG"] = snap.imu.accelerationMagnitudeG;
                 }
             }
         }
@@ -2085,7 +2076,7 @@ void WebServerManager::registerRoutes() {
         uint16_t toggles[17]{};
         for (int i = 0; i < 17; ++i) prev[i] = digitalRead(kWatchPins[i]) ? 1 : 0;
         const uint32_t sampleStartUs = micros();
-        while ((micros() - sampleStartUs) < 5000UL) {
+        while ((micros() - sampleStartUs) < 2000UL) {
             for (int i = 0; i < 17; ++i) {
                 const uint8_t cur = digitalRead(kWatchPins[i]) ? 1 : 0;
                 if (cur != prev[i]) {
@@ -2095,7 +2086,7 @@ void WebServerManager::registerRoutes() {
             }
             delayMicroseconds(40);
         }
-        doc["sampleWindowMs"] = 5;
+        doc["sampleWindowMs"] = 2;
 
         JsonObject inputs = doc["inputs"].to<JsonObject>();
         inputs["speed46"] = prev[14];
@@ -2320,7 +2311,7 @@ void WebServerManager::registerRoutes() {
         request->send(stream);
     });
 
-    server_.on("/api/v1/diagnostics/hardware/pulse", HTTP_POST, [](AsyncWebServerRequest* request) {
+    server_.on("/api/v1/diagnostics/hardware/pulse", HTTP_POST, [this](AsyncWebServerRequest* request) {
 #if defined(STRIDECONTROL_TESTBENCH)
         request->send(400, "application/json", "{\"ok\":false,\"error\":\"testbench\"}");
 #else
@@ -2328,23 +2319,32 @@ void WebServerManager::registerRoutes() {
             request->send(400, "application/json", "{\"ok\":false,\"error\":\"missing ch\"}");
             return;
         }
+        if (commandStager_ == nullptr) {
+            request->send(503, "application/json", "{\"ok\":false,\"error\":\"control_runtime_unavailable\"}");
+            return;
+        }
         const String ch = request->getParam("ch")->value();
         int pin = -1;
-        if (ch == "speed_minus") pin = 38;
-        else if (ch == "speed_plus") pin = 39;
-        else if (ch == "incline_plus") pin = 1;
-        else if (ch == "incline_minus") pin = 21;
-        if (pin < 0) {
+        ButtonId btn = ButtonId::Unknown;
+        if (ch == "speed_minus") { pin = 38; btn = ButtonId::SpeedMinus; }
+        else if (ch == "speed_plus") { pin = 39; btn = ButtonId::SpeedPlus; }
+        else if (ch == "incline_plus") { pin = 1; btn = ButtonId::InclinePlus; }
+        else if (ch == "incline_minus") { pin = 21; btn = ButtonId::InclineMinus; }
+        if (pin < 0 || btn == ButtonId::Unknown) {
             request->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid ch\"}");
             return;
         }
-        // SN74HC4066N NC loop: pulse LOW 80 ms, return to HIGH
-        pinMode(pin, OUTPUT);
-        digitalWrite(pin, LOW);
-        delay(80);
-        digitalWrite(pin, HIGH);
+        // Route via ControlRuntime -> ConsoleInterface (non-blocking on async_tcp; no delay(80))
+        ControlCommand cmd{};
+        cmd.type = ControlCommandType::PressButton;
+        cmd.timestampMs = millis();
+        cmd.data.pressButton.button = btn;
+        if (!commandStager_->stageCommand(cmd)) {
+            request->send(503, "application/json", "{\"ok\":false,\"error\":\"queue_full\"}");
+            return;
+        }
         char buf[96];
-        snprintf(buf, sizeof(buf), "{\"ok\":true,\"ch\":\"%s\",\"pin\":%d,\"pulseMs\":80}", ch.c_str(), pin);
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"ch\":\"%s\",\"pin\":%d,\"queued\":true}", ch.c_str(), pin);
         request->send(200, "application/json", buf);
 #endif
     });
@@ -2783,6 +2783,10 @@ void WebServerManager::registerRoutes() {
         }
 
         SystemSettingsPtr candidate = makeSystemSettings();
+        if (!candidate) {
+            request->send(500, "application/json", "{\"error\":\"out_of_memory\"}");
+            return;
+        }
         const SystemSettings* active = SettingsService::instance().getActiveSettings();
         if (active != nullptr) {
             *candidate = *active;
@@ -2867,6 +2871,10 @@ void WebServerManager::registerRoutes() {
         }
 
         SystemSettingsPtr candidate = makeSystemSettings();
+        if (!candidate) {
+            request->send(500, "application/json", "{\"error\":\"out_of_memory\"}");
+            return;
+        }
         const SystemSettings* active = SettingsService::instance().getActiveSettings();
         if (active != nullptr) {
             *candidate = *active;
@@ -3482,7 +3490,7 @@ void WebServerManager::registerRoutes() {
         AsyncResponseStream* stream = request->beginResponseStream("application/json");
         stream->addHeader("Access-Control-Allow-Origin", "*");
         stream->addHeader("Cache-Control", "no-cache");
-        MaintenanceConfig m = SettingsService::instance().getMaintenanceConfig();
+        MaintenanceConfig m = SettingsService::instance().getCachedMaintenanceConfig();
         JsonDocument doc;
         doc["totalDistanceMeters"] = m.totalDistanceMeters;
         doc["totalTimeSeconds"] = m.totalTimeSeconds;
@@ -3650,7 +3658,7 @@ void WebServerManager::registerRoutes() {
         }
 
         // MaintenanceConfig
-        MaintenanceConfig m = SettingsService::instance().getMaintenanceConfig();
+        MaintenanceConfig m = SettingsService::instance().getCachedMaintenanceConfig();
         JsonObject mObj = doc["maintenance"].to<JsonObject>();
         mObj["totalDistanceMeters"] = m.totalDistanceMeters;
         mObj["totalTimeSeconds"] = m.totalTimeSeconds;
@@ -3673,6 +3681,20 @@ void WebServerManager::registerRoutes() {
         rObj["calibrated"] = r.calibrated;
         rObj["source"] = static_cast<uint8_t>(r.source);
         rObj["calibratedAtMs"] = r.calibratedAtMs;
+
+        // HoldCalibrationConfig
+        HoldCalibrationConfig h = SettingsService::instance().getHoldCalibrationConfig();
+        JsonObject hObj = doc["hold"].to<JsonObject>();
+        auto writeHoldAxis = [&](const char* key, const HoldAxisCalibration& ax) {
+            JsonObject ao = hObj[key].to<JsonObject>();
+            ao["initialDelayMs"] = ax.initialDelayMs;
+            ao["repeatStepMs"] = ax.repeatStepMs;
+        };
+        writeHoldAxis("speedUp", h.speedUp);
+        writeHoldAxis("speedDown", h.speedDown);
+        writeHoldAxis("inclineUp", h.inclineUp);
+        writeHoldAxis("inclineDown", h.inclineDown);
+        hObj["calibrated"] = h.calibrated;
 
         // BleConfig
         JsonObject bleObj = doc["ble"].to<JsonObject>();
@@ -3969,6 +3991,36 @@ void WebServerManager::registerRoutes() {
             }
         }
 
+        // 4b. Pre-flight parse and validate HoldCalibrationConfig
+        bool hasHold = doc["hold"].is<JsonObjectConst>();
+        HoldCalibrationConfig candHold = SettingsService::instance().getHoldCalibrationConfig();
+        if (hasHold) {
+            JsonObjectConst hObj = doc["hold"].as<JsonObjectConst>();
+            auto parseHoldAxis = [&](const char* key, HoldAxisCalibration& ax) {
+                if (hObj[key].is<JsonObjectConst>()) {
+                    JsonObjectConst ao = hObj[key].as<JsonObjectConst>();
+                    if (ao["initialDelayMs"].is<uint16_t>()) ax.initialDelayMs = ao["initialDelayMs"].as<uint16_t>();
+                    if (ao["repeatStepMs"].is<uint16_t>())   ax.repeatStepMs   = ao["repeatStepMs"].as<uint16_t>();
+                }
+            };
+            parseHoldAxis("speedUp",     candHold.speedUp);
+            parseHoldAxis("speedDown",   candHold.speedDown);
+            parseHoldAxis("inclineUp",   candHold.inclineUp);
+            parseHoldAxis("inclineDown", candHold.inclineDown);
+            if (hObj["calibrated"].is<bool>()) {
+                candHold.calibrated = hObj["calibrated"].as<bool>();
+            }
+            if (!SettingsService::validateHoldCalibrationConfig(candHold, errBuf, sizeof(errBuf))) {
+                JsonDocument errDoc;
+                errDoc["error"] = String("HoldCalibrationConfig validation failed: ") + (errBuf[0] ? errBuf : "invalid bounds");
+                AsyncResponseStream* stream = request->beginResponseStream("application/json");
+                stream->setCode(400);
+                serializeJson(errDoc, *stream);
+                request->send(stream);
+                return;
+            }
+        }
+
         // 5. Pre-flight parse and validate BleConfig
         bool hasBle = doc["ble"].is<JsonObjectConst>();
         bool candBleEnabled = SettingsService::instance().getBleStackEnabled();
@@ -4032,6 +4084,12 @@ void WebServerManager::registerRoutes() {
                 failedSection = "ramp";
             }
         }
+        if (ok && hasHold) {
+            if (!SettingsService::instance().saveHoldCalibrationConfig(candHold)) {
+                ok = false;
+                failedSection = "hold";
+            }
+        }
         if (ok && hasBle) {
             if (!SettingsService::instance().saveBleStackEnabled(candBleEnabled)) {
                 ok = false;
@@ -4062,12 +4120,18 @@ void WebServerManager::registerRoutes() {
         }
 
         if (hasSpeed) {
+            if (speedSensor_ != nullptr) {
+                speedSensor_->setCalibrationFactor(candSpeed.sensorCalibrationFactor);
+            }
             if (commandStager_ != nullptr) {
                 commandStager_->onSpeedConfigUpdated(candSpeed);
             }
             if (systemManager_ != nullptr) {
                 systemManager_->onSpeedConfigUpdated(candSpeed);
             }
+        }
+        if (hasHold && systemManager_ != nullptr) {
+            systemManager_->getControlRuntime().onHoldConfigUpdated(candHold);
         }
         if (hasMaint) {
             if (commandStager_ != nullptr) {
@@ -4382,6 +4446,7 @@ void WebServerManager::captureLastKnownGoodSnapshot() {
     lastKnownGoodSnapshot_.incline = SettingsService::instance().getInclineConfig();
     lastKnownGoodSnapshot_.maintenance = SettingsService::instance().getMaintenanceConfig();
     lastKnownGoodSnapshot_.ramp = SettingsService::instance().getRampCalibrationConfig();
+    lastKnownGoodSnapshot_.hold = SettingsService::instance().getHoldCalibrationConfig();
     lastKnownGoodSnapshot_.bleStackEnabled = SettingsService::instance().getBleStackEnabled();
     const SystemSettings* cur = SettingsService::instance().getActiveSettings();
     if (cur != nullptr) {
@@ -4426,6 +4491,10 @@ bool WebServerManager::rollbackToLastKnownGood(char* errBuf, size_t errBufLen) {
         allOk = false;
         setErr("Failed to rollback RampCalibrationConfig");
     }
+    if (!SettingsService::instance().saveHoldCalibrationConfig(lastKnownGoodSnapshot_.hold)) {
+        allOk = false;
+        setErr("Failed to rollback HoldCalibrationConfig");
+    }
     if (!SettingsService::instance().saveBleStackEnabled(lastKnownGoodSnapshot_.bleStackEnabled)) {
         allOk = false;
         setErr("Failed to rollback BleConfig");
@@ -4440,6 +4509,9 @@ bool WebServerManager::rollbackToLastKnownGood(char* errBuf, size_t errBufLen) {
         }
     }
 
+    if (speedSensor_ != nullptr) {
+        speedSensor_->setCalibrationFactor(lastKnownGoodSnapshot_.speed.sensorCalibrationFactor);
+    }
     if (commandStager_ != nullptr) {
         commandStager_->onSpeedConfigUpdated(lastKnownGoodSnapshot_.speed);
         commandStager_->onMaintenanceConfigUpdated(lastKnownGoodSnapshot_.maintenance);
@@ -4447,6 +4519,7 @@ bool WebServerManager::rollbackToLastKnownGood(char* errBuf, size_t errBufLen) {
     if (systemManager_ != nullptr) {
         systemManager_->onSpeedConfigUpdated(lastKnownGoodSnapshot_.speed);
         systemManager_->onMaintenanceConfigUpdated(lastKnownGoodSnapshot_.maintenance);
+        systemManager_->getControlRuntime().onHoldConfigUpdated(lastKnownGoodSnapshot_.hold);
     }
 
     return allOk;

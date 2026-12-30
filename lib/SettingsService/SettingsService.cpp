@@ -139,6 +139,7 @@ void SettingsService::begin() {
     settingsRevision_.store(initialRev, std::memory_order_relaxed);
     Serial.printf("[SettingsService] Initializing settings subsystem (revision: %u)...\n", initialRev);
     recoverAndLoadSettings();
+    (void)getMaintenanceConfig(); // Warm lock-free/spinlock cache for /api/v1/telemetry
     initialized_ = true;
     Serial.println("[SettingsService] Settings subsystem initialized.");
 }
@@ -215,27 +216,40 @@ MaintenanceConfig SettingsService::getMaintenanceConfig() {
     MaintenanceConfig cfg{};
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {
         if (!maintenanceConfigCached_) {
+            MaintenanceConfig loaded{};
             Preferences prefs;
             if (prefs.begin(kNvsNamespace, true)) {
-                cachedMaintenanceConfig_.totalDistanceMeters = prefs.getULong64("maint_dist", 0);
-                cachedMaintenanceConfig_.totalTimeSeconds = prefs.getULong64("maint_time", 0);
+                loaded.totalDistanceMeters = prefs.getULong64("maint_dist", 0);
+                loaded.totalTimeSeconds = prefs.getULong64("maint_time", 0);
                 if (prefs.isKey("maint_lub_d")) {
                     String dateStr = prefs.getString("maint_lub_d", "");
-                    strncpy(cachedMaintenanceConfig_.lastLubricationDate, dateStr.c_str(), sizeof(cachedMaintenanceConfig_.lastLubricationDate) - 1);
-                    cachedMaintenanceConfig_.lastLubricationDate[sizeof(cachedMaintenanceConfig_.lastLubricationDate) - 1] = '\0';
+                    strncpy(loaded.lastLubricationDate, dateStr.c_str(), sizeof(loaded.lastLubricationDate) - 1);
+                    loaded.lastLubricationDate[sizeof(loaded.lastLubricationDate) - 1] = '\0';
                 } else {
-                    cachedMaintenanceConfig_.lastLubricationDate[0] = '\0';
+                    loaded.lastLubricationDate[0] = '\0';
                 }
-                cachedMaintenanceConfig_.lastLubricationTimeSeconds = prefs.getULong64("maint_lub_s", 0);
-                cachedMaintenanceConfig_.lubricationIntervalHours = prefs.getUInt("maint_lub_ih", 50);
-                cachedMaintenanceConfig_.lubricationIntervalDays = prefs.getUInt("maint_lub_id", 60);
+                loaded.lastLubricationTimeSeconds = prefs.getULong64("maint_lub_s", 0);
+                loaded.lubricationIntervalHours = prefs.getUInt("maint_lub_ih", 50);
+                loaded.lubricationIntervalDays = prefs.getUInt("maint_lub_id", 60);
                 prefs.end();
             }
+            portENTER_CRITICAL(&maintenanceCacheMux_);
+            cachedMaintenanceConfig_ = loaded;
             maintenanceConfigCached_ = true;
+            portEXIT_CRITICAL(&maintenanceCacheMux_);
         }
+        portENTER_CRITICAL(&maintenanceCacheMux_);
         cfg = cachedMaintenanceConfig_;
+        portEXIT_CRITICAL(&maintenanceCacheMux_);
         xSemaphoreGive(mutex_);
     }
+    return cfg;
+}
+
+MaintenanceConfig SettingsService::getCachedMaintenanceConfig() const {
+    portENTER_CRITICAL(&maintenanceCacheMux_);
+    const MaintenanceConfig cfg = cachedMaintenanceConfig_;
+    portEXIT_CRITICAL(&maintenanceCacheMux_);
     return cfg;
 }
 
@@ -326,8 +340,10 @@ bool SettingsService::saveMaintenanceConfig(const MaintenanceConfig& config) {
             prefs.putUInt("maint_lub_ih", config.lubricationIntervalHours);
             prefs.putUInt("maint_lub_id", config.lubricationIntervalDays);
             prefs.end();
+            portENTER_CRITICAL(&maintenanceCacheMux_);
             cachedMaintenanceConfig_ = config;
             maintenanceConfigCached_ = true;
+            portEXIT_CRITICAL(&maintenanceCacheMux_);
             ok = true;
         }
         xSemaphoreGive(mutex_);
@@ -343,8 +359,10 @@ bool SettingsService::saveMaintenanceTotals(uint64_t totalDistanceMeters, uint64
             prefs.putULong64("maint_dist", totalDistanceMeters);
             prefs.putULong64("maint_time", totalTimeSeconds);
             prefs.end();
+            portENTER_CRITICAL(&maintenanceCacheMux_);
             cachedMaintenanceConfig_.totalDistanceMeters = totalDistanceMeters;
             cachedMaintenanceConfig_.totalTimeSeconds = totalTimeSeconds;
+            portEXIT_CRITICAL(&maintenanceCacheMux_);
             ok = true;
         }
         xSemaphoreGive(mutex_);

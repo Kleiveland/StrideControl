@@ -1974,16 +1974,21 @@ async function pollTelemetry() {
     renderWarn();
   }
 }
+let pollGen = 0;
 function pollLoop() {
+  const gen = ++pollGen;
   const t = nowM();
   pollTelemetry().finally(() => {
+    if (gen !== pollGen) return;
     pollT = setTimeout(pollLoop, Math.max(30, pollPeriod() - (nowM() - t)));
   });
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
-    clearTimeout(pollT);
-    pollLoop();
+    if (!polling) {
+      clearTimeout(pollT);
+      pollLoop();
+    }
     const st = state.T && state.T.session && state.T.session.state;
     wake(st === 'Running' || st === 'Suspended' || st === 'Armed');
   }
@@ -2051,6 +2056,7 @@ function route(d) {
     else if (Date.now() - state.suspendedAt >= PAUSE_TIMEOUT_MS && (state.screen === 'man' || state.screen === 'run')) {
       state.suspendedAt = null;
       state.intStarted = false;
+      sendCommand('/api/v1/control/workout/finalize');
       go('user');
       return;
     }
@@ -2176,7 +2182,14 @@ let cdActive = false,
   cdLast = null,
   cdLastQsTs = 0;
 function countdownCheck(ms, lastBtn) {
-  const prevWasStopped = cdLast != null && cdLast !== 'IN_USE' && cdLast !== 'STARTING';
+  if (cdLast === null) {
+    cdLast = ms;
+    if (lastBtn && lastBtn.button === 'quick_start' && lastBtn.timestampMs > 0) {
+      cdLastQsTs = lastBtn.timestampMs;
+    }
+    return;
+  }
+  const prevWasStopped = cdLast !== 'IN_USE' && cdLast !== 'STARTING';
   const qsFresh =
     lastBtn &&
     lastBtn.button === 'quick_start' &&
@@ -2363,7 +2376,8 @@ function updMan() {
   const st = sess.state,
     ms = T.csafe && T.csafe.machineState,
     belt = beltRunning(),
-    paused = live && (st === 'Suspended' || (ms === 'PAUSED' && st === 'Running')),
+    cont = live && sess.continuationWindowActive === true,
+    paused = live && (st === 'Suspended' || cont || (ms === 'PAUSED' && st === 'Running')),
     ready = !belt;
   const scr = byId('s-man');
   const air = !ready && state.showManIncline !== true;
@@ -2374,12 +2388,20 @@ function updMan() {
   setVisible('man-keys', !ready);
   setVisible('man-status', ready, 'flex');
   setVisible('m-endw', paused, 'grid');
-  setText('m-bt', paused ? 'PAUSET' : 'KLAR');
-  setText(
-    'm-bm',
-    paused && state.suspendedAt ? 'Pauset i ' + formatMinutesSeconds(Date.now() - state.suspendedAt) : ''
-  );
-  setText('m-qs', paused ? 'for å fortsette' : 'for å starte');
+  if (cont) {
+    anchor('cont', sess.continuationWindowRemainingMs, 'down');
+    const cMs = clockMs('cont');
+    setText('m-bt', 'FORTSETT ØKT?');
+    setText('m-bm', isFiniteNumber(cMs) ? 'Avsluttes om ' + formatMinutesSeconds(Math.ceil(cMs / 1000) * 1000) : '');
+    setText('m-qs', 'for å fortsette');
+  } else {
+    setText('m-bt', paused ? 'PAUSET' : 'KLAR');
+    setText(
+      'm-bm',
+      paused && state.suspendedAt ? 'Pauset i ' + formatMinutesSeconds(Date.now() - state.suspendedAt) : ''
+    );
+    setText('m-qs', paused ? 'for å fortsette' : 'for å starte');
+  }
   renderManKeys(false);
   const elapsed = live
     ? isFiniteNumber(T.manualElapsedTimeMs)
@@ -2433,7 +2455,7 @@ function updMan() {
     isFiniteNumber(T.targetInclinePct);
   const manAdjTextI = belt ? manualAdjustText(T.inclineAdjustState, 'stigning') : '';
   const manAdjI = !!manAdjTextI;
-  const dispInc = hasTgtI && !manAdjI ? T.targetInclinePct : inc;
+  const dispInc = hasTgtI ? T.targetInclinePct : inc;
   const adjI =
     !manAdjI &&
     belt &&
@@ -3005,7 +3027,7 @@ function updRun(force) {
     isFiniteNumber(T.targetInclinePct);
   const manAdjTextI = !paused ? manualAdjustText(T.inclineAdjustState, 'stigning') : '';
   const manAdjI = !!manAdjTextI;
-  const dispInc = hasTgtI && !manAdjI ? T.targetInclinePct : inc;
+  const dispInc = hasTgtI ? T.targetInclinePct : inc;
   const adjI =
     !manAdjI &&
     hasTgtI &&

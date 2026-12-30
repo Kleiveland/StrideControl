@@ -41,6 +41,7 @@ public:
     InclineConfig getInclineConfig();
     SpeedConfig getSpeedConfig();
     MaintenanceConfig getMaintenanceConfig();
+    MaintenanceConfig getCachedMaintenanceConfig() const;
     RampCalibrationConfig getRampCalibrationConfig();
     HoldCalibrationConfig getHoldCalibrationConfig();
     bool saveInclineConfig(const InclineConfig& config);
@@ -94,6 +95,7 @@ private:
     HoldCalibrationConfig cachedHoldConfig_{};
     bool maintenanceConfigCached_ = false;
     MaintenanceConfig cachedMaintenanceConfig_{};
+    mutable portMUX_TYPE maintenanceCacheMux_ = portMUX_INITIALIZER_UNLOCKED;
     std::atomic<uint32_t> settingsRevision_{0};
     SystemSettingsPtr activeSettings_;
     SystemSettingsPtr candidateSettings_;
