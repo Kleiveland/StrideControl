@@ -182,8 +182,8 @@ input{font:inherit;color:inherit}
   <div style="display:flex;flex-direction:column;gap:14px"><div class="bar6"></div><span class="h1">VELG BRUKER</span><div class="u-live" id="u-live"><span class="ul-l"><i></i>BÅNDET GÅR</span><span class="ul-r" id="u-live-val">0.0 km/t · 00:00</span></div></div>
   <div class="ug" id="ug"></div>
   <div class="grid2" style="margin-top:auto">
-    <button class="btn mc lock" id="mc-man" data-act="mode" data-m="man"><b>MANUELL</b><em>Fri fart og hurtigtaster</em></button>
-    <button class="btn mc lock" id="mc-int" data-act="mode" data-m="int"><span class="mctxt"><b>INTERVALL</b><em id="mc-int-sub">Programmerte profiler</em></span><svg id="mc-int-lock" style="display:none" width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>
+    <button class="btn mc lock" id="mc-man" data-act="mode" data-m="man"><b>MANUELL</b></button>
+    <button class="btn mc lock" id="mc-int" data-act="mode" data-m="int"><span class="mctxt"><b>INTERVALL</b><em id="mc-int-sub" style="display:none">Stopp båndet først</em></span><svg id="mc-int-lock" style="display:none" width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>
   </div>
 </section>
 
@@ -1682,7 +1682,7 @@ function renderUsers() {
   mcInt.classList.toggle('belt-lock', moving);
   mcInt.classList.toggle('lock', !has && !moving);
   const intSub = byId('mc-int-sub');
-  if (intSub) intSub.textContent = moving ? 'Stopp båndet først' : 'Programmerte profiler';
+  if (intSub) intSub.style.display = moving ? 'block' : 'none';
   const intLock = byId('mc-int-lock');
   if (intLock) intLock.style.display = moving ? 'block' : 'none';
 }
@@ -1707,7 +1707,7 @@ function updUser() {
   mcInt.classList.toggle('belt-lock', moving);
   mcInt.classList.toggle('lock', !has && !moving);
   const intSub = byId('mc-int-sub');
-  if (intSub) intSub.textContent = moving ? 'Stopp båndet først' : 'Programmerte profiler';
+  if (intSub) intSub.style.display = moving ? 'block' : 'none';
   const intLock = byId('mc-int-lock');
   if (intLock) intLock.style.display = moving ? 'block' : 'none';
 }
