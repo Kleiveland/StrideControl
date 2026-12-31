@@ -24,8 +24,17 @@
 
 #include <rom/rtc.h>
 #include <esp_heap_caps.h>
+#include <esp_system.h>
 
 namespace stridecontrol {
+
+static uint32_t getBootId() {
+    static const uint32_t s_bootId = []() {
+        uint32_t id = esp_random();
+        return id != 0 ? id : 1u;
+    }();
+    return s_bootId;
+}
 
 struct PsramJsonAllocator : ArduinoJson::Allocator {
     void* allocate(size_t size) override {
@@ -350,6 +359,7 @@ void WebServerManager::registerRoutes() {
         }
 
         JsonDocument doc(&s_psramJsonAllocator);
+        doc["bootId"] = getBootId();
         doc["timestampMs"] = report.timestampMs;
         doc["authority"] = report.authority;
         doc["connectionWarningActive"] = report.connectionWarningActive;

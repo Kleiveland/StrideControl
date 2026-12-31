@@ -1530,7 +1530,7 @@ setInterval(updateClock, 1000);
 // ===== Application state =====
 const state = {
   settings: null, rev: null, user: null, mode: null, screen: 'user', before: null,
-  T: null, live: false, lastOk: 0, lastTs: 0, capabilities: { minSpeedKmh: 0.8, maxSpeedKmh: 25, deadTimeMs: 3000 },
+  T: null, live: false, lastOk: 0, lastTs: 0, bootId: null, capabilities: { minSpeedKmh: 0.8, maxSpeedKmh: 25, deadTimeMs: 3000 },
   showPace: storage.get('sc_pace_v1') !== '0', showManIncline: storage.get('sc_man_inc_v1') === '1', workouts: [], selId: null,
   doneAck: false, lastState: null, suspendedAt: null, intStarted: false,
   t0: Date.now(), stale: false, noAuth: false, noAuthSince: 0,
@@ -2060,25 +2060,32 @@ function setLive(on) {
 }
 function onTelemetry(d) {
   if (!d || typeof d !== 'object') return;
+  const hasBootId = isFiniteNumber(d.bootId) && d.bootId > 0;
+  const rebooted = hasBootId
+    ? state.bootId !== null && d.bootId !== state.bootId
+    : isFiniteNumber(d.timestampMs) && state.lastTs > 0 && d.timestampMs + 5000 < state.lastTs;
+  if (hasBootId) state.bootId = d.bootId;
+  if (rebooted) {
+    // ESP32 rebooted (new bootId): clear stale local state and return cleanly to Velg bruker
+    state.lastTs = isFiniteNumber(d.timestampMs) ? d.timestampMs : 0;
+    state.user = null;
+    state.mode = null;
+    state.intStarted = false;
+    state.doneAck = false;
+    state.doneData = null;
+    state.rec = null;
+    state.clocks = { man: null, tot: null, step: null, cont: null };
+    state.suspendedAt = null;
+    state.noAuth = false;
+    state.noAuthSince = 0;
+    state.T = d;
+    state.lastOk = Date.now();
+    go('user');
+    renderUsers();
+    updUser();
+    return;
+  }
   if (isFiniteNumber(d.timestampMs)) {
-    if (state.lastTs > 0 && d.timestampMs + 5000 < state.lastTs) {
-      // ESP32 rebooted (millis() jumped backwards): clear stale local state and return to Velg bruker
-      state.lastTs = d.timestampMs;
-      state.user = null;
-      state.mode = null;
-      state.intStarted = false;
-      state.doneAck = false;
-      state.doneData = null;
-      state.rec = null;
-      state.clocks = {};
-      state.suspendedAt = null;
-      state.T = d;
-      state.lastOk = Date.now();
-      go('user');
-      renderUsers();
-      updUser();
-      return;
-    }
     if (d.timestampMs < state.lastTs) return;
     state.lastTs = d.timestampMs;
   }
