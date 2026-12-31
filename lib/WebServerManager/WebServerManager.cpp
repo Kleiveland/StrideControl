@@ -933,6 +933,27 @@ void WebServerManager::registerRoutes() {
     server_.on("/api/v1/control/workout/cancelramp", HTTP_POST, cancelRampHandler);
 
     server_.on(
+        "/api/v1/system/reboot",
+        HTTP_POST,
+        [](AsyncWebServerRequest* request) {
+            DiagnosticsLog::instance().addEntry("[System] Reboot requested via /api/v1/system/reboot");
+            request->send(200, "application/json", "{\"status\":\"rebooting\"}");
+            xTaskCreate(
+                [](void*) {
+                    vTaskDelay(pdMS_TO_TICKS(350));
+                    ESP.restart();
+                    vTaskDelete(nullptr);
+                },
+                "sys_reboot",
+                2048,
+                nullptr,
+                1,
+                nullptr
+            );
+        }
+    );
+
+    server_.on(
         "/api/v1/control/workout/extendrest",
         HTTP_POST,
         [this](AsyncWebServerRequest* request) {

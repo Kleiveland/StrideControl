@@ -41,18 +41,9 @@ void ControlCoordinator::tick(
 
         if (sessionSnap.workoutId == WorkoutSession::kFreeRunWorkoutId) {
             if (startedFromPaused_) {
-                // Manual mode started from PAUSED (e.g. 1x Stop + tablet finalize): reset to safe defaults when unset
-                const StagedTargets staged = dispatcher.getStagedTargets();
-                if (!staged.pendingIncline) {
-                    dispatcher.stageInclineTarget(0.0f, ctx);
-                    DiagnosticsLog::instance().addEntryf(
-                        "[FreshStart] Manual mode (from PAUSED): incline unset -> staged default incline=0.0%%");
-                }
-                if (!staged.pendingSpeed) {
-                    dispatcher.stageSpeedTarget(1.0f, ctx);
-                    DiagnosticsLog::instance().addEntryf(
-                        "[FreshStart] Manual mode (from PAUSED): speed unset -> staged default speed=1.0 km/h");
-                }
+                // Manual mode: never overwrite existing treadmill speed or incline (even from PAUSED)
+                DiagnosticsLog::instance().addEntryf(
+                    "[FreshStart] Manual mode (from PAUSED): preserving existing treadmill speed/incline");
                 startedFromPaused_ = false;
             } else {
                 DiagnosticsLog::instance().addEntryf(

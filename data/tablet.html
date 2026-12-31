@@ -119,8 +119,8 @@ input{font:inherit;color:inherit}
 .mc b{font-size:56px;letter-spacing:.02em;line-height:1}
 .mc em{font-style:normal;font-size:24px;font-weight:600;color:var(--mut);text-transform:none;letter-spacing:normal}
 .mc.lock{background:var(--surf2);color:#A0A0AB;pointer-events:none}.mc.lock em{color:#A0A0AB}
+.mc .mctxt{display:flex;flex-direction:column;gap:12px}
 .mc.belt-lock{background:#FAFAFC;border:2px dashed #C8C8D2;color:#A0A0AB;pointer-events:none;flex-direction:row;align-items:center;justify-content:space-between}
-.mc.belt-lock .mctxt{display:flex;flex-direction:column;gap:12px}
 .mc.belt-lock em{color:#8A8A96}
 .mc.belt-lock svg{flex:none;color:#A0A0AB}
 .u-live{display:none;justify-content:space-between;align-items:center;background:#000000;color:#fff;padding:16px 28px;font-variant-numeric:tabular-nums}
@@ -158,10 +158,10 @@ input{font:inherit;color:inherit}
 .sensor{height:44px;padding:0 18px;justify-content:space-between;gap:12px;text-align:left;flex:none}
 .sensor b{font-size:22px;line-height:1}.sensor span{font-size:16px;color:var(--mut);text-transform:none;letter-spacing:normal}
 .done-actions{position:absolute;top:44px;right:48px;display:flex;gap:10px;z-index:20}
-.done-btn{height:62px;padding:0 20px;border-radius:4px;font-size:20px;font-weight:700;letter-spacing:.04em;display:flex;align-items:center;justify-content:center;gap:8px;text-transform:uppercase;border:0}
-.done-btn.sec{background:#222228;color:#FFFFFF}
-.done-btn.sec.on{background:#FFFFFF;color:#000000}
-.done-btn.pri{background:#FFFFFF;color:#000000;min-width:155px}
+.done-btn{height:62px;padding:0 20px;border-radius:4px;font-size:20px;font-weight:700;letter-spacing:.04em;display:flex;align-items:center;justify-content:center;gap:8px;text-transform:uppercase;border:0;cursor:pointer}
+.done-btn.d-sec{background:#222228;color:#FFFFFF}
+.done-btn.d-sec.on{background:#FFFFFF;color:#000000}
+.done-btn.d-pri{background:#FFFFFF;color:#000000;min-width:155px}
 #done-splits-ov{position:absolute;left:48px;right:48px;top:292px;bottom:34px;background:#000000;display:none;flex-direction:column;z-index:15}
 #done-splits-ov.on{display:flex}
 .spl-scroll{flex:1;min-height:0;overflow-y:auto}
@@ -268,11 +268,11 @@ input{font:inherit;color:inherit}
 <section id="s-done" class="scr" style="padding:0;background:#000000;gap:0">
   <canvas id="d-canvas" width="1280" height="800" style="display:block;width:1280px;height:800px"></canvas>
   <div class="done-actions">
-    <button class="btn done-btn sec" id="d-spl-btn" data-act="donespl" style="display:none">SPLITTER</button>
-    <button class="btn done-btn sec" id="d-cont-btn" data-act="contman" style="display:none">FORTSETT MANUELL</button>
-    <button class="btn done-btn pri" id="d-ok-btn" data-act="doneok"><span id="d-ok-txt">FERDIG</span><span>&#8250;</span></button>
+    <button class="done-btn d-sec" id="d-spl-btn" data-act="donespl" style="display:none">SPLITTER</button>
+    <button class="done-btn d-sec" id="d-cont-btn" data-act="contman" style="display:none">FORTSETT MANUELL</button>
+    <button class="done-btn d-pri" id="d-ok-btn" data-act="doneok"><span id="d-ok-txt">FERDIG</span><span>&#8250;</span></button>
   </div>
-  <div id="done-splits-ov"><div class="spl-scroll"><table class="spl-tbl"><thead><tr><th>DRAG</th><th class="r">TID</th><th class="r">DISTANSE</th><th class="r">SNITTFART</th><th class="r">STIGNING</th><th class="r">PULS SNITT / MAKS</th></tr></thead><tbody id="d-spl-rows"></tbody></table></div></div>
+  <div id="done-splits-ov"><div class="spl-scroll"><table class="spl-tbl"><thead><tr><th>DRAG</th><th class="r">TID</th><th class="r">DISTANSE</th><th class="r">SNITTFART</th><th class="r">STIGNING</th><th class="r" id="d-spl-hr-th">PULS SNITT / MAKS</th></tr></thead><tbody id="d-spl-rows"></tbody></table></div></div>
 </section>
 
 <section id="s-setup" class="scr" style="gap:18px">
@@ -1561,7 +1561,7 @@ const state = {
   settings: null, rev: null, user: null, mode: null, screen: 'user', before: null,
   T: null, live: false, lastOk: 0, lastTs: 0, bootId: null, uiTag: null, uiReloadPending: false, capabilities: { minSpeedKmh: 0.8, maxSpeedKmh: 25, deadTimeMs: 3000 },
   showPace: storage.get('sc_pace_v1') !== '0', showManIncline: storage.get('sc_man_inc_v1') === '1', audioMode: storage.get('sc_audio_v1') || 'drag', workouts: [], selId: null,
-  doneAck: false, doneSplitsOn: false, donePendingHist: null, lastState: null, lastRunRole: null, lastCueKey: '', suspendedAt: null, intStarted: false,
+  doneAck: false, doneSplitsOn: false, donePendingHist: null, doneWasPending: false, lastState: null, lastRunRole: null, lastCueKey: '', suspendedAt: null, intStarted: false,
   t0: Date.now(), stale: false, noAuth: false, noAuthSince: 0,
   clocks: { man: null, tot: null, step: null, cont: null }, off: null, offW: [], fw: null, t1: 0,
   futSec: null, rec: null, doneData: null, dx: 't', prevMs: null, recentUsers: null,
@@ -1929,9 +1929,9 @@ function playGarminCue(kind) {
       o2.start(t0); o2.stop(t0 + dur + 0.02);
     }
   };
-  if (kind === 'tick') playTone(880, 0.12, 0.55, true);
-  else if (kind === 'go') playTone(1320, 0.28, 0.65, true);
-  else if (kind === 'rest') playTone(660, 0.20, 0.45, false);
+  if (kind === 'tick') playTone(1050, 0.13, 0.85, true);
+  else if (kind === 'go') playTone(1320, 0.28, 0.80, true);
+  else if (kind === 'rest') playTone(880, 0.20, 0.70, false);
 }
 function syncDragSoon(remMs) {
   const el = byId('s-run');
@@ -1940,14 +1940,23 @@ function syncDragSoon(remMs) {
   el.classList.toggle('drag-soon', on);
   const cnt = byId('r-cnt');
   if (cnt) cnt.style.color = on ? '' : (state.runCntColor || '');
-  if (on && remMs <= 3150) {
-    const sec = Math.ceil(remMs / 1000);
-    if (sec >= 1 && sec <= 3) {
-      const sess = state.T && state.T.session;
-      const key = (sess ? sess.stepIndex : 0) + ':' + sec;
-      if (state.lastCueKey !== key) {
-        state.lastCueKey = key;
-        playGarminCue('tick');
+  if (state.dragSoonEligible && isFiniteNumber(remMs) && remMs <= 3150) {
+    const sess = state.T && state.T.session;
+    const stepIdx = sess ? sess.stepIndex : 0;
+    if (remMs <= 120) {
+      const goKey = stepIdx + ':0';
+      if (state.lastCueKey !== goKey) {
+        state.lastCueKey = goKey;
+        playGarminCue('go');
+      }
+    } else {
+      const sec = Math.ceil(remMs / 1000);
+      if (sec >= 1 && sec <= 3) {
+        const key = stepIdx + ':' + sec;
+        if (state.lastCueKey !== key) {
+          state.lastCueKey = key;
+          playGarminCue('tick');
+        }
       }
     }
   }
@@ -2171,6 +2180,7 @@ function onTelemetry(d) {
     state.doneAck = false;
     state.doneData = null;
     state.donePendingHist = null;
+    state.doneWasPending = false;
     state.doneSplitsOn = false;
     state.rec = null;
     state.clocks = { man: null, tot: null, step: null, cont: null };
@@ -3145,7 +3155,7 @@ function updRun(force) {
       up = tgt >= (spd || 0);
     setText('r-nl', up ? 'ØKER TIL' : 'SENKER TIL');
     setText('r-nn', ROLE[next.k === 'd' ? 'WORK' : next.k === 'r' ? 'REST' : 'COOLDOWN'][0]);
-    setText('r-nv1', formatSpeedWithUnit(spd || 0) + ' til ' + formatSpeedWithUnit(tgt));
+    setText('r-nv1', formatSpeedValue(spd || 0) + ' → ' + formatSpeedValue(tgt));
     setText('r-nu1', speedUnitLabel());
     setText(
       'r-nv2',
@@ -3278,8 +3288,7 @@ function updRun(force) {
     canGo = live && !paused && role !== 'WORK' && sess.hasUpcomingDragStep === true && !ramp;
   if (live && st === 'Running' && !paused) {
     if (state.lastRunRole && state.lastRunRole !== role) {
-      if (role === 'WORK' && (state.lastRunRole === 'REST' || state.lastRunRole === 'WARMUP')) playGarminCue('go');
-      else if (state.lastRunRole === 'WORK' && (role === 'REST' || role === 'COOLDOWN')) playGarminCue('rest');
+      if (state.lastRunRole === 'WORK' && (role === 'REST' || role === 'COOLDOWN')) playGarminCue('rest');
     }
     state.lastRunRole = role;
   } else if (!live || st === 'Idle' || st === 'Armed') {
@@ -3517,21 +3526,24 @@ function updDoneControls(d) {
   const sess = (d && d.session) || {},
     st = sess.state;
   const pending = st === 'CompletionPending';
+  if (pending) state.doneWasPending = true;
   setVisible('d-cont-btn', pending, 'flex');
   const rem = isFiniteNumber(sess.completionAutoFinalizeRemainingMs) ? sess.completionAutoFinalizeRemainingMs : 0;
   setText('d-ok-txt', pending && rem > 0 ? 'FERDIG (' + Math.ceil(rem / 1000) + ' s)' : 'FERDIG');
-  if (st === 'Completed' && state.donePendingHist) {
-    const h = state.donePendingHist;
-    state.donePendingHist = null;
-    histPost(h);
+  if (st === 'Completed' && (state.donePendingHist || state.doneWasPending)) {
+    state.doneWasPending = false;
+    ACT.doneok();
   }
 }
 function renderDoneSplits(laps) {
   const drags = laps.filter((l) => l.k === 'd');
+  const hasHr = drags.some((l) => isFiniteNumber(l.hr) && l.hr > 0);
   state.doneSplitsOn = false;
   const ov = byId('done-splits-ov'),
-    btn = byId('d-spl-btn');
+    btn = byId('d-spl-btn'),
+    hrTh = byId('d-spl-hr-th');
   if (ov) ov.classList.remove('on');
+  if (hrTh) hrTh.style.display = hasHr ? '' : 'none';
   if (btn) {
     btn.classList.remove('on');
     btn.textContent = 'SPLITTER';
@@ -3545,11 +3557,14 @@ function renderDoneSplits(laps) {
       const dist = isFiniteNumber(l.dist) ? l.dist.toFixed(2) + ' <span class="m">km</span>' : '–';
       const spd = isFiniteNumber(l.v) && l.v > 0 ? '<b>' + formatOneDecimal(l.v) + '</b> <span class="m">km/t</span>' : '–';
       const inc = isFiniteNumber(l.inc) ? formatOneDecimal(l.inc) + ' <span class="m">%</span>' : '0.0 <span class="m">%</span>';
-      const hr =
-        isFiniteNumber(l.hr) && l.hr > 0
-          ? Math.round(l.hr) + (isFiniteNumber(l.max) && l.max > 0 ? ' <span class="m">/ ' + Math.round(l.max) + ' bpm</span>' : ' <span class="m">bpm</span>')
-          : '<span class="m">–</span>';
-      return '<tr><td><b>Drag ' + (idx + 1) + '</b></td><td class="r">' + dur + '</td><td class="r">' + dist + '</td><td class="r">' + spd + '</td><td class="r">' + inc + '</td><td class="r hr">' + hr + '</td></tr>';
+      const hrTd = hasHr
+        ? '<td class="r hr">' +
+          (isFiniteNumber(l.hr) && l.hr > 0
+            ? Math.round(l.hr) + (isFiniteNumber(l.max) && l.max > 0 ? ' <span class="m">/ ' + Math.round(l.max) + ' bpm</span>' : ' <span class="m">bpm</span>')
+            : '<span class="m">–</span>') +
+          '</td>'
+        : '';
+      return '<tr><td><b>Drag ' + (idx + 1) + '</b></td><td class="r">' + dur + '</td><td class="r">' + dist + '</td><td class="r">' + spd + '</td><td class="r">' + inc + '</td>' + hrTd + '</tr>';
     })
     .join('');
 }
@@ -4321,6 +4336,7 @@ async function saveEdit() {
   const id = r.data && typeof r.data.workoutId === 'number' ? r.data.workoutId : d.id;
   showToast('Økt lagret');
   state.selId = id;
+  armWorkout(id);
   fetchSettings();
   const obj = Object.assign({}, fw, {
     id,
@@ -4596,6 +4612,7 @@ const ACT = {
       state.rec.plan = plan;
     }
     state.donePendingHist = null;
+    state.doneWasPending = false;
     state.doneSplitsOn = false;
     state.doneAck = true;
     state.mode = 'man';
@@ -4673,6 +4690,7 @@ const ACT = {
       sendCommand('/api/v1/control/workout/finalize');
     }
     state.doneAck = true;
+    state.doneWasPending = false;
     state.doneSplitsOn = false;
     state.intStarted = false;
     state.mode = null;
