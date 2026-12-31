@@ -54,7 +54,7 @@ This document describes the physical hardware for the **Sportsmaster T610 / Runf
 
 | Signal | GPIO | Direction / Notes |
 | --- | ---: | --- |
-| Keypad scanner (internal `O1[0..4]`) | `4, 7, 6, 41, 15` | Read-only scanner phase inputs (`GPIO 8` passive `INPUT` reserve on `TXS 1:A6`) |
+| Keypad scanner (internal `O1[0..4]`) | `7, 6, 41, 15, 8` | Read-only scanner phase inputs (matches `ConsoleConfig.h`; `GPIO 4` passive `INPUT` reserve on `TXS 1:A1`) |
 | Keypad return (internal `O2[0..7]`) | `5, 42, 10, 9, 12, 11, 3, 13` | Bidirectional return bus (atomic register bank writes; GPIO 3 reserved for `O2_6`) |
 | `MUTE` (`X5`) | `45` | Controls `2× SN74HC4066N` switches to isolate physical keypad return lines during injection |
 | `TXS OE` (`X6`) | `2` | `TXS0108E` Output Enable (10 kΩ pull-down to GND) |

@@ -204,7 +204,8 @@ public:
     static constexpr uint32_t kHoldMidBeepIgnoreMs = 250;       // Ignore initial Press ACK beep within 250 ms of anchor
     static constexpr uint32_t kHoldChatterResumeGapMs = 220;    // Resume Holding seamlessly across switch chatter gaps (<220 ms)
     static constexpr uint32_t kSpeedSettlingTimeoutMs = 40000;  // Watchdog if belt never stabilizes (covers 25->1 km/h decel)
-    static constexpr uint32_t kSpeedVerifyDelayMs = 2500;       // Closed-loop check after Completed speed command (>= 3 km/h)
+    static constexpr uint32_t kSpeedVerifyDelayMs = 2500;       // Closed-loop check after Completed speed command (accel >= 3 km/h)
+    static constexpr uint32_t kSpeedVerifyDecelDelayMs = 3500;  // Extra margin when decelerating (T610 measured 1.6-2.0 s decel dead-time)
     static constexpr uint32_t kSpeedVerifyLowSpeedDelayMs = 4000; // Extra margin when starting from < 3 km/h (long pulse period + motor dead-time)
     static constexpr float    kSpeedVerifyLowSpeedThresholdKmh = 3.0f;
     static constexpr float    kSpeedVerifyErrorKmh = 0.8f;      // Min mismatch to trigger closed-loop retry

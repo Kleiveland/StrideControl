@@ -716,9 +716,10 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                         speedVerify_.retried = false;
                     }
                 }
+                const bool isDecel = (speedVerify_.targetKmh < speedVerify_.startMeasuredKmh);
                 const uint32_t verifyDelayMs = (speedVerify_.startMeasuredKmh < kSpeedVerifyLowSpeedThresholdKmh)
                     ? kSpeedVerifyLowSpeedDelayMs
-                    : kSpeedVerifyDelayMs;
+                    : (isDecel ? kSpeedVerifyDecelDelayMs : kSpeedVerifyDelayMs);
                 if (speedVerify_.active &&
                     static_cast<uint32_t>(nowMs - speedVerify_.completedMs) >= verifyDelayMs) {
                     speedVerify_.active = false;
@@ -1244,8 +1245,13 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 break;
             case ControlCommandType::StartRampCalibrationTest:
                 if (session_.isActive()) {
-                    Serial.println("[ControlRuntime] Cannot start ramp test: session already active");
-                    break;
+                    const WorkoutSessionSnapshot sSnap = session_.getSnapshot();
+                    if (!sSnap.hasActiveUser && sSnap.workoutId == WorkoutSession::kFreeRunWorkoutId) {
+                        session_.abortSession(cmdNowMs);
+                    } else {
+                        Serial.println("[ControlRuntime] Cannot start ramp test: session already active");
+                        break;
+                    }
                 }
                 if (rampTestTracker_.active()) {
                     Serial.println("[ControlRuntime] Cannot start ramp test: ramp test already active");

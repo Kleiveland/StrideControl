@@ -119,6 +119,15 @@ input{font:inherit;color:inherit}
 .mc b{font-size:56px;letter-spacing:.02em;line-height:1}
 .mc em{font-style:normal;font-size:24px;font-weight:600;color:var(--mut);text-transform:none;letter-spacing:normal}
 .mc.lock{background:var(--surf2);color:#A0A0AB;pointer-events:none}.mc.lock em{color:#A0A0AB}
+.mc.belt-lock{background:#FAFAFC;border:2px dashed #C8C8D2;color:#A0A0AB;pointer-events:none;flex-direction:row;align-items:center;justify-content:space-between}
+.mc.belt-lock .mctxt{display:flex;flex-direction:column;gap:12px}
+.mc.belt-lock em{color:#8A8A96}
+.mc.belt-lock svg{flex:none;color:#A0A0AB}
+.u-live{display:none;justify-content:space-between;align-items:center;background:#000000;color:#fff;padding:16px 28px;font-variant-numeric:tabular-nums}
+.u-live.on{display:flex}
+.u-live .ul-l{display:inline-flex;align-items:center;gap:14px;font-size:24px;font-weight:700;letter-spacing:.06em}
+.u-live .ul-l i{width:14px;height:14px;border-radius:50%;background:#16A34A;display:inline-block}
+.u-live .ul-r{font-size:32px;font-weight:700;letter-spacing:.02em}
 .stat{display:flex;flex-direction:column;gap:6px;padding-top:12px;border-top:1px solid var(--line);min-width:150px}
 .stat .a{display:flex;align-items:baseline;gap:8px}.stat .a b{font-size:44px;letter-spacing:-.01em;line-height:1}.stat .a i{font-style:normal;font-size:20px;color:var(--mut)}
 .card{flex:1 0 220px;min-width:0;display:flex;flex-direction:column;justify-content:space-between;padding:12px 18px;background:var(--surf2);white-space:nowrap}
@@ -155,11 +164,11 @@ input{font:inherit;color:inherit}
 <div id="clock">--:--</div><div id="err" style="display:none"></div><div id="net"><i></i>Kobler til</div><div id="lube" hidden><i></i>Smøring</div>
 
 <section id="s-user" class="scr" style="gap:40px">
-  <div style="display:flex;flex-direction:column;gap:14px"><div class="bar6"></div><span class="h1">VELG BRUKER</span></div>
+  <div style="display:flex;flex-direction:column;gap:14px"><div class="bar6"></div><span class="h1">VELG BRUKER</span><div class="u-live" id="u-live"><span class="ul-l"><i></i>BÅNDET GÅR</span><span class="ul-r" id="u-live-val">0.0 km/t · 00:00</span></div></div>
   <div class="ug" id="ug"></div>
   <div class="grid2" style="margin-top:auto">
     <button class="btn mc lock" id="mc-man" data-act="mode" data-m="man"><b>MANUELL</b><em>Fri fart og hurtigtaster</em></button>
-    <button class="btn mc lock" id="mc-int" data-act="mode" data-m="int"><b>INTERVALL</b><em>Programmerte profiler</em></button>
+    <button class="btn mc lock" id="mc-int" data-act="mode" data-m="int"><span class="mctxt"><b>INTERVALL</b><em id="mc-int-sub">Programmerte profiler</em></span><svg id="mc-int-lock" style="display:none" width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>
   </div>
 </section>
 
@@ -1638,7 +1647,40 @@ function renderUsers() {
   }
   setHtmlIfChanged(byId('ug'), h);
   const has = !!state.user;
-  ['mc-man', 'mc-int'].forEach((id) => byId(id).classList.toggle('lock', !has));
+  const moving = beltRunning();
+  byId('mc-man').classList.toggle('lock', !has);
+  const mcInt = byId('mc-int');
+  mcInt.classList.toggle('belt-lock', moving);
+  mcInt.classList.toggle('lock', !has && !moving);
+  const intSub = byId('mc-int-sub');
+  if (intSub) intSub.textContent = moving ? 'Stopp båndet først' : 'Programmerte profiler';
+  const intLock = byId('mc-int-lock');
+  if (intLock) intLock.style.display = moving ? 'block' : 'none';
+}
+function updUser() {
+  const T = state.T || {},
+    sess = T.session || {},
+    moving = beltRunning(),
+    bar = byId('u-live');
+  if (bar) bar.classList.toggle('on', moving);
+  if (moving) {
+    const spd = T.speed && isFiniteNumber(T.speed.kmh) ? T.speed.kmh : 0;
+    const elMs = isFiniteNumber(sess.elapsedTimeMs)
+      ? sess.elapsedTimeMs
+      : isFiniteNumber(T.elapsedTimeMs)
+        ? T.elapsedTimeMs
+        : 0;
+    setText('u-live-val', formatSpeedWithUnit(spd) + ' · ' + formatClock(elMs));
+  }
+  const has = !!state.user;
+  byId('mc-man').classList.toggle('lock', !has);
+  const mcInt = byId('mc-int');
+  mcInt.classList.toggle('belt-lock', moving);
+  mcInt.classList.toggle('lock', !has && !moving);
+  const intSub = byId('mc-int-sub');
+  if (intSub) intSub.textContent = moving ? 'Stopp båndet først' : 'Programmerte profiler';
+  const intLock = byId('mc-int-lock');
+  if (intLock) intLock.style.display = moving ? 'block' : 'none';
 }
 function applyUser(u) {
   state.user = u;
@@ -2019,7 +2061,25 @@ function setLive(on) {
 function onTelemetry(d) {
   if (!d || typeof d !== 'object') return;
   if (isFiniteNumber(d.timestampMs)) {
-    if (d.timestampMs < state.lastTs && state.lastTs - d.timestampMs < 60000) return;
+    if (state.lastTs > 0 && d.timestampMs + 5000 < state.lastTs) {
+      // ESP32 rebooted (millis() jumped backwards): clear stale local state and return to Velg bruker
+      state.lastTs = d.timestampMs;
+      state.user = null;
+      state.mode = null;
+      state.intStarted = false;
+      state.doneAck = false;
+      state.doneData = null;
+      state.rec = null;
+      state.clocks = {};
+      state.suspendedAt = null;
+      state.T = d;
+      state.lastOk = Date.now();
+      go('user');
+      renderUsers();
+      updUser();
+      return;
+    }
+    if (d.timestampMs < state.lastTs) return;
     state.lastTs = d.timestampMs;
   }
   state.fwWarn = d.connectionWarningActive === true;
@@ -2055,6 +2115,7 @@ function onTelemetry(d) {
   if (state.screen === 'man') updMan();
   else if (state.screen === 'run') updRun();
   else if (state.screen === 'velg') updVelg();
+  else if (state.screen === 'user') updUser();
   scheduleTick();
 }
 function restoreIfNeeded(d) {
@@ -4319,7 +4380,9 @@ const ACT = {
     renderUsers();
   },
   mode(el) {
-    if (state.user) setMode(el.dataset.m);
+    if (!state.user) return;
+    if (el.dataset.m === 'int' && beltRunning()) return;
+    setMode(el.dataset.m);
   },
   goUser() {
     if (!state.intStarted) {

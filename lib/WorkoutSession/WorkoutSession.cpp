@@ -969,12 +969,19 @@ void WorkoutSession::update(
     }
     lastRunnerDistanceKm_ = currentRunnerDist;
 
-    // 0. Idle / Completed / Aborted state -> Auto-start free run on CSAFE IN_USE + first belt pulse
+    // 0. Idle / Completed / Aborted state -> Auto-start free run on CSAFE IN_USE + first belt pulse.
+    //    If no user/mode is selected yet (e.g. Quick Start from profile screen or post-reboot while
+    //    belt is moving), start an anonymous FreeRun (userId=0) from Idle/Completed so time & distance
+    //    are counted from second 0 (and preserved if the user then picks Manual or stops for Interval).
     if (snapshot_.state == WorkoutSessionState::Idle ||
         snapshot_.state == WorkoutSessionState::Completed ||
         snapshot_.state == WorkoutSessionState::Aborted) {
-        if (startTrigger && desiredGuiIsManual_) {
-            startFreeRun(nowMs, desiredGuiUserId_);
+        if (startTrigger) {
+            if (desiredGuiIsManual_) {
+                startFreeRun(nowMs, desiredGuiUserId_);
+            } else if (snapshot_.state != WorkoutSessionState::Aborted) {
+                startFreeRun(nowMs, 0);
+            }
         }
         return;
     }
