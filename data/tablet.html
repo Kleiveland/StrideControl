@@ -3155,7 +3155,7 @@ function updRun(force) {
       up = tgt >= (spd || 0);
     setText('r-nl', up ? 'ØKER TIL' : 'SENKER TIL');
     setText('r-nn', ROLE[next.k === 'd' ? 'WORK' : next.k === 'r' ? 'REST' : 'COOLDOWN'][0]);
-    setText('r-nv1', formatSpeedValue(spd || 0) + ' → ' + formatSpeedValue(tgt));
+    setText('r-nv1', formatSpeed(spd || 0) + ' → ' + formatSpeed(tgt));
     setText('r-nu1', speedUnitLabel());
     setText(
       'r-nv2',

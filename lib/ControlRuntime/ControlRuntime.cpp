@@ -1240,9 +1240,20 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
             case ControlCommandType::ExtendCooldown:
                 session_.extendCooldown();
                 break;
-            case ControlCommandType::ContinueAsManual:
-                session_.continueAsManual(cmdNowMs);
+            case ControlCommandType::ContinueAsManual: {
+                const WorkoutSessionSnapshot beforeSnap = session_.getSnapshot();
+                const auto ctrlSnap = controller_.getSnapshot();
+                float preservedSpeed = 0.0f;
+                if (beforeSnap.hasSpeedTarget && beforeSnap.targetSpeedKmh >= 0.5f) {
+                    preservedSpeed = beforeSnap.targetSpeedKmh;
+                } else if (ctrlSnap.physicalSpeedTargetValid && ctrlSnap.acceptedPhysicalSpeedTargetKmh >= 0.5f) {
+                    preservedSpeed = ctrlSnap.acceptedPhysicalSpeedTargetKmh;
+                }
+                if (session_.continueAsManual(cmdNowMs) && preservedSpeed >= 0.5f) {
+                    controller_.observePhysicalSpeedAdjustment(preservedSpeed, cmdNowMs);
+                }
                 break;
+            }
             case ControlCommandType::AcceptSpeedShift:
                 session_.acceptSpeedAdjustmentShift();
                 break;

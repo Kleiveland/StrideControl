@@ -1578,6 +1578,9 @@ bool WorkoutSession::continueAsManual(uint32_t nowMs) {
     snapshot_.suspended = false;
     snapshot_.completionPending = false;
     snapshot_.freshSessionStarted = false;
+    snapshot_.hasSpeedTarget = false;
+    snapshot_.targetSpeedKmh = 0.0f;
+    snapshot_.hasInclineTarget = false;
     snapshot_.completionAutoFinalizeRemainingMs = 0;
     completionStoppedSinceMs_ = 0;
 
