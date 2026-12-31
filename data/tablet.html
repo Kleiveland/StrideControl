@@ -157,6 +157,21 @@ input{font:inherit;color:inherit}
 .btm{flex:none;display:grid;gap:24px}
 .sensor{height:44px;padding:0 18px;justify-content:space-between;gap:12px;text-align:left;flex:none}
 .sensor b{font-size:22px;line-height:1}.sensor span{font-size:16px;color:var(--mut);text-transform:none;letter-spacing:normal}
+.done-actions{position:absolute;top:44px;right:48px;display:flex;gap:10px;z-index:20}
+.done-btn{height:62px;padding:0 20px;border-radius:4px;font-size:20px;font-weight:700;letter-spacing:.04em;display:flex;align-items:center;justify-content:center;gap:8px;text-transform:uppercase;border:0}
+.done-btn.sec{background:#222228;color:#FFFFFF}
+.done-btn.sec.on{background:#FFFFFF;color:#000000}
+.done-btn.pri{background:#FFFFFF;color:#000000;min-width:155px}
+#done-splits-ov{position:absolute;left:48px;right:48px;top:292px;bottom:34px;background:#000000;display:none;flex-direction:column;z-index:15}
+#done-splits-ov.on{display:flex}
+.spl-scroll{flex:1;min-height:0;overflow-y:auto}
+.spl-tbl{width:100%;border-collapse:collapse;font-size:25px;color:#FFFFFF}
+.spl-tbl th{text-align:left;font-size:15px;font-weight:700;letter-spacing:.12em;color:#8E8E93;text-transform:uppercase;padding:10px 14px 14px;border-bottom:1.5px solid #26262B;position:sticky;top:0;background:#000000}
+.spl-tbl td{padding:15px 14px;border-bottom:1px solid #1C1C22}
+.spl-tbl tr:last-child td{border-bottom:0}
+.spl-tbl .r{text-align:right}
+.spl-tbl .hr{color:#F8283B;font-weight:700}
+.spl-tbl .m{color:#8E8E93;font-size:20px}
 </style>
 </head>
 <body>
@@ -242,6 +257,7 @@ input{font:inherit;color:inherit}
   <div style="flex:none;display:flex;flex-direction:column;gap:14px">
     <div class="grid2" id="a-drag" style="display:none"><div style="grid-column:2"><button class="btn act guard" data-act="cutdrag"><span class="t"><span class="sq"></span><span>Kutt drag</span></span><span>&#8250;</span><i></i></button></div></div>
     <div class="grid2" id="a-rest" style="display:none"><div id="a-p30"><button class="btn act guard" data-act="plus30"><span class="t"><span class="sq"></span><span>Legg til 30 sek</span></span><span style="font-size:28px;color:var(--mut)">+0:30</span><i></i></button></div><div id="a-go" style="grid-column:2"><button class="btn act guard" data-act="gotodrag"><span class="t"><span class="sq r"></span><span>Gå til drag</span></span><span>&#8250;</span><i></i></button></div></div>
+    <div class="grid2" id="a-cool" style="display:none"><div id="a-cool-ext"><button class="btn act guard" data-act="plus120cool"><span class="t"><span class="sq" style="background:#32ADE6"></span><span>Forleng nedjogg</span></span><span style="font-size:28px;color:var(--mut)">+2:00</span><i></i></button></div><div style="grid-column:2"><button class="btn act guard" data-act="contman"><span class="t"><span class="sq"></span><span>Gå til manuell</span></span><span>&#8250;</span><i></i></button></div></div>
     <div class="grid2" id="a-ramp" style="display:none"><div style="grid-column:2"><button class="btn act guard" data-act="cancelramp"><span class="t"><span>Avbryt</span></span><i></i></button></div></div>
     <div class="grid2" id="a-pause" style="display:none"><div><button class="hold btn neu" data-hold="toman"><b></b><span class="t"><span class="sq g"></span><span>Gå til manuell</span></span><span class="h">Hold inne</span></button></div><div style="grid-column:2"><button class="hold btn" data-hold="fin" id="h-fin"><b></b><span class="t"><span class="sq r"></span><span>Avslutt økt</span></span><span class="h">Hold inne</span></button></div></div>
     <div class="grid2" id="a-cont" style="display:none"><div><button class="btn act go" data-act="resume"><span class="t"><span>Fortsett</span></span></button></div><div><button class="hold btn" data-hold="fin2"><b></b><span class="t"><span class="sq r"></span><span>Avslutt økt</span></span><span class="h">Hold inne</span></button></div></div>
@@ -251,10 +267,15 @@ input{font:inherit;color:inherit}
 
 <section id="s-done" class="scr" style="padding:0;background:#000000;gap:0">
   <canvas id="d-canvas" width="1280" height="800" style="display:block;width:1280px;height:800px"></canvas>
-  <button class="btn" data-act="doneok" style="position:absolute;top:44px;right:48px;width:200px;height:62px;background:#FFFFFF;color:#000000;border-radius:4px;font-size:24px;font-weight:700;letter-spacing:.04em;gap:12px"><span>FERDIG</span><span>&#8250;</span></button>
+  <div class="done-actions">
+    <button class="btn done-btn sec" id="d-spl-btn" data-act="donespl" style="display:none">SPLITTER</button>
+    <button class="btn done-btn sec" id="d-cont-btn" data-act="contman" style="display:none">FORTSETT MANUELL</button>
+    <button class="btn done-btn pri" id="d-ok-btn" data-act="doneok"><span id="d-ok-txt">FERDIG</span><span>&#8250;</span></button>
+  </div>
+  <div id="done-splits-ov"><div class="spl-scroll"><table class="spl-tbl"><thead><tr><th>DRAG</th><th class="r">TID</th><th class="r">DISTANSE</th><th class="r">SNITTFART</th><th class="r">STIGNING</th><th class="r">PULS SNITT / MAKS</th></tr></thead><tbody id="d-spl-rows"></tbody></table></div></div>
 </section>
 
-<section id="s-setup" class="scr">
+<section id="s-setup" class="scr" style="gap:18px">
   <div style="flex:none;display:flex;align-items:flex-end;justify-content:space-between;height:64px"><div style="display:flex;flex-direction:column;gap:14px"><div class="bar6"></div><span class="h1">OPPSETT</span></div><span class="mut" style="font-size:22px;letter-spacing:.08em">SPORTSMASTER T610</span></div>
   <div class="grid2" style="flex:none">
     <div style="display:flex;flex-direction:column;gap:10px;min-width:0"><div style="height:34px;padding-top:10px;border-top:1px solid var(--line)" class="lab16">Pulsmålere</div>
@@ -267,7 +288,15 @@ input{font:inherit;color:inherit}
     <div style="display:flex;flex-direction:column;gap:10px;min-width:0"><div style="display:flex;align-items:center;gap:12px;height:34px;padding-top:10px;border-top:1px solid var(--line)"><i class="sq" style="width:16px;height:16px"></i><span class="lab16">HVILE</span><span class="mut" style="margin-left:auto;font-size:16px">Hurtigtast</span></div><div id="st-h" style="height:60px"></div></div>
     <div style="display:flex;flex-direction:column;gap:10px;min-width:0"><div style="display:flex;align-items:center;gap:12px;height:34px;padding-top:10px;border-top:1px solid var(--line)"><i class="sq r" style="width:16px;height:16px"></i><span class="lab16">DRAG</span><span class="mut" style="margin-left:auto;font-size:16px">Hurtigtast</span></div><div id="st-d" style="height:60px"></div></div>
   </div>
-  <div class="grid2" style="flex:none"><button class="btn act" data-act="goedit" style="height:90px"><span class="t"><span>Intervaller</span></span><span>&#8250;</span></button><button class="btn act" data-act="gokeys" style="height:90px"><span class="t"><span>Hurtigtaster</span></span><span>&#8250;</span></button></div>
+  <div style="flex:none;display:flex;align-items:center;justify-content:space-between;gap:24px;padding-top:10px;border-top:1px solid var(--line)">
+    <span class="lab16">Lydvarsler (3–2–1 før drag)</span>
+    <div style="display:grid;grid-template-columns:repeat(3,180px);gap:10px">
+      <button class="btn" id="st-aud-off" data-act="audmode" data-a="off" style="height:50px;font-size:20px;padding:0">Av</button>
+      <button class="btn on" id="st-aud-drag" data-act="audmode" data-a="drag" style="height:50px;font-size:20px;padding:0">Kun drag</button>
+      <button class="btn" id="st-aud-both" data-act="audmode" data-a="both" style="height:50px;font-size:20px;padding:0">Drag + hvile</button>
+    </div>
+  </div>
+  <div class="grid2" style="flex:none"><button class="btn act" data-act="goedit" style="height:82px"><span class="t"><span>Intervaller</span></span><span>&#8250;</span></button><button class="btn act" data-act="gokeys" style="height:82px"><span class="t"><span>Hurtigtaster</span></span><span>&#8250;</span></button></div>
   <div class="grid2" style="margin-top:auto;flex:none"><button class="btn act" data-act="setupcancel"><span class="t"><span>Avbryt</span></span></button><button class="btn pri act" data-act="setupsave"><span class="t"><span>Lagre</span></span></button></div>
 </section>
 
@@ -1503,9 +1532,9 @@ const FEATURES = {
 };
 
 const SPEED_PROMPT_DURATION_MS = 15000; // firmware gives the user 15 s to answer a speed suggestion
-const TELEMETRY_POLL_MS = 200;
-const TELEMETRY_ADJUST_POLL_MS = 120;
-const TELEMETRY_TIMEOUT_MS = 5000;
+const TELEMETRY_POLL_MS = 300;
+const TELEMETRY_ADJUST_POLL_MS = 150;
+const TELEMETRY_TIMEOUT_MS = 1800;
 const CONNECTION_HINT_AFTER_MS = 3000; // small yellow sign after this long without telemetry
 const CONNECTION_STALE_AFTER_MS = 6000; // numbers are dimmed and clocks freeze after this long
 const PAUSE_TIMEOUT_MS = 15 * 60 * 1000; // a suspended workout is closed after 15 minutes
@@ -1530,9 +1559,9 @@ setInterval(updateClock, 1000);
 // ===== Application state =====
 const state = {
   settings: null, rev: null, user: null, mode: null, screen: 'user', before: null,
-  T: null, live: false, lastOk: 0, lastTs: 0, bootId: null, capabilities: { minSpeedKmh: 0.8, maxSpeedKmh: 25, deadTimeMs: 3000 },
-  showPace: storage.get('sc_pace_v1') !== '0', showManIncline: storage.get('sc_man_inc_v1') === '1', workouts: [], selId: null,
-  doneAck: false, lastState: null, suspendedAt: null, intStarted: false,
+  T: null, live: false, lastOk: 0, lastTs: 0, bootId: null, uiTag: null, uiReloadPending: false, capabilities: { minSpeedKmh: 0.8, maxSpeedKmh: 25, deadTimeMs: 3000 },
+  showPace: storage.get('sc_pace_v1') !== '0', showManIncline: storage.get('sc_man_inc_v1') === '1', audioMode: storage.get('sc_audio_v1') || 'drag', workouts: [], selId: null,
+  doneAck: false, doneSplitsOn: false, donePendingHist: null, lastState: null, lastRunRole: null, lastCueKey: '', suspendedAt: null, intStarted: false,
   t0: Date.now(), stale: false, noAuth: false, noAuthSince: 0,
   clocks: { man: null, tot: null, step: null, cont: null }, off: null, offW: [], fw: null, t1: 0,
   futSec: null, rec: null, doneData: null, dx: 't', prevMs: null, recentUsers: null,
@@ -1860,6 +1889,50 @@ function anchor(key, ms, dir, id) {
   } // reell endring (+30 sek, kutt, nytt steg)
   c.t += d * 0.3; // lite avvik: glid mykt
 }
+let cueAudioCtx = null;
+function ensureAudioCtx() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!cueAudioCtx) cueAudioCtx = new AC();
+    if (cueAudioCtx.state === 'suspended') cueAudioCtx.resume();
+    return cueAudioCtx;
+  } catch (e) {
+    return null;
+  }
+}
+document.addEventListener('pointerdown', () => { ensureAudioCtx(); }, { once: true, passive: true });
+function playGarminCue(kind) {
+  const mode = state.audioMode || 'drag';
+  if (mode === 'off') return;
+  if (kind === 'rest' && mode !== 'both') return;
+  const c = ensureAudioCtx();
+  if (!c) return;
+  const t0 = c.currentTime;
+  const playTone = (freq, dur, vol, harmonic) => {
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(c.destination);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+    if (harmonic) {
+      const o2 = c.createOscillator(), g2 = c.createGain();
+      o2.type = 'sine';
+      o2.frequency.setValueAtTime(freq * 2, t0);
+      g2.gain.setValueAtTime(0.0001, t0);
+      g2.gain.linearRampToValueAtTime(vol * 0.35, t0 + 0.01);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * 0.85);
+      o2.connect(g2); g2.connect(c.destination);
+      o2.start(t0); o2.stop(t0 + dur + 0.02);
+    }
+  };
+  if (kind === 'tick') playTone(880, 0.12, 0.55, true);
+  else if (kind === 'go') playTone(1320, 0.28, 0.65, true);
+  else if (kind === 'rest') playTone(660, 0.20, 0.45, false);
+}
 function syncDragSoon(remMs) {
   const el = byId('s-run');
   if (!el) return;
@@ -1867,6 +1940,17 @@ function syncDragSoon(remMs) {
   el.classList.toggle('drag-soon', on);
   const cnt = byId('r-cnt');
   if (cnt) cnt.style.color = on ? '' : (state.runCntColor || '');
+  if (on && remMs <= 3150) {
+    const sec = Math.ceil(remMs / 1000);
+    if (sec >= 1 && sec <= 3) {
+      const sess = state.T && state.T.session;
+      const key = (sess ? sess.stepIndex : 0) + ':' + sec;
+      if (state.lastCueKey !== key) {
+        state.lastCueKey = key;
+        playGarminCue('tick');
+      }
+    }
+  }
 }
 function showClocks() {
   if (state.screen === 'man') {
@@ -1994,6 +2078,7 @@ state.fwWarn = false;
 state.workoutsVersion = 0;
 function pollPeriod() {
   if (document.hidden) return 3000;
+  if (state.failN >= 3) return Math.min(5000, 1000 * Math.pow(2, Math.min(3, state.failN - 2)));
   const T = state.T;
   if (!state.live || !T) return 1000;
   if ((T.speedAdjustState && T.speedAdjustState !== 'idle') || (T.inclineAdjustState && T.inclineAdjustState !== 'idle')) {
@@ -2052,6 +2137,13 @@ document.addEventListener('visibilitychange', () => {
     wake(st === 'Running' || st === 'Suspended' || st === 'Armed');
   }
 });
+window.addEventListener('online', () => {
+  state.failN = 0;
+  if (!polling) {
+    clearTimeout(pollT);
+    pollLoop();
+  }
+});
 function setLive(on) {
   if (state.live === on) return;
   state.live = on;
@@ -2065,14 +2157,21 @@ function onTelemetry(d) {
     ? state.bootId !== null && d.bootId !== state.bootId
     : isFiniteNumber(d.timestampMs) && state.lastTs > 0 && d.timestampMs + 5000 < state.lastTs;
   if (hasBootId) state.bootId = d.bootId;
+  if (typeof d.uiTag === 'string' && d.uiTag) {
+    if (state.uiTag && d.uiTag !== state.uiTag) state.uiReloadPending = true;
+    state.uiTag = d.uiTag;
+  }
   if (rebooted) {
     // ESP32 rebooted (new bootId): clear stale local state and return cleanly to Velg bruker
     state.lastTs = isFiniteNumber(d.timestampMs) ? d.timestampMs : 0;
+    state.rev = null;
     state.user = null;
     state.mode = null;
     state.intStarted = false;
     state.doneAck = false;
     state.doneData = null;
+    state.donePendingHist = null;
+    state.doneSplitsOn = false;
     state.rec = null;
     state.clocks = { man: null, tot: null, step: null, cont: null };
     state.suspendedAt = null;
@@ -2080,6 +2179,7 @@ function onTelemetry(d) {
     state.noAuthSince = 0;
     state.T = d;
     state.lastOk = Date.now();
+    setLive(true);
     go('user');
     renderUsers();
     updUser();
@@ -2154,14 +2254,23 @@ function route(d) {
   if (!['man', 'velg', 'run', 'done'].includes(state.screen) || !state.mode) return;
   const starting = ms === 'STARTING',
     inUse = ms === 'IN_USE';
+  if (state.uiReloadPending && (!st || st === 'Idle') && ms === 'READY' && !beltRunning()) {
+    location.reload();
+    return;
+  }
   if ((st === 'Completed' || st === 'CompletionPending') && !state.doneAck) {
     if (state.screen !== 'done') {
       state.doneData = null;
       go('done');
+    } else {
+      updDoneControls(d);
     }
     return;
   }
-  if (state.screen === 'done') return;
+  if (state.screen === 'done') {
+    updDoneControls(d);
+    return;
+  }
   if (state.mode === 'man') {
     if (state.screen !== 'man') go('man');
     return;
@@ -3165,10 +3274,23 @@ function updRun(force) {
   // handlinger
   const prompt = live && sess.speedAdjustmentPromptActive === true && !paused;
   const isWork = live && role === 'WORK' && !paused,
+    isCool = live && role === 'COOLDOWN' && !paused && !ramp && !prompt,
     canGo = live && !paused && role !== 'WORK' && sess.hasUpcomingDragStep === true && !ramp;
+  if (live && st === 'Running' && !paused) {
+    if (state.lastRunRole && state.lastRunRole !== role) {
+      if (role === 'WORK' && (state.lastRunRole === 'REST' || state.lastRunRole === 'WARMUP')) playGarminCue('go');
+      else if (state.lastRunRole === 'WORK' && (role === 'REST' || role === 'COOLDOWN')) playGarminCue('rest');
+    }
+    state.lastRunRole = role;
+  } else if (!live || st === 'Idle' || st === 'Armed') {
+    state.lastRunRole = null;
+    state.lastCueKey = '';
+  }
   setVisible('a-drag', isWork && !ramp, 'grid');
   setVisible('a-rest', canGo && !prompt && !isWork, 'grid');
   setVisible('a-p30', role === 'REST', '');
+  setVisible('a-cool', isCool, 'grid');
+  setVisible('a-cool-ext', isCool && (!cur || cur.dt !== 'dist'), '');
   setVisible('a-ramp', ramp && FEATURES.cancelRamp && sess.rampCancelable === true, 'grid');
   setVisible('a-pause', paused && !cont && !resuming, 'grid');
   setVisible('a-cont', cont, 'grid');
@@ -3391,11 +3513,52 @@ function histPost(o) {
       }
   });
 }
+function updDoneControls(d) {
+  const sess = (d && d.session) || {},
+    st = sess.state;
+  const pending = st === 'CompletionPending';
+  setVisible('d-cont-btn', pending, 'flex');
+  const rem = isFiniteNumber(sess.completionAutoFinalizeRemainingMs) ? sess.completionAutoFinalizeRemainingMs : 0;
+  setText('d-ok-txt', pending && rem > 0 ? 'FERDIG (' + Math.ceil(rem / 1000) + ' s)' : 'FERDIG');
+  if (st === 'Completed' && state.donePendingHist) {
+    const h = state.donePendingHist;
+    state.donePendingHist = null;
+    histPost(h);
+  }
+}
+function renderDoneSplits(laps) {
+  const drags = laps.filter((l) => l.k === 'd');
+  state.doneSplitsOn = false;
+  const ov = byId('done-splits-ov'),
+    btn = byId('d-spl-btn');
+  if (ov) ov.classList.remove('on');
+  if (btn) {
+    btn.classList.remove('on');
+    btn.textContent = 'SPLITTER';
+    btn.style.display = drags.length ? 'flex' : 'none';
+  }
+  const tb = byId('d-spl-rows');
+  if (!tb) return;
+  tb.innerHTML = drags
+    .map((l, idx) => {
+      const dur = formatMinutesSeconds(Math.round((l.ms || 0) / 1000) * 1000);
+      const dist = isFiniteNumber(l.dist) ? l.dist.toFixed(2) + ' <span class="m">km</span>' : '–';
+      const spd = isFiniteNumber(l.v) && l.v > 0 ? '<b>' + formatOneDecimal(l.v) + '</b> <span class="m">km/t</span>' : '–';
+      const inc = isFiniteNumber(l.inc) ? formatOneDecimal(l.inc) + ' <span class="m">%</span>' : '0.0 <span class="m">%</span>';
+      const hr =
+        isFiniteNumber(l.hr) && l.hr > 0
+          ? Math.round(l.hr) + (isFiniteNumber(l.max) && l.max > 0 ? ' <span class="m">/ ' + Math.round(l.max) + ' bpm</span>' : ' <span class="m">bpm</span>')
+          : '<span class="m">–</span>';
+      return '<tr><td><b>Drag ' + (idx + 1) + '</b></td><td class="r">' + dur + '</td><td class="r">' + dist + '</td><td class="r">' + spd + '</td><td class="r">' + inc + '</td><td class="r hr">' + hr + '</td></tr>';
+    })
+    .join('');
+}
 function renderDone() {
   const T = state.T || {},
     sess = T.session || {},
-    free = sess.workoutId === FREE_RUN_WORKOUT_ID,
-    plan = !free ? activePlan(sess) : null;
+    savedPlan = state.rec && state.rec.plan ? state.rec.plan : null,
+    free = sess.workoutId === FREE_RUN_WORKOUT_ID && !savedPlan,
+    plan = !free ? activePlan(sess) || savedPlan : null;
   let smp = state.rec && state.rec.s.length ? state.rec.s : samplesFromProfiles(sess);
   const durMs = isFiniteNumber(sess.elapsedTimeMs)
       ? sess.elapsedTimeMs
@@ -3464,9 +3627,9 @@ function renderDone() {
     hrAvg = isFiniteNumber(sess.avgHeartRateBpm) && sess.avgHeartRateBpm > 0 ? sess.avgHeartRateBpm : null,
     hrMax = isFiniteNumber(sess.maxHeartRateBpm) && sess.maxHeartRateBpm > 0 ? sess.maxHeartRateBpm : null,
     climb = isFiniteNumber(sess.totalElevationMeters) ? sess.totalElevationMeters : 0;
-  const wm = state.workouts.find((m) => m.id === sess.workoutId);
+  const wm = state.workouts.find((m) => m.id === sess.workoutId) || (savedPlan && savedPlan.m ? savedPlan.m : null);
   const maxV = isFiniteNumber(sess.maxSpeedKmh) ? sess.maxSpeedKmh : null;
-  histPost({
+  const histPayload = {
     durMs,
     distKm,
     smp,
@@ -3480,7 +3643,15 @@ function renderDone() {
     hrMax,
     climb,
     nD,
-  });
+  };
+  if (sess.state === 'CompletionPending') {
+    state.donePendingHist = histPayload;
+  } else {
+    state.donePendingHist = null;
+    histPost(histPayload);
+  }
+  renderDoneSplits(laps);
+  updDoneControls(T);
   renderDoneCanvas({
     durMs,
     distKm,
@@ -3681,27 +3852,6 @@ function renderDoneCanvas(o) {
   g.fillStyle = '#A0A0A8';
   g.font = '400 20px ' + F;
   g.fillText(dateStr + (thirdsLine ? '   ·   ' + thirdsLine : ''), M, 118);
-
-  const lw = 210, lh = Math.round((lw * 124) / 1139), lx = CW - M - 200 - lw - 28, ly = 62;
-  const drawLogo = (im) => {
-    if (!im || !im.naturalWidth) return;
-    g.save();
-    g.imageSmoothingEnabled = true;
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(im, lx, ly, lw, lh);
-    g.restore();
-  };
-  if (!renderDoneCanvas._logo) {
-    const im = new Image();
-    im.src = '/sportsmaster.png';
-    renderDoneCanvas._logo = im;
-  }
-  const logoIm = renderDoneCanvas._logo;
-  if (logoIm.complete) {
-    drawLogo(logoIm);
-  } else {
-    logoIm.addEventListener('load', () => drawLogo(logoIm), { once: true });
-  }
 
   g.strokeStyle = '#232326'; g.lineWidth = 1.5;
   g.beginPath(); g.moveTo(M, 136); g.lineTo(CW - M, 136); g.stroke();
@@ -3959,7 +4109,9 @@ function enterSetup() {
   };
   bind('st-h', 'su-h', 'h', minSpeedCap(), 20);
   bind('st-d', 'su-d', 'd', minSpeedCap(), state.capabilities.maxSpeedKmh);
+  SU.aud = state.audioMode || 'drag';
   paintSpeedMode();
+  paintAudioMode();
   hrScanning = false;
   hrConnecting = false;
   hrFound = [];
@@ -3978,9 +4130,15 @@ function enterSetup() {
 function paintSpeedMode() {
   byId('st-pace').classList.toggle('on', SU.pace);
   byId('st-kmt').classList.toggle('on', !SU.pace);
-  setText('st-ex', SU.pace ? '5:00' : '12,0');
+  setText('st-ex', SU.pace ? '5:00' : '12.0');
   setText('st-eu', SU.pace ? '/km' : 'km/t');
-  setText('st-es', SU.pace ? '· 12,0 km/t' : '· 5:00 /km');
+  setText('st-es', SU.pace ? '· 12.0 km/t' : '· 5:00 /km');
+}
+function paintAudioMode() {
+  ['off', 'drag', 'both'].forEach((m) => {
+    const el = byId('st-aud-' + m);
+    if (el) el.classList.toggle('on', SU.aud === m);
+  });
 }
 let hrPrevConn = null,
   hrNotFoundShown = false,
@@ -4427,6 +4585,34 @@ const ACT = {
   plus30() {
     sendCommand('/api/v1/control/workout/extendrest');
   },
+  plus120cool() {
+    sendCommand('/api/v1/control/workout/extendcooldown');
+  },
+  contman() {
+    const sess = state.T && state.T.session;
+    const plan = sess ? activePlan(sess) : null;
+    if (plan) {
+      if (!state.rec) state.rec = { s: [], ev: [], pauseCount: 0, pauseS: 0 };
+      state.rec.plan = plan;
+    }
+    state.donePendingHist = null;
+    state.doneSplitsOn = false;
+    state.doneAck = true;
+    state.mode = 'man';
+    state.intStarted = false;
+    sendCommand('/api/v1/control/workout/continuemanual');
+    go('man');
+  },
+  donespl() {
+    state.doneSplitsOn = !state.doneSplitsOn;
+    const ov = byId('done-splits-ov'),
+      btn = byId('d-spl-btn');
+    if (ov) ov.classList.toggle('on', state.doneSplitsOn);
+    if (btn) {
+      btn.classList.toggle('on', state.doneSplitsOn);
+      btn.textContent = state.doneSplitsOn ? 'GRAF' : 'SPLITTER';
+    }
+  },
   gotodrag() {
     sendCommand('/api/v1/control/workout/skiptodrag');
   },
@@ -4477,7 +4663,17 @@ const ACT = {
     renderDone();
   },
   doneok() {
+    if (state.donePendingHist) {
+      const h = state.donePendingHist;
+      state.donePendingHist = null;
+      histPost(h);
+    }
+    const st = state.T && state.T.session && state.T.session.state;
+    if (st === 'CompletionPending') {
+      sendCommand('/api/v1/control/workout/finalize');
+    }
     state.doneAck = true;
+    state.doneSplitsOn = false;
     state.intStarted = false;
     state.mode = null;
     state.rec = null;
@@ -4501,6 +4697,16 @@ const ACT = {
     SU.pace = el.dataset.p === '1';
     paintSpeedMode();
   },
+  audmode(el) {
+    SU.aud = el.dataset.a || 'drag';
+    paintAudioMode();
+    if (SU.aud !== 'off') {
+      const prev = state.audioMode;
+      state.audioMode = SU.aud;
+      playGarminCue(SU.aud === 'both' ? 'go' : 'tick');
+      state.audioMode = prev;
+    }
+  },
   goedit() {
     state.editFrom = 'setup';
     go('edit');
@@ -4514,6 +4720,8 @@ const ACT = {
   async setupsave() {
     state.showPace = SU.pace;
     storage.set('sc_pace_v1', SU.pace ? '1' : '0');
+    state.audioMode = SU.aud || 'drag';
+    storage.set('sc_audio_v1', state.audioMode);
     const ok = await saveSettings({
       hvileSpeedKmh: SU.h,
       dragSpeedKmh: SU.d,

@@ -36,6 +36,25 @@ static uint32_t getBootId() {
     return s_bootId;
 }
 
+static const char* getUiTag() {
+    static char s_uiTag[48] = {};
+    static bool s_init = false;
+    if (!s_init) {
+        size_t sz = 0;
+        if (LittleFS.exists("/tablet.html")) {
+            File f = LittleFS.open("/tablet.html", "r");
+            if (f) {
+                sz = f.size();
+                f.close();
+            }
+        }
+        snprintf(s_uiTag, sizeof(s_uiTag), "%u-%s-%s",
+                 static_cast<unsigned>(sz), __DATE__, __TIME__);
+        s_init = true;
+    }
+    return s_uiTag;
+}
+
 struct PsramJsonAllocator : ArduinoJson::Allocator {
     void* allocate(size_t size) override {
         void* p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -360,6 +379,7 @@ void WebServerManager::registerRoutes() {
 
         JsonDocument doc(&s_psramJsonAllocator);
         doc["bootId"] = getBootId();
+        doc["uiTag"] = getUiTag();
         doc["timestampMs"] = report.timestampMs;
         doc["authority"] = report.authority;
         doc["connectionWarningActive"] = report.connectionWarningActive;
@@ -423,6 +443,7 @@ void WebServerManager::registerRoutes() {
         session["rampCancelable"] = report.rampCancelable;
         session["continuationWindowActive"] = report.continuationWindowActive;
         session["continuationWindowRemainingMs"] = report.continuationWindowRemainingMs;
+        session["completionAutoFinalizeRemainingMs"] = report.completionAutoFinalizeRemainingMs;
         JsonArray actualDurations = session["actualStepDurationsMs"].to<JsonArray>();
         for (uint8_t i = 0; i < report.stepIndex && i < MAX_EXPANDED_WORKOUT_STEPS; ++i) {
             actualDurations.add(report.actualStepDurationsMs[i]);
@@ -922,6 +943,44 @@ void WebServerManager::registerRoutes() {
             ControlCommand cmd{};
             cmd.timestampMs = millis();
             cmd.type = ControlCommandType::ExtendRest;
+            if (commandStager_->stageCommand(cmd)) {
+                request->send(200, "application/json", "{\"status\":\"queued\"}");
+            } else {
+                request->send(503, "application/json", "{\"error\":\"queue_full\"}");
+            }
+        }
+    );
+
+    server_.on(
+        "/api/v1/control/workout/extendcooldown",
+        HTTP_POST,
+        [this](AsyncWebServerRequest* request) {
+            if (commandStager_ == nullptr) {
+                request->send(503, "application/json", "{\"error\":\"control_runtime_unavailable\"}");
+                return;
+            }
+            ControlCommand cmd{};
+            cmd.timestampMs = millis();
+            cmd.type = ControlCommandType::ExtendCooldown;
+            if (commandStager_->stageCommand(cmd)) {
+                request->send(200, "application/json", "{\"status\":\"queued\"}");
+            } else {
+                request->send(503, "application/json", "{\"error\":\"queue_full\"}");
+            }
+        }
+    );
+
+    server_.on(
+        "/api/v1/control/workout/continuemanual",
+        HTTP_POST,
+        [this](AsyncWebServerRequest* request) {
+            if (commandStager_ == nullptr) {
+                request->send(503, "application/json", "{\"error\":\"control_runtime_unavailable\"}");
+                return;
+            }
+            ControlCommand cmd{};
+            cmd.timestampMs = millis();
+            cmd.type = ControlCommandType::ContinueAsManual;
             if (commandStager_->stageCommand(cmd)) {
                 request->send(200, "application/json", "{\"status\":\"queued\"}");
             } else {

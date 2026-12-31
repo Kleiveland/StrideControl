@@ -1250,6 +1250,12 @@ void TestbenchControlRuntime::processQueuedCommands(uint32_t nowMs) {
             case ControlCommandType::ExtendRest:
                 session_.extendRest();
                 break;
+            case ControlCommandType::ExtendCooldown:
+                session_.extendCooldown();
+                break;
+            case ControlCommandType::ContinueAsManual:
+                session_.continueAsManual(cmdNowMs);
+                break;
             case ControlCommandType::AcceptSpeedShift:
                 session_.acceptSpeedAdjustmentShift();
                 break;

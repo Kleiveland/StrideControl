@@ -661,9 +661,11 @@ void WorkoutSession::advanceStep(uint32_t nowMs, double currentRunnerDistanceKm)
             finalizeActiveStepProfile();
         }
         if (snapshot_.currentStep.role == StepRole::COOLDOWN) {
-            // Nedjogg completion: enter CompletionPending, do NOT stop or auto-complete
+            // Nedjogg completion: enter CompletionPending, do NOT stop or auto-complete while moving
             snapshot_.state = WorkoutSessionState::CompletionPending;
             snapshot_.completionPending = true;
+            completionStoppedSinceMs_ = 0;
+            snapshot_.completionAutoFinalizeRemainingMs = 0;
             snapshot_.stepRemainingMs = 0;
             snapshot_.stepRemainingValidatedDistanceKm = 0.0;
             snapshot_.stepProgressFraction = 1.0f;
@@ -1037,10 +1039,24 @@ void WorkoutSession::update(
         return;
     }
 
-    // 3. CompletionPending -> Training activity preserved while waiting for physical stop or finalization
+    // 3. CompletionPending -> Training activity preserved while waiting for physical stop or finalization.
+    //    If the belt is stopped, auto-finalize cleanly after 60 s so the session is never left dangling.
     if (snapshot_.state == WorkoutSessionState::CompletionPending) {
-        if (beltMoving) {
-            // Stats frozen during coast-down; no metric accumulation.
+        if (!beltMoving) {
+            if (completionStoppedSinceMs_ == 0) {
+                completionStoppedSinceMs_ = nowMs;
+            }
+            const uint32_t stoppedMs = nowMs - completionStoppedSinceMs_;
+            if (stoppedMs >= kCompletionAutoFinalizeStoppedMs) {
+                completionStoppedSinceMs_ = 0;
+                snapshot_.completionAutoFinalizeRemainingMs = 0;
+                finalizeSession(nowMs);
+                return;
+            }
+            snapshot_.completionAutoFinalizeRemainingMs = kCompletionAutoFinalizeStoppedMs - stoppedMs;
+        } else {
+            completionStoppedSinceMs_ = 0;
+            snapshot_.completionAutoFinalizeRemainingMs = 0;
         }
         snapshot_.totalElapsedTimeMs = totalElapsedTimeMs_;
         snapshot_.activeRunningTimeMs = activeRunningTimeMs_;
@@ -1520,6 +1536,75 @@ bool WorkoutSession::extendRest(uint32_t extensionSeconds) {
     return true;
 }
 
+bool WorkoutSession::extendCooldown(uint32_t extensionSeconds) {
+    if (!initialized_ || !snapshot_.active || snapshot_.state != WorkoutSessionState::Running ||
+        snapshot_.currentStep.role != StepRole::COOLDOWN ||
+        snapshot_.currentStep.durationType != DurationType::TIME_SECONDS || extensionSeconds == 0) {
+        return false;
+    }
+
+    runtimeStepTargetDurationMs_ += (extensionSeconds * 1000);
+    snapshot_.stepRemainingMs += (extensionSeconds * 1000);
+    return true;
+}
+
+bool WorkoutSession::continueAsManual(uint32_t nowMs) {
+    if (!initialized_) {
+        return false;
+    }
+    const bool fromCooldown = (snapshot_.state == WorkoutSessionState::Running &&
+                               snapshot_.currentStep.role == StepRole::COOLDOWN);
+    const bool fromPending = (snapshot_.state == WorkoutSessionState::CompletionPending);
+    if (!fromCooldown && !fromPending) {
+        return false;
+    }
+
+    if (fromCooldown) {
+        finalizeActiveStepProfile();
+        if (snapshot_.currentStepIndex < MAX_EXPANDED_WORKOUT_STEPS) {
+            actualStepDurationsMs_[snapshot_.currentStepIndex] = stepElapsedMs_;
+        }
+    }
+
+    workout_ = &freeRunWorkout_;
+    snapshot_.workoutId = freeRunWorkout_.workoutId;
+    snapshot_.totalStepCount = freeRunWorkout_.totalSteps;
+    snapshot_.currentStepIndex = 0;
+    snapshot_.currentStep = freeRunWorkout_.steps[0];
+    snapshot_.currentRole = freeRunWorkout_.steps[0].role;
+
+    snapshot_.state = WorkoutSessionState::Running;
+    snapshot_.active = true;
+    snapshot_.suspended = false;
+    snapshot_.completionPending = false;
+    snapshot_.completionAutoFinalizeRemainingMs = 0;
+    completionStoppedSinceMs_ = 0;
+
+    snapshot_.stepRemainingMs = 0;
+    snapshot_.stepProgressFraction = 0.0f;
+    snapshot_.hasUpcomingDragStep = false;
+    snapshot_.rampPreFireActive = false;
+    snapshot_.rampPreFireSpeedChanging = false;
+    snapshot_.rampPreFireInclineChanging = false;
+    snapshot_.rampCancelable = false;
+    snapshot_.speedAdjustmentPromptActive = false;
+    snapshot_.awaitingRestartSpeed = false;
+    snapshot_.continuationWindowActive = false;
+    snapshot_.continuationWindowRemainingMs = 0;
+
+    userSkipActive_ = false;
+    savedTargetDurationMs_ = 0;
+    preFireTargetStepIndex_ = UINT8_MAX;
+    preFireSent_ = false;
+    pendingShiftPrompt_ = false;
+    lowSpeedDebounceActive_ = false;
+    desiredGuiIsManual_ = true;
+    desiredGuiUserId_ = snapshot_.armedUserId;
+    lastUpdateTimestampMs_ = nowMs;
+    clearPendingCommandIntent();
+    return true;
+}
+
 bool WorkoutSession::advanceToNextStep(uint32_t nowMs) {
     if (!initialized_ || !snapshot_.active) {
         return false;
@@ -1570,6 +1655,8 @@ bool WorkoutSession::finalizeSession(uint32_t nowMs) {
     snapshot_.active = false;
     snapshot_.suspended = false;
     snapshot_.completionPending = false;
+    snapshot_.completionAutoFinalizeRemainingMs = 0;
+    completionStoppedSinceMs_ = 0;
     snapshot_.speedAdjustmentPromptActive = false;
     snapshot_.rampPreFireActive = false;
     snapshot_.rampCancelable = false;

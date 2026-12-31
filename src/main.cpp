@@ -127,6 +127,7 @@ public:
         report.rampCancelable = telem.sessionSnapshot.rampCancelable;
         report.continuationWindowActive = telem.sessionSnapshot.continuationWindowActive;
         report.continuationWindowRemainingMs = telem.sessionSnapshot.continuationWindowRemainingMs;
+        report.completionAutoFinalizeRemainingMs = telem.sessionSnapshot.completionAutoFinalizeRemainingMs;
         memcpy(report.actualStepDurationsMs, telem.sessionSnapshot.actualStepDurationsMs, sizeof(report.actualStepDurationsMs));
         report.hasManualPrefix = telem.sessionSnapshot.hasManualPrefix;
         report.manualDurationMs = telem.sessionSnapshot.manualDurationMs;
@@ -304,6 +305,7 @@ public:
         report.rampCancelable = sessSnap.rampCancelable;
         report.continuationWindowActive = sessSnap.continuationWindowActive;
         report.continuationWindowRemainingMs = sessSnap.continuationWindowRemainingMs;
+        report.completionAutoFinalizeRemainingMs = sessSnap.completionAutoFinalizeRemainingMs;
         memcpy(report.actualStepDurationsMs, sessSnap.actualStepDurationsMs, sizeof(report.actualStepDurationsMs));
         report.hasManualPrefix = sessSnap.hasManualPrefix;
         report.manualDurationMs = sessSnap.manualDurationMs;

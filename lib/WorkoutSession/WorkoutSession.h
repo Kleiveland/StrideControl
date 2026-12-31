@@ -62,6 +62,8 @@ public:
 
     bool cutDrag(uint32_t nowMs);
     bool extendRest(uint32_t extensionSeconds = 30);
+    bool extendCooldown(uint32_t extensionSeconds = 120);
+    bool continueAsManual(uint32_t nowMs);
     bool skipToNextDrag(uint32_t nowMs);
     bool cancelRamp();
     bool isRampCancelable() const {
@@ -185,6 +187,10 @@ private:
     // Low-speed sensor debounce
     bool lowSpeedDebounceActive_ = false;
     uint32_t lowSpeedStartMs_ = 0;
+
+    // CompletionPending stopped-belt auto-finalize timer (60 s)
+    uint32_t completionStoppedSinceMs_ = 0;
+    static constexpr uint32_t kCompletionAutoFinalizeStoppedMs = 60000;
 
     // Distance overshoot rollover
     double distanceOvershootCarryKm_ = 0.0;

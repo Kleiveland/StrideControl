@@ -71,6 +71,7 @@ struct TelemetryReport {
     bool rampCancelable = false;
     bool continuationWindowActive = false;
     uint32_t continuationWindowRemainingMs = 0;
+    uint32_t completionAutoFinalizeRemainingMs = 0;
     uint32_t actualStepDurationsMs[MAX_EXPANDED_WORKOUT_STEPS] = {};
     bool hasManualPrefix = false;
     uint32_t manualDurationMs = 0;

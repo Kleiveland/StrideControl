@@ -48,6 +48,10 @@ bool NetworkManager::begin() {
 
 void NetworkManager::startSTA() {
     dnsServer_.stop();
+    if (mdnsStarted_) {
+        MDNS.end();
+        mdnsStarted_ = false;
+    }
     state_ = NetworkState::ConnectingSTA;
     staStartTimeMs_ = millis();
 
@@ -70,6 +74,10 @@ void NetworkManager::startSTA() {
 }
 
 void NetworkManager::startAP() {
+    if (mdnsStarted_) {
+        MDNS.end();
+        mdnsStarted_ = false;
+    }
     state_ = NetworkState::APFallback;
     lastApRetryTimeMs_ = millis();
 

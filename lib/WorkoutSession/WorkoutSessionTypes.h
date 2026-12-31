@@ -128,6 +128,7 @@ struct WorkoutSessionSnapshot {
     uint8_t physicalStopCount = 0;
     bool continuationWindowActive = false;
     uint32_t continuationWindowRemainingMs = 0;
+    uint32_t completionAutoFinalizeRemainingMs = 0;
     bool isEmergencyStopped = false;
     bool wasEmergencyStopped = false;
 

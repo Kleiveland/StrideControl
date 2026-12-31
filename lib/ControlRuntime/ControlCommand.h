@@ -28,6 +28,8 @@ enum class ControlCommandType : uint8_t {
     SkipToNextDrag,
     CancelRamp,
     ExtendRest,
+    ExtendCooldown,
+    ContinueAsManual,
     AcceptSpeedShift,
     RejectSpeedShift,
     StartRampCalibrationTest,
