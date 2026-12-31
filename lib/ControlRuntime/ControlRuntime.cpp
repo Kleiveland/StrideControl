@@ -753,10 +753,15 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         if (postSessSnap.freshSessionStarted &&
             !coordinator_.lastFreshStartWasFromPaused()) {
             const auto st = dispatcher_.getStagedTargets();
-            if (!st.pendingSpeed && !postSessSnap.hasSpeedTarget) {
+            const auto ctrlSnap = controller_.getSnapshot();
+            const bool alreadyRunningWithTarget =
+                ctrlSnap.physicalSpeedTargetValid &&
+                ctrlSnap.acceptedPhysicalSpeedTargetKmh >= 0.5f &&
+                snapshot.speed.speedKmh >= 1.5f;
+            if (!st.pendingSpeed && !postSessSnap.hasSpeedTarget && !alreadyRunningWithTarget) {
                 controller_.observePhysicalSpeedAdjustment(1.0f, nowMs);
             }
-            if (!st.pendingIncline && !postSessSnap.hasInclineTarget) {
+            if (!st.pendingIncline && !postSessSnap.hasInclineTarget && !alreadyRunningWithTarget) {
                 controller_.observePhysicalInclineAdjustment(0.0f, 0, InclineDirectionHintSource::PhysicalQuickStart, nowMs);
             }
         }
