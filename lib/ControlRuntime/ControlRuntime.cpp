@@ -1853,6 +1853,8 @@ void ControlRuntime::onLocalInclineInput() {
     bleInclineTargetActive_ = false;
     pendingBleIncline_.valid = false;
     portEXIT_CRITICAL(&bleInclineMux_);
+    // Physical or tablet incline input invalidated the last BLE-dispatched motor reference.
+    hasLastDispatchedMotorIncline_ = false;
 
     if (changed && hadOwner && ftmsService_ != nullptr) {
         ftmsService_->notifyStatusControlLost();
@@ -1936,6 +1938,12 @@ void ControlRuntime::processBleInclineControl(const ApplicationSnapshot& snapsho
         pendingBleIncline_.valid = false;
         bleInclineTargetActive_ = false;
         portEXIT_CRITICAL(&bleInclineMux_);
+        if (!manualRunning || commissioning || estop || faulted) {
+            // Session stopped/paused/restarted (treadmill may have homed to 0.0%);
+            // clear deadband reference so the next BLE command after resume always dispatches.
+            // Note: lastMotorInclineDispatchMs_ is NOT reset (2.0 s motor cooldown still holds).
+            hasLastDispatchedMotorIncline_ = false;
+        }
     }
 
     // 1. Drain incoming FTMS 0x03 requests from Core 0
