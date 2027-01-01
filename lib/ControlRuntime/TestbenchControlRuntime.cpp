@@ -404,9 +404,14 @@ bool TestbenchControlRuntime::begin(const WorkoutSessionConfig& sessionConfig, c
     bool bleOk = false;
     bool hrOk = false;
     if (SettingsService::instance().getBleStackEnabled()) {
+        BleConfig localBleCfg = bleConfig;
+        if (SettingsService::instance().getBleKickrRunName()) {
+            strncpy(localBleCfg.advertisedDeviceName, "KICKR RUN", sizeof(localBleCfg.advertisedDeviceName) - 1);
+            localBleCfg.advertisedDeviceName[sizeof(localBleCfg.advertisedDeviceName) - 1] = '\0';
+        }
         bleManager_.attachServices(&rscService_, &ftmsService_, &heartRateService_);
-        bleOk = bleManager_.begin(bleConfig);
-        hrOk = heartRateClient_.begin(bleConfig, &bleManager_);
+        bleOk = bleManager_.begin(localBleCfg);
+        hrOk = heartRateClient_.begin(localBleCfg, &bleManager_);
     } else {
         Serial.println("[Testbench][BLE] Stack disabled via commissioning setting - skipping init");
     }

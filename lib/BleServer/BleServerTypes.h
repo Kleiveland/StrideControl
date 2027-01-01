@@ -25,8 +25,8 @@ static constexpr uint32_t kFtmsMachineFeatures =
     (1UL << 3) |   // Inclination Supported (includes Ramp Angle)
     (1UL << 10);   // Heart Rate Measurement Supported (static capability)
 
-// Target Setting Features (Byte 4..7): Telemetry-Only V1 (0 = Control Point / Target Setting Disabled)
-static constexpr uint32_t kFtmsTargetSettingFeatures = 0x00000000;
+// Target Setting Features (Byte 4..7): Bit 1 (Inclination Target Setting Supported)
+static constexpr uint32_t kFtmsTargetSettingFeatures = (1UL << 1);
 
 /**
  * @brief Subscription tracking entry for fixed-capacity subscriber tables.
@@ -46,12 +46,47 @@ struct RscServerStateDto {
 };
 
 /**
+ * @brief Fixed-size Core 0 -> Core 1 FTMS Control Point incline request.
+ */
+struct FtmsInclineRequest {
+    uint32_t requestId{0};
+    uint16_t connHandle{0xFFFF};
+    uint32_t controlSessionId{0};
+    uint8_t opcode{0};
+    int16_t rawInclineTenths{0};
+};
+
+/**
+ * @brief Fixed-size Core 1 -> Core 0 FTMS Control Point response.
+ */
+struct FtmsControlResponse {
+    uint32_t requestId{0};
+    uint16_t connHandle{0xFFFF};
+    uint32_t controlSessionId{0};
+    uint8_t opcode{0};
+    uint8_t result{0};
+};
+
+/**
+ * @brief High-level BLE auto-incline state exposed to tablet telemetry.
+ */
+enum class BleInclineUiState : uint8_t {
+    Off = 0,
+    Active = 1,
+    Overridden = 2
+};
+
+/**
  * @brief Read-only operational state DTO for FTMS Service.
  */
 struct FtmsServerStateDto {
     bool initialized{false};
     bool hasTreadmillDataSubscribers{false};
     bool hasTrainingStatusSubscribers{false};
+    bool hasControlPointSubscribers{false};
+    bool hasMachineStatusSubscribers{false};
+    uint16_t controlOwnerHandle{0xFFFF};
+    uint32_t controlSessionId{0};
     uint32_t lastNotificationMs{0};
 };
 

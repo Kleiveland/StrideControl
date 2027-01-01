@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include "../SettingsService/SettingsService.h"
 #include "../DiagnosticsLog/DiagnosticsLog.h"
+#include "../FtmsService/FtmsService.h"
 
 namespace stridecontrol {
 
@@ -487,6 +488,9 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
                 }
                 if (btnEvent.button == ButtonId::InclinePlus || btnEvent.button == ButtonId::InclineMinus) {
                     const bool isPlus = (btnEvent.button == ButtonId::InclinePlus);
+                    if (!estopEngagedNow) {
+                        onLocalInclineInput();
+                    }
                     if (!estopEngagedNow && inclineHold_.isPlus == isPlus) {
                         if (inclineHold_.phase == ManualAdjustPhase::Pressed) {
                             const uint32_t heldMs = (btnEvent.durationMs != 0)
@@ -986,6 +990,9 @@ void ControlRuntime::runTaskLoop() {
         }
 
         this->update(snap, nowMs);
+        // Process BLE FTMS incline requests/pending slot AFTER all local inputs in the same iteration
+        // so physical T610 buttons and tablet SetIncline always win deterministically.
+        processBleInclineControl(snap, nowMs);
 
         const uint32_t executionDurationMs = millis() - nowMs;
         loopCount_++;
@@ -1088,6 +1095,7 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 break;
             }
             case ControlCommandType::SetIncline: {
+                onLocalInclineInput();
                 // Explicit tablet override cancels any active physical Incline hold/settling.
                 inclineHold_.reset();
                 TargetContext ctx;
@@ -1168,6 +1176,7 @@ void ControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 break;
             }
             case ControlCommandType::StepIncline: {
+                onLocalInclineInput();
                 inclineHold_.reset();
                 const StagedTargets stagedIncBefore = dispatcher_.getStagedTargets();
                 const float currentInc = hasStagedInclineInBatch
@@ -1834,6 +1843,229 @@ void ControlRuntime::updateManualAdjusting(const ApplicationSnapshot& snapshot, 
             }
         }
     }
+}
+
+void ControlRuntime::onLocalInclineInput() {
+    portENTER_CRITICAL(&bleInclineMux_);
+    const bool hadOwner = (ftmsService_ != nullptr && ftmsService_->hasControlOwner());
+    const bool changed = !bleInclineOverridden_;
+    bleInclineOverridden_ = true;
+    bleInclineTargetActive_ = false;
+    pendingBleIncline_.valid = false;
+    portEXIT_CRITICAL(&bleInclineMux_);
+
+    if (changed && hadOwner && ftmsService_ != nullptr) {
+        ftmsService_->notifyStatusControlLost();
+    }
+}
+
+void ControlRuntime::setBleInclineOverride(bool overridden) {
+    portENTER_CRITICAL(&bleInclineMux_);
+    bleInclineOverridden_ = overridden;
+    if (overridden) {
+        pendingBleIncline_.valid = false;
+        bleInclineTargetActive_ = false;
+    }
+    portEXIT_CRITICAL(&bleInclineMux_);
+}
+
+void ControlRuntime::getBleInclineTelemetry(BleInclineUiState& stateOut, float& targetOut, bool& hasTargetOut) const {
+    const bool hasOwner = (ftmsService_ != nullptr && ftmsService_->hasControlOwner());
+    const auto sessSnap = getSessionSnapshot();
+    const bool manualRunning = sessSnap.active &&
+                               (sessSnap.state == WorkoutSessionState::Running) &&
+                               (sessSnap.workoutId == WorkoutSession::kFreeRunWorkoutId);
+
+    portENTER_CRITICAL(&bleInclineMux_);
+    const bool overridden = bleInclineOverridden_;
+    const bool targetActive = bleInclineTargetActive_;
+    const float targetPct = bleInclineTargetPct_;
+    portEXIT_CRITICAL(&bleInclineMux_);
+
+    if (!hasOwner || !manualRunning) {
+        stateOut = BleInclineUiState::Off;
+        targetOut = 0.0f;
+        hasTargetOut = false;
+    } else if (overridden) {
+        stateOut = BleInclineUiState::Overridden;
+        targetOut = 0.0f;
+        hasTargetOut = false;
+    } else {
+        stateOut = BleInclineUiState::Active;
+        targetOut = targetPct;
+        hasTargetOut = targetActive;
+    }
+}
+
+void ControlRuntime::processBleInclineControl(const ApplicationSnapshot& snapshot, uint32_t nowMs) {
+    if (ftmsService_ == nullptr) {
+        return;
+    }
+
+    static constexpr uint8_t kResSuccess = 0x01;
+    static constexpr uint8_t kResControlNotPermitted = 0x05;
+
+    const auto sessSnap = session_.getSnapshot();
+    const bool manualRunning = sessSnap.active &&
+                               (sessSnap.state == WorkoutSessionState::Running) &&
+                               (sessSnap.workoutId == WorkoutSession::kFreeRunWorkoutId);
+    const bool commissioning = (inclineTracker_.phase() != InclineCommissioningPhase::Idle &&
+                                inclineTracker_.phase() != InclineCommissioningPhase::Complete &&
+                                inclineTracker_.phase() != InclineCommissioningPhase::Failed &&
+                                inclineTracker_.phase() != InclineCommissioningPhase::TimedOut &&
+                                inclineTracker_.phase() != InclineCommissioningPhase::Aborted) ||
+                               rampTestTracker_.active();
+    const bool estop = console_.isEmergencyStopActive();
+    const bool faulted = (controller_.getSnapshot().state == TreadmillControllerState::Faulted);
+    const uint32_t currentSessionId = ftmsService_->getControlSessionId();
+    const bool hasOwner = ftmsService_->hasControlOwner();
+
+    auto isEligible = [&]() -> bool {
+        if (!hasOwner || !manualRunning || commissioning || estop || faulted) {
+            return false;
+        }
+        portENTER_CRITICAL(&bleInclineMux_);
+        const bool ov = bleInclineOverridden_;
+        portEXIT_CRITICAL(&bleInclineMux_);
+        return !ov;
+    };
+
+    // If owner dropped, session paused/stopped/changed, or overridden -> clear pending target (HOLD physical incline!)
+    if (!isEligible()) {
+        portENTER_CRITICAL(&bleInclineMux_);
+        pendingBleIncline_.valid = false;
+        bleInclineTargetActive_ = false;
+        portEXIT_CRITICAL(&bleInclineMux_);
+    }
+
+    // 1. Drain incoming FTMS 0x03 requests from Core 0
+    FtmsInclineRequest req{};
+    while (ftmsService_->dequeueControlRequest(req)) {
+        FtmsControlResponse resp{};
+        resp.requestId = req.requestId;
+        resp.connHandle = req.connHandle;
+        resp.controlSessionId = req.controlSessionId;
+        resp.opcode = req.opcode;
+
+        if (!isEligible() || req.controlSessionId != currentSessionId) {
+            resp.result = kResControlNotPermitted;
+            ftmsService_->postControlResponse(resp);
+            continue;
+        }
+
+        // Clamp negative grades (< 0.0%) to 0.0% and > 15.0% to 15.0% (still reply 0x01 Success)
+        float clampedPct = static_cast<float>(req.rawInclineTenths) / 10.0f;
+        if (!std::isfinite(clampedPct) || clampedPct < kBleInclineMinPct) clampedPct = kBleInclineMinPct;
+        if (clampedPct > kBleInclineMaxPct) clampedPct = kBleInclineMaxPct;
+        clampedPct = std::round(clampedPct * 10.0f) / 10.0f;
+
+        // Deadband check (0.5%) against LAST ACTUALLY DISPATCHED motor target
+        // Exception: 0.0% always passes deadband if last dispatched motor target > 0.0%
+        bool passDeadband = true;
+        if (hasLastDispatchedMotorIncline_) {
+            const float diff = fabsf(clampedPct - lastDispatchedMotorInclinePct_);
+            const bool returnToZero = (clampedPct <= 0.001f && lastDispatchedMotorInclinePct_ > 0.001f);
+            if (!returnToZero && diff < kBleInclineDeadbandPct) {
+                passDeadband = false;
+            }
+        }
+
+        resp.result = kResSuccess;
+        ftmsService_->postControlResponse(resp);
+
+        if (!passDeadband) {
+            // Do NOT update lastDispatchedMotorInclinePct_ (prevents gradual drift!)
+            continue;
+        }
+
+        // Store in 1-slot latest-wins queue; dispatched below if motor is free & past 2.0 s cooldown
+        portENTER_CRITICAL(&bleInclineMux_);
+        pendingBleIncline_.valid = true;
+        pendingBleIncline_.controlSessionId = req.controlSessionId;
+        pendingBleIncline_.targetPct = clampedPct;
+        pendingBleIncline_.timestampMs = nowMs;
+        portEXIT_CRITICAL(&bleInclineMux_);
+    }
+
+    // 2. Revalidate & dispatch pendingBleIncline_ if motor is ready and past 2.0 s motor cooldown
+    if (!isEligible()) {
+        return;
+    }
+
+    PendingBleIncline pending{};
+    portENTER_CRITICAL(&bleInclineMux_);
+    pending = pendingBleIncline_;
+    portEXIT_CRITICAL(&bleInclineMux_);
+
+    if (!pending.valid) {
+        // Clear moving-toward badge once actual incline reaches last dispatched target
+        portENTER_CRITICAL(&bleInclineMux_);
+        if (bleInclineTargetActive_ && snapshot.incline.positionTrusted &&
+            fabsf(snapshot.incline.estimatedInclinePct - bleInclineTargetPct_) <= 0.25f) {
+            bleInclineTargetActive_ = false;
+        }
+        portEXIT_CRITICAL(&bleInclineMux_);
+        return;
+    }
+
+    if (pending.controlSessionId != currentSessionId) {
+        portENTER_CRITICAL(&bleInclineMux_);
+        pendingBleIncline_.valid = false;
+        portEXIT_CRITICAL(&bleInclineMux_);
+        return;
+    }
+
+    const bool motorBusy = controller_.getSnapshot().busy || inclineHold_.phase != ManualAdjustPhase::Idle;
+    const bool cooldownActive = (lastMotorInclineDispatchMs_ != 0) &&
+                                (static_cast<uint32_t>(nowMs - lastMotorInclineDispatchMs_) < kBleInclineCooldownMs);
+    if (motorBusy || cooldownActive) {
+        portENTER_CRITICAL(&bleInclineMux_);
+        bleInclineTargetActive_ = true;
+        bleInclineTargetPct_ = pending.targetPct;
+        portEXIT_CRITICAL(&bleInclineMux_);
+        return;
+    }
+
+    // Final deadband re-check before physical lift motor dispatch
+    if (hasLastDispatchedMotorIncline_) {
+        const float diff = fabsf(pending.targetPct - lastDispatchedMotorInclinePct_);
+        const bool returnToZero = (pending.targetPct <= 0.001f && lastDispatchedMotorInclinePct_ > 0.001f);
+        if (!returnToZero && diff < kBleInclineDeadbandPct) {
+            portENTER_CRITICAL(&bleInclineMux_);
+            pendingBleIncline_.valid = false;
+            bleInclineTargetActive_ = false;
+            portEXIT_CRITICAL(&bleInclineMux_);
+            return;
+        }
+    }
+
+    TargetContext ctx{};
+    ctx.origin = TargetOrigin::SessionManualAdjustment;
+    ctx.sessionGeneration = session_.getSessionGeneration();
+    ctx.stepIndex = session_.getCurrentStepIndex();
+    ctx.timestampMs = nowMs;
+    inclineTracker_.abort(nowMs);
+    dispatcher_.stageInclineTarget(pending.targetPct, ctx);
+    session_.reportStepInclineAdjustment(pending.targetPct);
+
+    hasLastDispatchedMotorIncline_ = true;
+    lastDispatchedMotorInclinePct_ = pending.targetPct;
+    lastMotorInclineDispatchMs_ = nowMs;
+
+    portENTER_CRITICAL(&bleInclineMux_);
+    pendingBleIncline_.valid = false;
+    bleInclineTargetActive_ = true;
+    bleInclineTargetPct_ = pending.targetPct;
+    portEXIT_CRITICAL(&bleInclineMux_);
+
+    // Emit FTMS 0x2ADA opcode 0x06 ONLY when a physical motor command is actually dispatched
+    ftmsService_->notifyStatusTargetInclinationChanged(pending.targetPct);
+
+    portENTER_CRITICAL(&requestedTargetMux_);
+    requestedInclinePct_ = pending.targetPct;
+    requestedInclineActive_ = true;
+    requestedInclineSinceMs_ = nowMs;
+    portEXIT_CRITICAL(&requestedTargetMux_);
 }
 
 const char* ControlRuntime::version() {

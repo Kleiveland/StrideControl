@@ -574,6 +574,33 @@ bool SettingsService::saveBleStackEnabled(bool enabled) {
     return ok;
 }
 
+bool SettingsService::getBleKickrRunName() {
+    bool enabled = false;
+    if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {
+        Preferences prefs;
+        if (prefs.begin(kNvsNamespace, true)) {
+            enabled = prefs.getBool("ble_kickr_name", false);
+            prefs.end();
+        }
+        xSemaphoreGive(mutex_);
+    }
+    return enabled;
+}
+
+bool SettingsService::saveBleKickrRunName(bool enabled) {
+    bool ok = false;
+    if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {
+        Preferences prefs;
+        if (prefs.begin(kNvsNamespace, false)) {
+            prefs.putBool("ble_kickr_name", enabled);
+            prefs.end();
+            ok = true;
+        }
+        xSemaphoreGive(mutex_);
+    }
+    return ok;
+}
+
 void SettingsService::factoryReset() {
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {
         Preferences prefs;

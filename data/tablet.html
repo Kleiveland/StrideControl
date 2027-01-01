@@ -62,6 +62,10 @@ input{font:inherit;color:inherit}
 .n.chg{animation:blk 1s step-end infinite}
 .pdot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none;vertical-align:middle;margin-left:8px;background:#9A9AA6}
 .pdot.p-active{background:#16A34A}.pdot.p-paused{background:#DC2626}.pdot.p-unknown{background:#9A9AA6}
+.inc-auto{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:36px;padding:0 12px;font-size:15px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;border:1px solid transparent;cursor:pointer;line-height:1;transition:transform 70ms ease-out,filter 70ms ease-out}
+.inc-auto:active{transform:scale(.97);filter:brightness(.88)}
+.inc-auto.is-active{background:#E8F7EE;color:#16A34A;border-color:#16A34A}
+.inc-auto.is-overridden{background:var(--surf);color:var(--mut);border-color:var(--line)}
 #m-fart,#r-fart{font-variant-numeric:tabular-nums;display:inline-block;text-align:right;min-width:3.2ch}
 #s-man #m-fart{text-align:left;min-width:0}
 #err{position:absolute;top:22px;right:20px;width:14px;height:14px;background:var(--dst);z-index:70}
@@ -204,7 +208,7 @@ input{font:inherit;color:inherit}
       <div style="display:flex;align-items:stretch;min-height:0;min-width:0">
         <div class="rowk m-bot-cell" id="m-pr" style="display:none;border-top:0;flex:1;flex-direction:column;align-items:flex-start;justify-content:space-between;padding:14px 0 12px"><div style="display:flex;align-items:baseline;height:24px;line-height:1"><span class="lab">PULS</span></div><span class="hero"><b class="n" id="m-puls" style="font-size:96px;line-height:0.95">--</b><i style="font-size:32px">bpm</i></span></div>
         <div id="m-pr-sep" class="m-vsep" style="display:none;flex:none;width:1px;background:var(--line);margin:18px 28px"></div>
-        <div class="rowk m-bot-cell" style="border-top:0;flex:1;flex-direction:column;align-items:stretch;justify-content:space-between;padding:14px 0 12px"><div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;height:24px;line-height:1"><span class="lab">STIGNING</span><span class="s" id="m-isub" style="font-size:20px;color:var(--mut);text-align:right"></span></div><span class="hero"><b id="m-inc" class="n" style="font-size:96px;line-height:0.95">0</b><i style="font-size:32px">%</i></span></div>
+        <div class="rowk m-bot-cell" style="border-top:0;flex:1;flex-direction:column;align-items:stretch;justify-content:space-between;padding:14px 0 12px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;line-height:1"><span style="display:inline-flex;align-items:center;gap:10px"><span class="lab">STIGNING</span><button id="m-ble-inc" class="inc-auto" data-act="bleinc" hidden></button></span><span class="s" id="m-isub" style="font-size:20px;color:var(--mut);text-align:right"></span></div><span class="hero"><b id="m-inc" class="n" style="font-size:96px;line-height:0.95">0</b><i style="font-size:32px">%</i></span></div>
       </div>
     </div>
   </div>
@@ -287,14 +291,6 @@ input{font:inherit;color:inherit}
   <div class="grid2" style="flex:none">
     <div style="display:flex;flex-direction:column;gap:10px;min-width:0"><div style="display:flex;align-items:center;gap:12px;height:34px;padding-top:10px;border-top:1px solid var(--line)"><i class="sq" style="width:16px;height:16px"></i><span class="lab16">HVILE</span><span class="mut" style="margin-left:auto;font-size:16px">Hurtigtast</span></div><div id="st-h" style="height:60px"></div></div>
     <div style="display:flex;flex-direction:column;gap:10px;min-width:0"><div style="display:flex;align-items:center;gap:12px;height:34px;padding-top:10px;border-top:1px solid var(--line)"><i class="sq r" style="width:16px;height:16px"></i><span class="lab16">DRAG</span><span class="mut" style="margin-left:auto;font-size:16px">Hurtigtast</span></div><div id="st-d" style="height:60px"></div></div>
-  </div>
-  <div style="flex:none;display:flex;align-items:center;justify-content:space-between;gap:24px;padding-top:10px;border-top:1px solid var(--line)">
-    <span class="lab16">Lydvarsler (3–2–1 før drag)</span>
-    <div style="display:grid;grid-template-columns:repeat(3,180px);gap:10px">
-      <button class="btn" id="st-aud-off" data-act="audmode" data-a="off" style="height:50px;font-size:20px;padding:0">Av</button>
-      <button class="btn on" id="st-aud-drag" data-act="audmode" data-a="drag" style="height:50px;font-size:20px;padding:0">Kun drag</button>
-      <button class="btn" id="st-aud-both" data-act="audmode" data-a="both" style="height:50px;font-size:20px;padding:0">Drag + hvile</button>
-    </div>
   </div>
   <div class="grid2" style="flex:none"><button class="btn act" data-act="goedit" style="height:82px"><span class="t"><span>Intervaller</span></span><span>&#8250;</span></button><button class="btn act" data-act="gokeys" style="height:82px"><span class="t"><span>Hurtigtaster</span></span><span>&#8250;</span></button></div>
   <div class="grid2" style="margin-top:auto;flex:none"><button class="btn act" data-act="setupcancel"><span class="t"><span>Avbryt</span></span></button><button class="btn pri act" data-act="setupsave"><span class="t"><span>Lagre</span></span></button></div>
@@ -2686,6 +2682,7 @@ function updMan() {
   byId('m-inc').classList.toggle('chg', !!adjI);
   byId('m-isub').classList.toggle('adj', manAdjI);
   setText('m-isub', manAdjI ? manAdjTextI : adjI ? 'Målt ' + formatIntOrDecimal(Math.round(inc * 10) / 10) + ' %' : '');
+  paintBleIncline(live ? T : null);
   const hr = live && T.heartRate && T.heartRate.valid && T.heartRate.bpm > 0 ? String(T.heartRate.bpm) : '--';
   const hrLive = !!(T.heartRate && (T.heartRate.connected === true || T.heartRate.valid === true));
   const showHr = live && (sess.heartRateEverValid === true || hrLive);
@@ -4155,6 +4152,28 @@ function paintAudioMode() {
     if (el) el.classList.toggle('on', SU.aud === m);
   });
 }
+function paintBleIncline(T) {
+  const pill = byId('m-ble-inc');
+  if (!pill) return;
+  const st = T && T.ble_incline_state ? T.ble_incline_state : 'off';
+  if (st === 'off') {
+    pill.hidden = true;
+    pill.dataset.state = 'off';
+    return;
+  }
+  pill.hidden = false;
+  pill.dataset.state = st;
+  if (st === 'active') {
+    pill.classList.add('is-active');
+    pill.classList.remove('is-overridden');
+    const tgt = T && isFiniteNumber(T.ble_incline_target) ? T.ble_incline_target : null;
+    pill.textContent = tgt !== null ? 'AUTO → ' + formatIntOrDecimal(Math.round(tgt * 10) / 10).replace('.', ',') + ' %' : 'AUTO';
+  } else {
+    pill.classList.remove('is-active');
+    pill.classList.add('is-overridden');
+    pill.textContent = 'AUTO PAUSE';
+  }
+}
 let hrPrevConn = null,
   hrNotFoundShown = false,
   hrStatusFetchedOnce = false;
@@ -4724,6 +4743,10 @@ const ACT = {
       playGarminCue(SU.aud === 'both' ? 'go' : 'tick');
       state.audioMode = prev;
     }
+  },
+  async bleinc(el) {
+    const nextOv = el.dataset.state === 'active';
+    await apiRequest('/api/v1/ble/incline-override', { override: nextOv });
   },
   goedit() {
     state.editFrom = 'setup';

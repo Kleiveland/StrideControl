@@ -130,7 +130,7 @@ header{height:66px;border-bottom:1px solid #1f2328;display:flex;align-items:cent
 
 <section class="page" id="page-profiles"><div class="page-title"><div><h1>Brukerprofiler</h1></div><div class="page-actions"><button class="btn" onclick="downloadUsersBackup()">Last ned alle brukerdata</button></div></div><div class="profile-layout"><div class="profile-list" id="userList"></div><div class="profile-detail"><div class="summary" id="userSummary"></div><div class="stored" id="profileSettings"></div><h3 style="font-size:13px;margin:16px 0 8px">Lagrede intervalløkter</h3><div class="workouts" id="workoutList"></div><div style="display:flex;gap:7px;margin-top:12px"><button class="btn" onclick="openUserJson()">Vis / rediger JSON</button><button class="btn" onclick="downloadSelectedUser()">Last ned valgt bruker</button></div></div></div></section>
 
-<section class="page" id="page-backup"><div class="page-title"><div><h1>Backup og gjenoppretting</h1></div></div><div class="backup-grid"><div class="backup-card"><h3>Komplett backup</h3><p>Maskinkalibrering, totaltellere, smørereferanse, alle brukere, intervalløkter, hurtigtaster og HR-sensorvalg.</p><button class="btn primary" onclick="downloadFullBackup()">Last ned komplett backup</button></div><div class="backup-card"><h3>Kun maskinkalibrering</h3><p>Console-timing, fart, stigning, IMU, rampetider, totaltellere og smørereferanse.</p><button class="btn" onclick="downloadMachineBackup()">Last ned kalibrering</button></div><div class="backup-card"><h3>Gjenopprett fra fil</h3><p>Kontroller filen og vis hva som blir endret før lagring.</p><button class="btn" onclick="openRestoreDialog()">Velg backupfil</button></div><div class="backup-card"><h3>Feilsøkingsdata</h3><p>Last ned måleverdier, status og aktivt oppsett for feilsøking eller analyse. Filen kan ikke gjenopprettes.</p><button class="btn" onclick="downloadDiagnostics()">Last ned feilsøkingsdata</button></div></div><div class="notice" style="display:flex;justify-content:space-between;align-items:center"><span>Før gjenoppretting lagres en kopi av oppsettet som brukes nå (LKG Snapshot).</span><button class="btn" type="button" style="padding:4px 10px;font-size:12px" onclick="rollbackBackup()">Tilbakestill til forrige snapshot</button></div></section>
+<section class="page" id="page-backup"><div class="page-title"><div><h1>Backup og gjenoppretting</h1></div></div><div class="backup-grid"><div class="backup-card"><h3>Komplett backup</h3><p>Maskinkalibrering, totaltellere, smørereferanse, alle brukere, intervalløkter, hurtigtaster og HR-sensorvalg.</p><button class="btn primary" onclick="downloadFullBackup()">Last ned komplett backup</button></div><div class="backup-card"><h3>Kun maskinkalibrering</h3><p>Console-timing, fart, stigning, IMU, rampetider, totaltellere og smørereferanse.</p><button class="btn" onclick="downloadMachineBackup()">Last ned kalibrering</button></div><div class="backup-card"><h3>Gjenopprett fra fil</h3><p>Kontroller filen og vis hva som blir endret før lagring.</p><button class="btn" onclick="openRestoreDialog()">Velg backupfil</button></div><div class="backup-card"><h3>Feilsøkingsdata</h3><p>Last ned måleverdier, status og aktivt oppsett for feilsøking eller analyse. Filen kan ikke gjenopprettes.</p><button class="btn" onclick="downloadDiagnostics()">Last ned feilsøkingsdata</button></div></div><div class="notice" style="display:flex;justify-content:space-between;align-items:center"><span>Før gjenoppretting lagres en kopi av oppsettet som brukes nå (LKG Snapshot).</span><button class="btn" type="button" style="padding:4px 10px;font-size:12px" onclick="rollbackBackup()">Tilbakestill til forrige snapshot</button></div><div class="section" style="margin-top:20px"><div class="section-head"><div><h2>Bluetooth</h2><p>Annonsert BLE-navn for Zwift Run auto-stigning.</p></div></div><div style="display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 14px;border:1px solid var(--line);border-radius:4px"><div><b>Zwift KICKR RUN-navn (BLE)</b><div id="bleActiveNameText" style="font-size:12px;color:var(--muted);margin-top:2px">Aktivt navn: —</div><div id="bleKickrMsg" style="font-size:12px;color:var(--green);font-weight:600;margin-top:4px;display:none">Lagret — krever omstart for å aktivere nytt BLE-navn.</div></div><div style="display:flex;gap:8px;align-items:center"><button id="bleKickrRebootBtn" class="btn" type="button" style="display:none" onclick="rebootEsp32()">Restart ESP32</button><button id="bleKickrToggleBtn" class="btn" type="button" onclick="toggleBleKickrName()">Av</button></div></div></div></section>
 
 </div>
 
@@ -1692,9 +1692,48 @@ async function loadRampCalibration(){
   }
 }
 
+let bleKickrEnabled=false;
+async function loadBleKickrConfig(){
+  try{
+    const res=await fetch('/api/v1/config/ble',{cache:'no-cache'});
+    if(!res.ok)return;
+    const d=await res.json();
+    bleKickrEnabled=!!d.ble_kickr_run_name;
+    const btn=$('bleKickrToggleBtn');
+    const txt=$('bleActiveNameText');
+    if(btn){
+      btn.textContent=bleKickrEnabled?'På (KICKR RUN)':'Av';
+      btn.classList.toggle('primary',bleKickrEnabled);
+    }
+    if(txt){
+      txt.textContent='Aktivt navn: '+(d.advertisedDeviceName||(bleKickrEnabled?'KICKR RUN':'Sportsmaster T610'));
+    }
+  }catch(e){}
+}
+async function toggleBleKickrName(){
+  const next=!bleKickrEnabled;
+  const res=await fetch('/api/v1/config/ble',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ble_kickr_run_name:next})
+  });
+  if(!res.ok)return;
+  bleKickrEnabled=next;
+  const btn=$('bleKickrToggleBtn');
+  if(btn){
+    btn.textContent=bleKickrEnabled?'På (KICKR RUN)':'Av';
+    btn.classList.toggle('primary',bleKickrEnabled);
+  }
+  const msg=$('bleKickrMsg');
+  const rb=$('bleKickrRebootBtn');
+  if(msg)msg.style.display='block';
+  if(rb)rb.style.display='inline-flex';
+}
+
 loadSpeedCalibration();
 loadRampCalibration();
 loadHoldCalibration();
+loadBleKickrConfig();
 fetchTelemetry();
 setInterval(()=>{if(!rampTestInProgress)fetchTelemetry();},1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!rampTestInProgress){fetchTelemetry();if(hwPollTimer)pollHardware();}});

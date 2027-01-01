@@ -647,6 +647,22 @@ void WebServerManager::registerRoutes() {
         doc["estopActive"] = report.estopActive;
         doc["settingsRevision"] = SettingsService::instance().getSettingsRevision();
 
+        BleInclineUiState bleIncState = BleInclineUiState::Off;
+        float bleIncTarget = 0.0f;
+        bool bleIncHasTarget = false;
+        if (commandStager_ != nullptr) {
+            commandStager_->getBleInclineTelemetry(bleIncState, bleIncTarget, bleIncHasTarget);
+        }
+        const char* bleIncStateStr = (bleIncState == BleInclineUiState::Active)
+            ? "active"
+            : (bleIncState == BleInclineUiState::Overridden ? "overridden" : "off");
+        doc["ble_incline_state"] = bleIncStateStr;
+        if (bleIncHasTarget) {
+            doc["ble_incline_target"] = bleIncTarget;
+        } else {
+            doc["ble_incline_target"] = nullptr;
+        }
+
         JsonObject speed = doc["speed"].to<JsonObject>();
         speed["kmh"] = report.actualSpeedKmh;
         speed["runnerKmh"] = report.runnerSpeedKmh;
@@ -2731,7 +2747,10 @@ void WebServerManager::registerRoutes() {
     server_.on("/api/v1/config/ble", HTTP_GET, [](AsyncWebServerRequest* request) {
         AsyncResponseStream* stream = request->beginResponseStream("application/json");
         JsonDocument doc;
+        const bool kickr = SettingsService::instance().getBleKickrRunName();
         doc["bleStackEnabled"] = SettingsService::instance().getBleStackEnabled();
+        doc["ble_kickr_run_name"] = kickr;
+        doc["advertisedDeviceName"] = kickr ? "KICKR RUN" : "Sportsmaster T610";
         serializeJson(doc, *stream);
         request->send(stream);
     });
@@ -3036,15 +3055,66 @@ void WebServerManager::registerRoutes() {
         DeserializationError err = deserializeJson(doc, buffer->data(), buffer->received);
         free(buffer);
         request->_tempObject = nullptr;
-        if (err || !doc["bleStackEnabled"].is<JsonVariantConst>()) {
-            request->send(400, "application/json", "{\"error\":\"Invalid or missing bleStackEnabled\"}");
+        if (err) {
+            request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
             return;
         }
-        const bool enabled = doc["bleStackEnabled"].as<bool>();
-        const bool ok = SettingsService::instance().saveBleStackEnabled(enabled);
+        const bool hasStack = doc["bleStackEnabled"].is<bool>();
+        const bool hasKickr = doc["ble_kickr_run_name"].is<bool>();
+        if (!hasStack && !hasKickr) {
+            request->send(400, "application/json", "{\"error\":\"Missing bleStackEnabled or ble_kickr_run_name\"}");
+            return;
+        }
+        bool ok = true;
+        if (hasStack) {
+            ok = SettingsService::instance().saveBleStackEnabled(doc["bleStackEnabled"].as<bool>()) && ok;
+        }
+        if (hasKickr) {
+            ok = SettingsService::instance().saveBleKickrRunName(doc["ble_kickr_run_name"].as<bool>()) && ok;
+        }
         request->send(ok ? 200 : 500, "application/json", ok ? "{\"status\":\"saved\"}" : "{\"error\":\"save_failed\"}");
     };
     server_.on("/api/v1/config/ble", HTTP_POST, bleConfigPostHandler, nullptr, commandBodyBuffer);
+
+    // POST /api/v1/ble/incline-override  {"override": true|false}
+    server_.on(
+        "/api/v1/ble/incline-override",
+        HTTP_POST,
+        [this](AsyncWebServerRequest* request) {
+            if (request->getResponse() != nullptr) {
+                if (request->_tempObject) { free(request->_tempObject); request->_tempObject = nullptr; }
+                return;
+            }
+            if (request->_tempObject == nullptr) {
+                request->send(400, "application/json", "{\"error\":\"Missing body\"}");
+                return;
+            }
+            auto* buffer = static_cast<HttpBodyBuffer*>(request->_tempObject);
+            if (buffer->received != buffer->capacity) {
+                free(buffer);
+                request->_tempObject = nullptr;
+                request->send(400, "application/json", "{\"error\":\"Incomplete request body\"}");
+                return;
+            }
+            JsonDocument doc;
+            DeserializationError err = deserializeJson(doc, buffer->data(), buffer->received);
+            free(buffer);
+            request->_tempObject = nullptr;
+            if (err || !doc["override"].is<bool>()) {
+                request->send(400, "application/json", "{\"error\":\"Invalid or missing override boolean\"}");
+                return;
+            }
+            if (commandStager_ == nullptr) {
+                request->send(503, "application/json", "{\"error\":\"control_runtime_unavailable\"}");
+                return;
+            }
+            const bool ov = doc["override"].as<bool>();
+            commandStager_->setBleInclineOverride(ov);
+            request->send(200, "application/json", ov ? "{\"override\":true}" : "{\"override\":false}");
+        },
+        nullptr,
+        commandBodyBuffer
+    );
 
     server_.on("/api/v1/heartrate/scan/start", HTTP_POST, [this](AsyncWebServerRequest* request) {
         if (hrClient_ == nullptr) {
@@ -4137,6 +4207,7 @@ void WebServerManager::registerRoutes() {
         // BleConfig
         JsonObject bleObj = doc["ble"].to<JsonObject>();
         bleObj["bleStackEnabled"] = SettingsService::instance().getBleStackEnabled();
+        bleObj["ble_kickr_run_name"] = SettingsService::instance().getBleKickrRunName();
 
         // SystemSettings (Users)
         JsonArray usersArr = doc["users"].to<JsonArray>();
@@ -4468,10 +4539,14 @@ void WebServerManager::registerRoutes() {
         // 5. Pre-flight parse and validate BleConfig
         bool hasBle = doc["ble"].is<JsonObjectConst>();
         bool candBleEnabled = SettingsService::instance().getBleStackEnabled();
+        bool candBleKickr = false; // Backward-compatible default when key missing in older backups
         if (hasBle) {
             JsonObjectConst bObj = doc["ble"].as<JsonObjectConst>();
             if (bObj["bleStackEnabled"].is<bool>()) {
                 candBleEnabled = bObj["bleStackEnabled"].as<bool>();
+            }
+            if (bObj["ble_kickr_run_name"].is<bool>()) {
+                candBleKickr = bObj["ble_kickr_run_name"].as<bool>();
             }
         }
 
@@ -4535,7 +4610,8 @@ void WebServerManager::registerRoutes() {
             }
         }
         if (ok && hasBle) {
-            if (!SettingsService::instance().saveBleStackEnabled(candBleEnabled)) {
+            if (!SettingsService::instance().saveBleStackEnabled(candBleEnabled) ||
+                !SettingsService::instance().saveBleKickrRunName(candBleKickr)) {
                 ok = false;
                 failedSection = "ble";
             }

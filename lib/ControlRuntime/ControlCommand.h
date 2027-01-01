@@ -8,6 +8,7 @@
 #include "../SpeedLearningTracker/SpeedLearningTracker.h"
 #include "../DeadTimeTracker/DeadTimeTracker.h"
 #include "../ConsoleInterface/ConsoleTypes.h"
+#include "../BleServer/BleServerTypes.h"
 
 namespace stridecontrol {
 
@@ -108,6 +109,12 @@ public:
     virtual uint32_t getMeasuredDeadTimeMs() const { return 0; }
     virtual uint32_t getDeadTimeCountdownDurationMs() const { return 0; }
     virtual uint32_t getDeadTimeMotorLagMs() const { return 0; }
+    virtual void setBleInclineOverride(bool overridden) { (void)overridden; }
+    virtual void getBleInclineTelemetry(BleInclineUiState& stateOut, float& targetOut, bool& hasTargetOut) const {
+        stateOut = BleInclineUiState::Off;
+        targetOut = 0.0f;
+        hasTargetOut = false;
+    }
 };
 
 } // namespace stridecontrol

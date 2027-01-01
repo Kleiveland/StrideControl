@@ -26,6 +26,8 @@
 
 namespace stridecontrol {
 
+class FtmsService;
+
 /**
  * @brief Production runtime coordinating the workout execution and treadmill command chain on Core 0.
  *
@@ -163,6 +165,9 @@ public:
         portEXIT_CRITICAL(&deadTimeMux_);
         return v;
     }
+    void attachFtmsService(FtmsService* ftmsService) { ftmsService_ = ftmsService; }
+    void setBleInclineOverride(bool overridden) override;
+    void getBleInclineTelemetry(BleInclineUiState& stateOut, float& targetOut, bool& hasTargetOut) const override;
 
     bool isConnectionWarningActive() const { return connectionWarningActive_; }
     bool isEmergencyStopActive() const { return console_.isEmergencyStopActive(); }
@@ -407,6 +412,8 @@ private:
     static void taskEntry(void* param);
     void runTaskLoop();
     void processQueuedCommands(uint32_t nowMs);
+    void processBleInclineControl(const ApplicationSnapshot& snapshot, uint32_t nowMs);
+    void onLocalInclineInput();
     void publishInclineVerificationCommandInput();
     void publishSnapshots();
 
@@ -440,6 +447,26 @@ private:
 
     DiagnosticsService* diagnostics_ = nullptr;
     MaintenanceService* maintenanceService_ = nullptr;
+    FtmsService* ftmsService_ = nullptr;
+
+    struct PendingBleIncline {
+        bool valid{false};
+        uint32_t controlSessionId{0};
+        float targetPct{0.0f};
+        uint32_t timestampMs{0};
+    };
+    mutable portMUX_TYPE bleInclineMux_ = portMUX_INITIALIZER_UNLOCKED;
+    bool bleInclineOverridden_{false};
+    bool bleInclineTargetActive_{false};
+    float bleInclineTargetPct_{0.0f};
+    PendingBleIncline pendingBleIncline_{};
+    bool hasLastDispatchedMotorIncline_{false};
+    float lastDispatchedMotorInclinePct_{0.0f};
+    uint32_t lastMotorInclineDispatchMs_{0};
+    static constexpr float kBleInclineDeadbandPct = 0.5f;
+    static constexpr uint32_t kBleInclineCooldownMs = 2000;
+    static constexpr float kBleInclineMinPct = 0.0f;
+    static constexpr float kBleInclineMaxPct = 15.0f;
     ConsoleInterface& console_;
     SpeedCalibration& calibration_;
 

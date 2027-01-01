@@ -56,6 +56,8 @@ public:
     bool saveHoldCalibrationConfig(const HoldCalibrationConfig& config);
     bool getBleStackEnabled();
     bool saveBleStackEnabled(bool enabled);
+    bool getBleKickrRunName();
+    bool saveBleKickrRunName(bool enabled);
     void factoryReset();
 
     uint32_t getSettingsRevision() const;

@@ -379,12 +379,17 @@ void setup() {
 
 #if !defined(STRIDECONTROL_TESTBENCH)
     // Initialize BLE stack before WiFi connects (Coex order - matches testbench fix)
-    const stridecontrol::BleConfig bleConfig{};
+    stridecontrol::BleConfig bleConfig{};
+    if (stridecontrol::SettingsService::instance().getBleKickrRunName()) {
+        strncpy(bleConfig.advertisedDeviceName, "KICKR RUN", sizeof(bleConfig.advertisedDeviceName) - 1);
+        bleConfig.advertisedDeviceName[sizeof(bleConfig.advertisedDeviceName) - 1] = '\0';
+    }
     bool bleOk = false;
     bool hrOk = false;
     if (stridecontrol::SettingsService::instance().getBleStackEnabled()) {
         s_ftmsService.setMaxSupportedSpeedKmh(
             stridecontrol::SettingsService::instance().getSpeedConfig().maxAchievableSpeedKmh);
+        s_systemManager.getControlRuntime().attachFtmsService(&s_ftmsService);
         s_bleManager.attachServices(&s_rscService, &s_ftmsService, &s_heartRateService);
         bleOk = s_bleManager.begin(bleConfig);
         hrOk = s_heartRateClient.begin(bleConfig, &s_bleManager);

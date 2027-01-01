@@ -16,7 +16,7 @@
 
 * It **never** replaces the mainboard, regulates motor torque/acceleration, or bypasses the physical E-stop.
 * It **never** starts the belt from standstill (physical Quick Start on the console is always required).
-* Observation modules (`RunnerDynamics`, `InclineVerifier`, `FtmsService`) **never** issue control commands.
+* Observation modules (`RunnerDynamics`, `InclineVerifier`) **never** issue control commands. `FtmsService` only relays external BLE `0x03` incline requests over a fixed-size queue to `ControlRuntime` (Core 1), which is the sole authority for accepting/rejecting motor commands.
 
 > **Related Documents:**
 >
@@ -40,7 +40,7 @@ ApplicationOrchestrator  -->  ApplicationSnapshot (read-only telemetry DTO)
 Domain Models (SystemManager, TreadmillController, WorkoutSession, MaintenanceService)
         |
         v
-Services & UI (RscService, FtmsService, WebServerManager, LittleFS Web Apps)
+Services & UI (RscService, FtmsService, HeartRateService, WebServerManager, Embedded Gzip Web-UI)
 ```
 
 ### Authoritative Ownership (Single Source of Truth)
@@ -190,10 +190,20 @@ Because T610 does not expose console target speed/incline over CSAFE, physical `
 * Quick Start belt startup delay: $\approx 4.5\text{ s}$ (`kQuickStartCountdownGuardMs`).
 * **Emergency Stop (GPIO 18, active-low):** Suppresses double-stop counting, broadcasts `estopActive: true`, displays recovery modal, and re-issues current interval targets on physical restart.
 
-### 4.3 Bluetooth FTMS & RSC (`BleManager`)
+### 4.3 Bluetooth FTMS, RSC & Auto-Incline (`BleManager`, `FtmsService`)
 
-* **Stack:** NimBLE-Arduino on Core 0 (dual-role HR central + FTMS/RSC peripheral servers, $4\text{ Hz}$ / $250\text{ ms}$ target cadence, `scan_->setMaxResults(0)` to prevent scan-cache DRAM growth). `HeartRateClient` re-subscribes `0x2A37` CCCD (`0x2902`) on `onAuthenticationComplete` (`BLE_GAP_EVENT_ENC_CHANGE`) for Polar Verity Sense v3+ and recovers cleanly from transient `err=574` connect failures with 3 s retry.
-* **Units & FTMS Fields:** FTMS speed $0.01\text{ km/h}$, incline $0.1\%$, session-relative Total Distance (Bit 2, $1\text{ m}$), Elevation Gain (Bit 4, $0.1\text{ m}$), Heart Rate (Bit 8), and Elapsed Time (Bit 10, $1\text{ s}$) — max 18-byte payload ($\le 20\text{ B}$ MTU). RSC speed $1/256\text{ m/s}$. Advertised max speed uses calibrated maximum achievable speed.
+* **Stack & Connection Budget:** `NimBLE-Arduino @ 1.4.3` on Core 0 with `CONFIG_BT_NIMBLE_MAX_CONNECTIONS = 3` (1 Central HR + 2 Peripherals, e.g., Zwift + Watch) and `CONFIG_BT_NIMBLE_MAX_CCCDS = 16`. `BleManager` automatically restarts advertising when a peripheral connects while capacity remains (`occupied < 2`). `scan_->setMaxResults(0)` prevents scan-cache DRAM growth. `HeartRateClient` re-subscribes `0x2A37` CCCD (`0x2902`) on `onAuthenticationComplete` (`BLE_GAP_EVENT_ENC_CHANGE`) for Polar Verity Sense v3+ and recovers cleanly from transient `err=574` connect failures with 3 s retry.
+* **Exposed GATT Services:**
+  * **FTMS (`0x1826`):** `0x2ACD` Treadmill Data (`NOTIFY`, 4 Hz), `0x2ACC` Feature (`READ`, Target Setting bit 1 set), `0x2AD3` Training Status (`READ | NOTIFY`), `0x2AD4` Supported Speed Range (`READ`), `0x2AD5` Supported Inclination Range (`READ`: `0.0–15.0%`, `0.1%`), `0x2AD9` Control Point (`WRITE | INDICATE`), and `0x2ADA` Fitness Machine Status (`NOTIFY`: `0x01` Reset, `0x02` Stopped/Paused, `0x06` Target Inclination Changed on actual motor dispatch, `0xFF` Control Permission Lost).
+  * **RSC (`0x1814`):** `0x2A53` Measurement (`NOTIFY`, 4 Hz), `0x2A54` Feature (`READ`), `0x2A5D` Sensor Location (`READ`).
+  * **HR (`0x180D`):** `0x2A37` Heart Rate Measurement (`NOTIFY`, 1 Hz, re-broadcast from `HeartRateClient`).
+* **Single-Owner Control & Manual-Mode Auto-Incline (`0x2AD9` → Core 1):**
+  * Core 0 (`FtmsService`) tracks single-owner `controlOwnerHandle_` + `controlSessionId_` (incremented on new `0x00 Request Control`, `0x01 Reset`, or disconnect), enforces one outstanding procedure (`2.5 s` timeout), and exchanges fixed-size 4-deep FreeRTOS queues (`FtmsInclineRequest` / `FtmsControlResponse`) with Core 1 (`ControlRuntime`). All `indicate()` / `notify()` calls run outside `portENTER_CRITICAL`.
+  * **Strict Gate (Core 1 authoritative):** Accepts `0x03 Set Target Inclination` only while `sessionActive && sessionState == Running && workoutId == kFreeRunWorkoutId`, no commissioning/fault active, and `!bleInclineOverridden` (else `0x05 Control Not Permitted`). Never drops incline on disconnect, reset, pause, or stop.
+  * **Motor Protection:** Clamps `< 0.0% → 0.0%` and `> 15.0% → 15.0%` (replies `0x01 Success`); **`0.5%` deadband** vs. last actually dispatched motor target (`0.0%` return exception); **`2.0 s` motor cooldown** (persists across BLE reconnects); 1-slot latest-wins `pendingBleIncline_` revalidated before dispatch.
+  * **Deterministic Override:** Physical T610 `InclinePlus`/`InclineMinus` events and local tablet `SetIncline`/`StepIncline` commands are processed *before* `pendingBleIncline_` in the same loop iteration, atomically setting `bleInclineOverridden = true`, clearing pending targets, and emitting `0x2ADA` `0xFF` (no auto-timeout; resume via `POST /api/v1/ble/incline-override`).
+  * **KICKR RUN Name Toggle (`ble_kickr_run_name`):** Stored in NVS (default `false`, backward-compatible). When enabled, advertises `KICKR RUN` in scan response at boot (reboot required; configured in `service.html` → Backup → Bluetooth).
+* **Units & FTMS Fields:** FTMS speed $0.01\text{ km/h}$, incline $0.1\%$ (always actual measured T610 incline, never last requested BLE target), session-relative Total Distance (Bit 2, $1\text{ m}$), Elevation Gain (Bit 4, $0.1\text{ m}$), Heart Rate (Bit 8), and Elapsed Time (Bit 10, $1\text{ s}$) — max 18-byte payload ($\le 20\text{ B}$ MTU). RSC speed $1/256\text{ m/s}$. Advertised max speed uses calibrated maximum achievable speed.
 * **Data Sources:** Speed, cadence, walking/running state, and distance $\leftarrow$ `RunnerDynamics`; Incline/ramp angle $\leftarrow$ `InclineSensor`; Heart rate (only when valid) $\leftarrow$ `HeartRateClient`. Optional fields without an authoritative source are omitted.
 
 ---
@@ -209,16 +219,19 @@ Because T610 does not expose console target speed/incline over CSAFE, physical `
 
 ## 6. Web Interfaces, API & Data Schemas
 
-### 6.1 Web Interface Topology
+### 6.1 Web Interface Topology & Embedded Firmware Serving
+
+All static Web-UI assets (`data/`, excluding `data/config/`) are deterministically gzipped at build time by `scripts/embed_webui.py` into gitignored `include/generated/webui_assets.h` (`PROGMEM`) and served directly from flash via `EmbeddedAssetResponse` (`1,436 B` stack copy buffer, `2,872 B` / 2 MSS in-flight cap, `Content-Encoding: gzip`, `ETag`/`304`, `Connection: close`). LittleFS is strictly reserved for persistent user data (history, settings, users, backups) and never shadows UI routes. `fw_build` is injected separately via `include/generated/fw_build.h` (`FwBuildInfo.cpp`) so every build updates `fw_build` without recompiling embedded assets.
 
 | Route | File | Target | Purpose & Isolation |
 | --- | --- | --- | --- |
 | `/` | `index.html` | Phone / PC | Profile switching, visual/text interval builder, history charts, PNG export. **No links to service/simulator.** |
-| `/tablet.html` | `tablet.html` | Console tablet | Live telemetry, 8+8 quick keys, interval coach, focus mode. **No links to service/simulator.** |
-| `/service.html` | `service.html` | Desktop PC | Calibration, commissioning, diagnostics, maintenance, backup/restore. |
-| `/simulator.html` | `simulator.html` | Testbench only | Virtual T610 stimulus (`STRIDECONTROL_TESTBENCH` only). |
+| `/tablet.html` | `tablet.html` | Console tablet | Live telemetry, 8+8 quick keys, interval coach, focus mode, BLE `AUTO` / `AUTO PAUSE` incline pill. **No links to service/simulator.** |
+| `/service.html` | `service.html` | Desktop PC | Calibration, commissioning, diagnostics, maintenance, backup/restore, `KICKR RUN` BLE name toggle, ESP32 reboot. |
+| `/simulator.html` | `simulator.html` | Testbench only | Virtual T610 stimulus (`STRIDECONTROL_TESTBENCH` only; `404` in production). |
 
-* **Activity Interlock (`tablet.html`):** Top bar dims to 20% and disables pointer events whenever belt speed $> 0.0\text{ km/h}$.
+* **Wi-Fi OTA v1 (`OtaManager`):** `POST /api/v1/ota/firmware` accepts raw `application/octet-stream` authenticated with `X-OTA-Token` from gitignored `include/secrets.h` (no open CORS). Validates the board target ID (`xiao-s3-testbench` vs. `devkitc1-t610`) at fixed offset `0x120` before touching flash (post-build checked by `scripts/verify_ota_bin.py`). Enforces `otaAllowed()` (belt stationary, no active session/commissioning, valid speed sensor when CSAFE offline), `otaMutex_` + atomic `otaInProgress_` coordinating all subsystems, 20 s inactivity timeout, `verifyRollbackLater()`, 120 s `esp_timer` hang guard, and 10 s health gate / 90 s rollback. Results persist in NVS `"sc_ota"` and surface in `GET /api/health`.
+* **Activity Interlock & `#s-setup` (`tablet.html`):** Top bar dims to 20% and disables pointer events whenever belt speed $> 0.0\text{ km/h}$. `#s-setup` omits audio cues (fixed at `Kun drag`) and BLE name settings (moved to `service.html`). In manual mode, a compact pill next to `STIGNING` shows `AUTO` / `AUTO → X,X %` (green, tap pauses) or `AUTO PAUSE` (neutral gray, tap resumes), hidden whenever `ble_incline_state == "off"`.
 * **Adaptive Telemetry Polling & Live Display (`tablet.html`):** Polls `/api/v1/telemetry` (serialized in PSRAM on ESP32) every `200 ms` while active, `120 ms` during physical `Speed`/`Incline` adjustment (`holding`/`settling`), `1000 ms` when idle, and `3000 ms` when hidden. Uses pure black `#000000` ink, dot decimals (`.`), sharp-black Garmin-style standstill display (`0:00 /km` or `0.0 km/t`; auto-`km/t` between `0.5` and `3.0 km/h`; `--` only when disconnected), and a `2.5 s` debounce on transient `authority=false` drops. Displays live dead-reckoned `targetSpeedKmh` / `targetInclinePct` during physical adjustments with `· Målt X.X` subtext. Countdown (`#r-cnt`) is role-colored in interval mode only.
 * **Diagnostics Health (`/api/health`):** Exposes `free_heap`, `min_free_heap`, `max_alloc_heap`, per-task stack HWMs, `reset_reason`, and an `RTC_NOINIT_ATTR` `prev_boot` breadcrumb that survives panics/reboots.
 * **Speed Prompt (Screen 5A):** Circular countdown depletes over the 15-second prompt window (`SPEED_PROMPT_DURATION_MS = 15000`), independent of remaining rest time.
@@ -231,8 +244,12 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
 
 | Method & Endpoint | Body / Params | Notes & Error Codes |
 | --- | --- | --- |
-| `GET /api/v1/telemetry` | — | Authoritative live telemetry snapshot (incl. `lastPhysicalButton` for both `Pressed` and `Released` with `durationMs`). |
-| `GET /api/health` | — | Heap (`free_heap`, `min_free_heap`, `max_alloc_heap`), task stack HWMs, `reset_reason`, and `RTC_NOINIT_ATTR` `prev_boot` breadcrumb. |
+| `GET /api/v1/telemetry` | — | Authoritative live telemetry snapshot (incl. `bootId`, `uiTag`, `lastPhysicalButton`, `ble_incline_state`, `ble_incline_target`). |
+| `GET /api/health` | — | Heap (`free_heap`, `min_free_heap`, `max_alloc_heap`), task stack HWMs, `reset_reason`, `prev_boot` breadcrumb, and `ota` (`target_id`, `running_partition`, `img_state`, `allowed`, `last_result`, `max_write_ms`, `min_heap`, `fw_build`, `webui_hash`). |
+| `POST /api/v1/ota/firmware` | Raw `.bin` (`X-OTA-Token`) | Wi-Fi OTA update (`application/octet-stream`); returns `401`/`400`/`409`/`503` on auth/target/safety/config errors. |
+| `POST /api/v1/system/reboot` | — | Triggers controlled ESP32 reboot. |
+| `GET / POST /api/v1/config/ble` | `bleStackEnabled`, `ble_kickr_run_name` | Read/save BLE stack enable and boot-time `KICKR RUN` advertised name (returns active `advertisedDeviceName`). |
+| `POST /api/v1/ble/incline-override` | `{"override": <bool>}` | Explicitly pause (`true`) or resume (`false`) BLE auto-incline override in manual mode. |
 | `GET / POST /api/v1/calibration/hold` | `HoldCalibrationConfig` JSON | Read/save per-direction hold-button autorepeat calibration (`speedUp`/`speedDown`/`inclineUp`/`inclineDown`) to NVS and update `ControlRuntime` live. |
 | `GET /api/v1/calibration/ramp` | — | Read stored 6-zone `RampCalibrationConfig` (`accelMsPerKmh`, `decelMsPerKmh`, `calibrated`). |
 | `POST /api/v1/commissioning/imu/zero` | — | Captures flat-deck (0%) IMU zero angle, persists `InclineConfig.imuZeroAngleDeg` to NVS (included in backup/restore), and zeroes live IMU. |
@@ -287,6 +304,11 @@ Control endpoints enqueue into the bounded runtime queue and return `200 {"statu
 
 * **Hardware Bench Check (`HARDWARE.md`):** Optional multimeter check of GPIO 18 (E-Stop voltage with key inserted vs. pulled, confirming `<= 3.3 V` long-term pin margin).
 * **T610 `14.4%` E6 / Pulse Count Observation:** Physical keypad step to `15%` stopped with `E6` at `14.4%` once (cleared by power-cycle homing; subsequent `15.0%` test succeeded without `E6`). Monitor if running max incline.
+
+> **Completed (2027-01-01):**
+> * **Wi-Fi OTA v1 (`OtaManager`, `scripts/verify_ota_bin.py`, `d7ac2be`):** Fixed-offset `0x120` target ID verification before flash write, `X-OTA-Token` auth, `otaAllowed()` hard gates, `otaInProgress_` subsystem coordination, `verifyRollbackLater()`, 120 s `esp_timer` hang guard, 10 s health gate / 90 s rollback, and NVS `"sc_ota"` diagnostics. All 5 hardware tests passed on `esp32-s3-devkitc-1` (auth/target reject, normal OTA, mid-upload disconnect recovery, `setup()` panic rollback, and `loop()` hang 120 s rollback).
+> * **Embedded Gzipped Web-UI (Phase 2, `scripts/embed_webui.py`, `FwBuildInfo`, `EmbeddedAssetResponse`, `6e6b811`):** Baked all 14 static assets (`361 KB` gzipped) into `PROGMEM` with deterministic gzip, `ETag`/`304`, separate `fw_build`, and a 2 MSS (`2,872 B`) in-flight streaming cap (`1,436 B` stack buffer) keeping `min_free_heap = 23.3–32.7 KB` under 1–8× bursts with `0.52 s` cold `/tablet.html`.
+> * **BLE Dual Peripheral + FTMS Auto-Incline (Phase A & B):** Bumped `CONFIG_BT_NIMBLE_MAX_CCCDS=16`; added `0x2AD5`, `0x2AD9` (single-owner `controlOwnerHandle_` + `controlSessionId`, `2.5 s` procedure timeout, async 4-deep Core 0 ↔ Core 1 FreeRTOS queues), and `0x2ADA` (`0x01`/`0x02`/`0x06`/`0xFF`); implemented Core 1 FreeRun-only gating, `0.0–15.0%` clamp, `0.5%` deadband, `2.0 s` motor cooldown, 1-slot latest-wins queue, deterministic local-button/tablet override, `POST /api/v1/ble/incline-override`, boot-time `ble_kickr_run_name` toggle in `service.html`, minimalist `AUTO`/`AUTO PAUSE` pill in `tablet.html`, and removed `Lydvarsler`/`KICKR RUN` rows from `#s-setup`.
 
 > **Completed (2026-12-31):**
 > * **`[SpeedVerify]` Deceleration Margin, Anonymous CSAFE FreeRun & Reboot/Running-Belt `s-user` UX:** Added `3.5 s` `[SpeedVerify]` delay on deceleration (`ControlRuntime`), anonymous FreeRun start on CSAFE `IN_USE` + pulse from `Idle`/`Completed` (`WorkoutSession`), clean ESP32-reboot reset to `s-user` + live `BÅNDET GÅR` banner & locked `INTERVALL` (`Stopp båndet først`) in `tablet.html`, and fixed `HARDWARE.md` `O1` pin list (`7, 6, 41, 15, 8`).
