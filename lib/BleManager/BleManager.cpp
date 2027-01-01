@@ -554,13 +554,46 @@ void BleManager::handleServerDisconnect(const ::ble_gap_conn_desc* desc) {
     portEXIT_CRITICAL(&mux_);
 }
 
+void BleManager::setPausedForOta(bool paused) {
+    portENTER_CRITICAL(&mux_);
+    if (paused) {
+        otaPaused_ = true;
+        otaPausePending_ = true;
+        otaResumePending_ = false;
+        advertisingRestartPending_ = false;
+    } else if (otaPaused_) {
+        otaPaused_ = false;
+        otaPausePending_ = false;
+        otaResumePending_ = true;
+    }
+    portEXIT_CRITICAL(&mux_);
+}
+
 void BleManager::update(uint32_t nowMs) {
     uint16_t localDisconnects[kMaxPendingServerDisconnects]{};
     size_t localCount = 0;
     bool restartAdv = false;
+    bool doOtaPause = false;
+    bool doOtaResume = false;
+    uint16_t handlesToDrop[kMaxPeripheralConnections]{};
+    size_t handlesToDropCount = 0;
 
     portENTER_CRITICAL(&mux_);
     lastUpdateMs_ = nowMs;
+    if (otaPausePending_) {
+        otaPausePending_ = false;
+        doOtaPause = true;
+        advertisingRestartPending_ = false;
+        for (size_t i = 0; i < kMaxPeripheralConnections; ++i) {
+            if (activePeripheralHandles_[i] != kInvalidConnectionHandle) {
+                handlesToDrop[handlesToDropCount++] = activePeripheralHandles_[i];
+            }
+        }
+    }
+    if (otaResumePending_) {
+        otaResumePending_ = false;
+        doOtaResume = true;
+    }
     if (pendingDisconnectCount_ > 0) {
         localCount = pendingDisconnectCount_;
         for (size_t i = 0; i < localCount; ++i) {
@@ -572,11 +605,24 @@ void BleManager::update(uint32_t nowMs) {
         disconnectResyncPending_ = false;
         metrics_.stackErrorEvents++;
     }
-    if (advertisingRestartPending_) {
+    if (advertisingRestartPending_ && !otaPaused_) {
         restartAdv = true;
         advertisingRestartPending_ = false;
     }
     portEXIT_CRITICAL(&mux_);
+
+    if (doOtaPause) {
+        stopScan();
+        stopAdvertising();
+        if (server_ != nullptr) {
+            for (size_t i = 0; i < handlesToDropCount; ++i) {
+                server_->disconnect(handlesToDrop[i]);
+            }
+        }
+    }
+    if (doOtaResume) {
+        restartAdv = true;
+    }
 
     // 1. Drain Disconnect Mailbox to attached services
     if (localCount > 0) {
@@ -598,7 +644,7 @@ void BleManager::update(uint32_t nowMs) {
         portENTER_CRITICAL(&mux_);
         const uint16_t centralCount = state_.centralConnected ? 1U : 0U;
         const uint16_t usedConnections = centralCount + metrics_.activePeripheralConnections;
-        const bool canAdvertise = state_.initialized && !isShuttingDown_ &&
+        const bool canAdvertise = state_.initialized && !isShuttingDown_ && !otaPaused_ &&
                                   (metrics_.activePeripheralConnections < kMaxPeripheralConnections) &&
                                   (usedConnections < kTotalMaxConnections);
         portEXIT_CRITICAL(&mux_);
@@ -648,7 +694,7 @@ void BleManager::updateConfig(const BleConfig& config) {
 
 bool BleManager::startAdvertising() {
     portENTER_CRITICAL(&mux_);
-    if (!state_.initialized || isShuttingDown_ || isTransitioningLifecycle_) {
+    if (!state_.initialized || isShuttingDown_ || isTransitioningLifecycle_ || otaPaused_) {
         portEXIT_CRITICAL(&mux_);
         return false;
     }
@@ -766,11 +812,12 @@ bool BleManager::startScan(BleScanProfile profile) {
     const bool init = state_.initialized;
     const bool shuttingDown = isShuttingDown_;
     const bool trans = isTransitioningLifecycle_;
+    const bool pausedOta = otaPaused_;
     const bool alreadyScanning = state_.isScanning;
     const bool profileChanged = (currentScanProfile_ != profile);
     portEXIT_CRITICAL(&mux_);
 
-    if (!init || shuttingDown || trans) {
+    if (!init || shuttingDown || trans || pausedOta) {
         return false;
     }
 

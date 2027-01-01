@@ -8,6 +8,7 @@
 #include <freertos/queue.h>
 
 #include "ControlCommand.h"
+#include "../OtaManager/OtaManager.h"
 #include "../ConsoleInterface/ConsoleInterface.h"
 #include "../SpeedCalibration/SpeedCalibration.h"
 #include "../DiagnosticsService/DiagnosticsService.h"
@@ -171,7 +172,7 @@ public:
     // Command Staging Producer Interface
     static constexpr size_t kCommandQueueDepth = 16;
     bool stageCommand(const ControlCommand& cmd) override {
-        if (!commandQueue_) return false;
+        if (OtaManager::instance().isOtaInProgress() || !commandQueue_) return false;
         return (xQueueSend(commandQueue_, &cmd, 0) == pdTRUE);
     }
 

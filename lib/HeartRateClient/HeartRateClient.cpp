@@ -306,6 +306,16 @@ void HeartRateClient::stopScan() {
     portEXIT_CRITICAL(&mux_);
 }
 
+void HeartRateClient::setPausedForOta(bool paused) {
+    portENTER_CRITICAL(&mux_);
+    otaPaused_ = paused;
+    portEXIT_CRITICAL(&mux_);
+    if (paused) {
+        stopScan();
+        disconnect();
+    }
+}
+
 void HeartRateClient::disconnect() {
     // Non-blocking: defer NimBLEClient::disconnect() to BleLifecycle in update().
     portENTER_CRITICAL(&mux_);
@@ -549,7 +559,7 @@ void HeartRateClient::update(uint32_t nowMs) {
         state_.connectedAddress[0] = '\0';
         state_.sensorAddress[0] = '\0';
         state_.sensorName[0] = '\0';
-        if (config_.preferredHrMac[0] != '\0' && config_.autoConnectHr) {
+        if (!otaPaused_ && config_.preferredHrMac[0] != '\0' && config_.autoConnectHr) {
             internalState_ = HeartRateInternalState::CooldownWait;
         } else {
             internalState_ = HeartRateInternalState::Idle;
@@ -648,7 +658,7 @@ void HeartRateClient::update(uint32_t nowMs) {
         wasDiscoveryTimeout = isDiscoveryScan_;
         isDiscoveryScan_ = false;
 
-        if (config_.preferredHrMac[0] != '\0' && config_.autoConnectHr) {
+        if (!otaPaused_ && config_.preferredHrMac[0] != '\0' && config_.autoConnectHr) {
             // Saved paired sensor: enter bounded cooldown before next targeted scan attempt
             internalState_ = HeartRateInternalState::CooldownWait;
             state_.connectionState = HeartRateConnectionState::Disconnected;
@@ -697,7 +707,7 @@ void HeartRateClient::update(uint32_t nowMs) {
     ::NimBLEClient* localClient = nullptr;
 
     portENTER_CRITICAL(&mux_);
-    if (connectPending_ && internalState_ == HeartRateInternalState::Scanning && !isShuttingDown_) {
+    if (connectPending_ && internalState_ == HeartRateInternalState::Scanning && !isShuttingDown_ && !otaPaused_) {
         connectPending_ = false;
         doConnect = true;
         strncpy(localTargetAddress, pendingConnectAddress_, sizeof(localTargetAddress) - 1);
@@ -903,7 +913,7 @@ void HeartRateClient::update(uint32_t nowMs) {
     const uint32_t currentCooldownMs = calculateReconnectCooldownMs();
     if (internalState_ == HeartRateInternalState::CooldownWait &&
         static_cast<int32_t>(nowMs - stateEntryTimestampMs_) >= static_cast<int32_t>(currentCooldownMs)) {
-        if (config_.preferredHrMac[0] != '\0' && config_.autoConnectHr) {
+        if (!otaPaused_ && config_.preferredHrMac[0] != '\0' && config_.autoConnectHr) {
             internalState_ = HeartRateInternalState::Scanning;
             state_.connectionState = HeartRateConnectionState::Scanning;
             stateEntryTimestampMs_ = nowMs;

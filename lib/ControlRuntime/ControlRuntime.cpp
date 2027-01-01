@@ -672,21 +672,26 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         }
 
         // Bounded GoInUse (0x85) retry while T610 stays in PAUSED (0x06) after QuickStart release.
-        if (csafeGoInUseRetriesRemaining_ > 0) {
-            if (!csafeValid || currentEstop || snapshot.csafe.qualifiedState != CsafeMachineState::Paused) {
-                csafeGoInUseRetriesRemaining_ = 0;
-            } else if (static_cast<int32_t>(nowMs - csafeNextGoInUseTxMs_) >= 0) {
-                const bool sent = CsafeInterface::sendShortCommandActive(0x85);
-                DiagnosticsLog::instance().addEntryf(
-                    "[CSAFE] QuickStart release -> TX GoInUse (0x85) rem=%u sent=%d",
-                    static_cast<unsigned>(csafeGoInUseRetriesRemaining_), sent ? 1 : 0);
-                csafeGoInUseRetriesRemaining_--;
-                csafeNextGoInUseTxMs_ = nowMs + 1000U;
+        if (OtaManager::instance().isOtaInProgress()) {
+            speedVerify_.clear();
+            csafeGoInUseRetriesRemaining_ = 0;
+        } else {
+            if (csafeGoInUseRetriesRemaining_ > 0) {
+                if (!csafeValid || currentEstop || snapshot.csafe.qualifiedState != CsafeMachineState::Paused) {
+                    csafeGoInUseRetriesRemaining_ = 0;
+                } else if (static_cast<int32_t>(nowMs - csafeNextGoInUseTxMs_) >= 0) {
+                    const bool sent = CsafeInterface::sendShortCommandActive(0x85);
+                    DiagnosticsLog::instance().addEntryf(
+                        "[CSAFE] QuickStart release -> TX GoInUse (0x85) rem=%u sent=%d",
+                        static_cast<unsigned>(csafeGoInUseRetriesRemaining_), sent ? 1 : 0);
+                    csafeGoInUseRetriesRemaining_--;
+                    csafeNextGoInUseTxMs_ = nowMs + 1000U;
+                }
             }
-        }
 
-        // 2. Execute sequenced coordinator tick (session.update followed by dispatcher.update)
-        coordinator_.tick(session_, dispatcher_, adapter_, snapshot, nowMs);
+            // 2. Execute sequenced coordinator tick (session.update followed by dispatcher.update)
+            coordinator_.tick(session_, dispatcher_, adapter_, snapshot, nowMs);
+        }
 
         // 2b. Closed-loop speed command verification (2.5 s check):
         // If a completed outbound speed command fails to move the belt at all (e.g. T610 console
@@ -694,6 +699,7 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
         {
             const auto ctrlSnap = controller_.getSnapshot();
             const bool canVerify = !estopEngagedNow &&
+                                   !OtaManager::instance().isOtaInProgress() &&
                                    !rampTestTracker_.active() &&
                                    !isSpeedManualAdjusting() &&
                                    csafeValid &&

@@ -82,6 +82,7 @@ public:
 
     bool startAdvertising();
     void stopAdvertising();
+    void setPausedForOta(bool paused);
 
     bool registerScanListener(BleScanCallback callback, void* context);
     bool unregisterScanListener(BleScanCallback callback, void* context);
@@ -140,6 +141,9 @@ private:
     size_t pendingDisconnectCount_{0};
     bool disconnectResyncPending_{false};
     bool advertisingRestartPending_{false};
+    bool otaPaused_{false};
+    bool otaPausePending_{false};
+    bool otaResumePending_{false};
 
     uint32_t lastUpdateMs_{0};
     uint32_t stateEntryMs_{0};

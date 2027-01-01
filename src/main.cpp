@@ -4,6 +4,7 @@
 #include "DiagnosticsLog.h"
 #include "NetworkManager.h"
 #include "WebServerManager.h"
+#include "OtaManager.h"
 
 #if defined(STRIDECONTROL_TESTBENCH)
 #include "TestbenchControlRuntime.h"
@@ -350,6 +351,9 @@ void setup() {
     Serial.begin(115200);
     delay(1000);
 
+    // Arm OTA rollback hang guard (120 s esp_timer if booted in ESP_OTA_IMG_PENDING_VERIFY)
+    stridecontrol::OtaManager::instance().beginBootGuard();
+
     Serial.println("==================================================");
     Serial.println("         StrideControl Firmware Initializing      ");
 #if defined(STRIDECONTROL_TESTBENCH)
@@ -406,6 +410,30 @@ void setup() {
     const bool taskOk = s_testbenchRuntime.startControlTask();
     Serial.printf("[Testbench] TestbenchControlRuntime task start: %s\n", taskOk ? "SUCCESS" : "FAILED");
     Serial.println("[Testbench] Testbench mode active: TreadmillSimulator closed-loop host running on Core 0.");
+
+    stridecontrol::OtaManager::instance().setEligibilityProvider([](stridecontrol::OtaEligibilityInput& out) {
+        const uint32_t nowMs = millis();
+        const auto telem = s_testbenchRuntime.getTelemetry(nowMs);
+        out.nowMs = nowMs;
+        out.speedKmh = telem.snapshot.speed.speedKmh;
+        out.beltMoving = (telem.snapshot.speed.speedKmh >= 0.2f);
+        out.speedValid = telem.snapshot.speed.initialized && telem.snapshot.speed.measurementValid;
+        out.hasSpeedPulses = (telem.snapshot.speed.acceptedPulseCount > 0);
+        out.lastSpeedPulseAgeMs = telem.snapshot.speed.lastPulseAgeMs;
+        out.inclineMoving = telem.snapshot.incline.moving;
+        out.controllerBusy = false;
+        out.sessionActive = telem.sessionSnapshot.active;
+        out.commissioningActive = s_testbenchRuntime.isRampTestActive() ||
+                                  (s_testbenchRuntime.getInclineCommissioningPhase() != stridecontrol::InclineCommissioningPhase::Idle);
+        out.csafeOnline = telem.snapshot.csafe.online;
+        out.csafeFresh = telem.snapshot.csafe.machineStateFresh;
+        out.csafeState = static_cast<uint8_t>(telem.snapshot.csafe.qualifiedState);
+        return true;
+    });
+    stridecontrol::OtaManager::instance().setBlePauseCallback([](bool paused) {
+        s_testbenchRuntime.getHeartRateClient().setPausedForOta(paused);
+        s_testbenchRuntime.getBleManager().setPausedForOta(paused);
+    });
 #else
     // 4. Initialize Sensors & Subsystem Orchestration
     s_console.begin();
@@ -486,6 +514,32 @@ void setup() {
     s_webServerManager.attachSystemManager(&s_systemManager);
     s_webServerManager.attachHeartRateClient(&s_heartRateClient);
     s_webServerManager.attachSpeedSensor(&s_speedSensor);
+
+    stridecontrol::OtaManager::instance().setEligibilityProvider([](stridecontrol::OtaEligibilityInput& out) {
+        const uint32_t nowMs = millis();
+        const auto snap = s_orchestrator.getSnapshot();
+        const auto sessSnap = s_systemManager.getControlRuntime().getSessionSnapshot();
+        const auto& ctrlRt = s_systemManager.getControlRuntime();
+        out.nowMs = nowMs;
+        out.speedKmh = snap.speed.speedKmh;
+        out.beltMoving = (snap.speed.speedKmh >= 0.2f);
+        out.speedValid = snap.speed.initialized && snap.speed.measurementValid;
+        out.hasSpeedPulses = (snap.speed.acceptedPulseCount > 0);
+        out.lastSpeedPulseAgeMs = snap.speed.lastPulseAgeMs;
+        out.inclineMoving = snap.incline.moving;
+        out.controllerBusy = ctrlRt.isControllerBusy();
+        out.sessionActive = sessSnap.active;
+        out.commissioningActive = ctrlRt.isRampTestActive() ||
+                                  (ctrlRt.getInclineCommissioningPhase() != stridecontrol::InclineCommissioningPhase::Idle);
+        out.csafeOnline = snap.csafe.online;
+        out.csafeFresh = snap.csafe.machineStateFresh;
+        out.csafeState = static_cast<uint8_t>(snap.csafe.qualifiedState);
+        return true;
+    });
+    stridecontrol::OtaManager::instance().setBlePauseCallback([](bool paused) {
+        s_heartRateClient.setPausedForOta(paused);
+        s_bleManager.setPausedForOta(paused);
+    });
 
     Serial.println("[System] Production hardware profile active.");
 #endif
@@ -584,6 +638,17 @@ void loop() {
         );
     }
 #endif
+
+    const bool otaHealthGateOk =
+        (s_networkManager.isConnected() || s_networkManager.isAP()) &&
+        s_webServerManager.isRunning() &&
+        stridecontrol::FileSystemManager::instance().isMounted() &&
+#if defined(STRIDECONTROL_TESTBENCH)
+        s_testbenchRuntime.isTaskRunning();
+#else
+        s_systemManager.getControlRuntime().isTaskRunning();
+#endif
+    stridecontrol::OtaManager::instance().update(millis(), otaHealthGateOk);
 
     delay(10);
 }

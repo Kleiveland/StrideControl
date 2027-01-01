@@ -15,6 +15,7 @@
 #include "../HeartRateClient/HeartRateClient.h"
 #include "SpeedSensor.h"
 #include "SpeedCalibration.h"
+#include "../OtaManager/OtaManager.h"
 
 #if defined(STRIDECONTROL_TESTBENCH)
 #include "TestbenchControlRuntime.h"
@@ -363,7 +364,116 @@ void WebServerManager::end() {
     }
 }
 
+class OtaLockGuardHandler : public AsyncWebHandler {
+public:
+    bool canHandle(AsyncWebServerRequest* request) const override {
+        if (!OtaManager::instance().isOtaInProgress() || request == nullptr) {
+            return false;
+        }
+        const String& url = request->url();
+        const WebRequestMethodComposite m = request->method();
+        if (url.startsWith("/api/v1/control/")) return true;
+        if (url.startsWith("/api/v1/commissioning/")) return true;
+        if (url.startsWith("/api/v1/settings") && m != HTTP_GET) return true;
+        if (url == "/api/v1/history" && m == HTTP_POST) return true;
+        if (url == "/api/v1/backup/restore" && m == HTTP_POST) return true;
+        return false;
+    }
+
+    void handleRequest(AsyncWebServerRequest* request) override {
+        request->send(409, "application/json", "{\"error\":\"ota_in_progress\"}");
+    }
+
+    void handleBody(AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total) override {
+        (void)request; (void)data; (void)len; (void)index; (void)total;
+    }
+};
+
+struct OtaRequestCtx {
+    bool rejected = false;
+    int httpStatus = 200;
+    const char* errorCode = "";
+    const char* errorMessage = "";
+};
+
 void WebServerManager::registerRoutes() {
+    // 0. Centralized OTA lock guard (blocks control, commissioning, settings writes, history & backup restore with 409)
+    server_.addHandler(new OtaLockGuardHandler());
+
+    // POST /api/v1/ota/firmware — Raw binary Wi-Fi OTA (curl --data-binary @firmware.bin, no open CORS)
+    server_.on(
+        "/api/v1/ota/firmware",
+        HTTP_POST,
+        [](AsyncWebServerRequest* request) {
+            OtaRequestCtx* ctx = static_cast<OtaRequestCtx*>(request->_tempObject);
+            if (ctx == nullptr) {
+                const String tok = request->hasHeader("X-OTA-Token") ? request->header("X-OTA-Token") : String();
+                const int tokStatus = OtaManager::instance().validateToken(tok.c_str());
+                if (tokStatus != 200) {
+                    const char* err = (tokStatus == 503) ? "{\"error\":\"ota_token_not_configured\"}" : "{\"error\":\"unauthorized\"}";
+                    request->send(tokStatus, "application/json", err);
+                    return;
+                }
+                request->send(400, "application/json", "{\"error\":\"empty_body\"}");
+                return;
+            }
+            if (ctx->rejected) {
+                char buf[192];
+                snprintf(buf, sizeof(buf), "{\"error\":\"%s\",\"message\":\"%s\"}",
+                         ctx->errorCode ? ctx->errorCode : "rejected",
+                         ctx->errorMessage ? ctx->errorMessage : "");
+                request->send(ctx->httpStatus, "application/json", buf);
+                return;
+            }
+            const OtaChunkResult fin = OtaManager::instance().handleFinish(request);
+            if (fin.ok) {
+                request->send(200, "application/json", "{\"status\":\"ok\",\"rebooting\":true}");
+            } else {
+                char buf[192];
+                snprintf(buf, sizeof(buf), "{\"error\":\"%s\",\"message\":\"%s\"}",
+                         fin.errorCode ? fin.errorCode : "finish_failed",
+                         fin.errorMessage ? fin.errorMessage : "");
+                request->send(fin.httpStatus, "application/json", buf);
+            }
+        },
+        nullptr,
+        [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total) {
+            OtaRequestCtx* ctx = static_cast<OtaRequestCtx*>(request->_tempObject);
+            if (index == 0) {
+                ctx = new OtaRequestCtx();
+                request->_tempObject = ctx;
+                request->onDisconnect([request]() {
+                    OtaManager::instance().handleDisconnect(request);
+                    OtaRequestCtx* c = static_cast<OtaRequestCtx*>(request->_tempObject);
+                    if (c != nullptr) {
+                        delete c;
+                        request->_tempObject = nullptr;
+                    }
+                });
+
+                const String tok = request->hasHeader("X-OTA-Token") ? request->header("X-OTA-Token") : String();
+                const int tokStatus = OtaManager::instance().validateToken(tok.c_str());
+                if (tokStatus != 200) {
+                    ctx->rejected = true;
+                    ctx->httpStatus = tokStatus;
+                    ctx->errorCode = (tokStatus == 503) ? "ota_token_not_configured" : "unauthorized";
+                    ctx->errorMessage = (tokStatus == 503) ? "OTA_TOKEN not configured in secrets.h" : "Invalid X-OTA-Token";
+                    return;
+                }
+            }
+            if (ctx == nullptr || ctx->rejected) {
+                return; // Drain remaining body chunks cleanly without touching OTA lock or flash
+            }
+            const OtaChunkResult res = OtaManager::instance().handleChunk(request, data, len, index, total);
+            if (!res.ok) {
+                ctx->rejected = true;
+                ctx->httpStatus = res.httpStatus;
+                ctx->errorCode = res.errorCode;
+                ctx->errorMessage = res.errorMessage;
+            }
+        }
+    );
+
     // GET /api/v1/telemetry
     auto telemetryHandler = [this](AsyncWebServerRequest* request) {
         if (telemetryProvider_ == nullptr) {
@@ -608,6 +718,20 @@ void WebServerManager::registerRoutes() {
                 tasksHwm[name] = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(th));
             }
         }
+
+        const OtaHealthInfo otaInfo = OtaManager::instance().getHealthInfo();
+        JsonObject ota = doc["ota"].to<JsonObject>();
+        ota["target_id"] = otaInfo.targetId;
+        ota["running_partition"] = otaInfo.runningPartition;
+        ota["img_state"] = otaInfo.imgState;
+        ota["in_progress"] = otaInfo.inProgress;
+        ota["allowed"] = otaInfo.allowed;
+        ota["deny_reason"] = otaInfo.denyReason;
+        ota["last_result"] = otaInfo.lastResult;
+        ota["last_error"] = otaInfo.lastError;
+        ota["max_write_ms"] = otaInfo.maxWriteMs;
+        ota["min_heap"] = otaInfo.minHeap;
+        ota["fw_build"] = otaInfo.fwBuild;
 
         AsyncResponseStream* stream = request->beginResponseStream("application/json");
         stream->addHeader("Access-Control-Allow-Origin", "*");

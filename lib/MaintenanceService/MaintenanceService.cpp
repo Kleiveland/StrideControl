@@ -1,4 +1,5 @@
 #include "MaintenanceService.h"
+#include "../OtaManager/OtaManager.h"
 #include <cmath>
 
 namespace stridecontrol {
@@ -85,6 +86,9 @@ bool MaintenanceService::isSavePending() const {
 }
 
 void MaintenanceService::processSave() {
+    if (OtaManager::instance().isOtaInProgress()) {
+        return; // Defer NVS flush while OTA is active; keep pendingSave_ true
+    }
     if (pendingSave_.exchange(false)) {
         flushToStorage();
     }

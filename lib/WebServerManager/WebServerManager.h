@@ -55,6 +55,7 @@ public:
     void attachSimulatorRuntime(TestbenchControlRuntime* simRuntime);
 #endif
     void end();
+    bool isRunning() const { return running_; }
 
     void captureLastKnownGoodSnapshot();
     bool rollbackToLastKnownGood(char* errBuf = nullptr, size_t errBufLen = 0);

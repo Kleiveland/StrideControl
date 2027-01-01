@@ -977,8 +977,10 @@ void TestbenchControlRuntime::runTaskLoop() {
                 portEXIT_CRITICAL(&physicalButtonMux_);
             }
 
-            // 5. Tick domain session & target dispatcher
-            coordinator_.tick(session_, dispatcher_, targetSink_, snapshot, nowMs);
+            // 5. Tick domain session & target dispatcher (blocked while OTA is active)
+            if (!OtaManager::instance().isOtaInProgress()) {
+                coordinator_.tick(session_, dispatcher_, targetSink_, snapshot, nowMs);
+            }
         } else {
             lostAuthorityCount_++;
             if (authorityLostSinceMs_ == 0) {

@@ -10,6 +10,7 @@
 #include <freertos/queue.h>
 
 #include "ControlCommand.h"
+#include "../OtaManager/OtaManager.h"
 #include "TreadmillSimulatorComposite.h"
 #include "SpeedSensor.h"
 #include "InclineSensor.h"
@@ -192,6 +193,8 @@ public:
     const TreadmillSimulatorComposite& getComposite() const { return composite_; }
     HeartRateClient& getHeartRateClient() { return heartRateClient_; }
     const HeartRateClient& getHeartRateClient() const { return heartRateClient_; }
+    BleManager& getBleManager() { return bleManager_; }
+    const BleManager& getBleManager() const { return bleManager_; }
     const BleConfig& getBleConfig() const { return bleConfig_; }
     MaintenanceService& getMaintenanceService() { return maintenanceService_; }
     const MaintenanceService& getMaintenanceService() const { return maintenanceService_; }
@@ -201,7 +204,7 @@ public:
     // Command Staging Producer Interface
     static constexpr size_t kCommandQueueDepth = 16;
     bool stageCommand(const ControlCommand& cmd) override {
-        if (!commandQueue_) return false;
+        if (OtaManager::instance().isOtaInProgress() || !commandQueue_) return false;
         return (xQueueSend(commandQueue_, &cmd, 0) == pdTRUE);
     }
 

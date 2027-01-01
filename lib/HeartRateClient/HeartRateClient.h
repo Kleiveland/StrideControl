@@ -70,6 +70,7 @@ public:
     void startScan();
     void stopScan();
     void disconnect();
+    void setPausedForOta(bool paused);
 
     static constexpr size_t kMaxScanResults = 10;
     size_t getScanResults(BleScanResult* outResults, size_t maxResults) const;
@@ -118,6 +119,7 @@ private:
     bool authCompleteResubscribePending_{false};
     bool authEncrypted_{false};
     bool authBonded_{false};
+    bool otaPaused_{false};
 
     // Deferred requests from external tasks (e.g. async_tcp) executed on BleLifecycle in update()
     bool pendingStartDiscoveryScan_{false};

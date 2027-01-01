@@ -20,6 +20,7 @@ tools/
 node_modules/
 *.patch
 *.py
+!scripts/verify_ota_bin.py
 *.js
 backup*.json
 current_settings_after_test.json
