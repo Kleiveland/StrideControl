@@ -16,11 +16,11 @@
 #include "SpeedSensor.h"
 #include "SpeedCalibration.h"
 #include "../OtaManager/OtaManager.h"
+#include "generated/webui_assets.h"
 
 #if defined(STRIDECONTROL_TESTBENCH)
 #include "TestbenchControlRuntime.h"
 #include "VirtualRunnerAdapter.h"
-#include "SimulatorHtml.h"
 #endif
 
 #include <rom/rtc.h>
@@ -38,22 +38,173 @@ static uint32_t getBootId() {
 }
 
 static const char* getUiTag() {
-    static char s_uiTag[48] = {};
-    static bool s_init = false;
-    if (!s_init) {
-        size_t sz = 0;
-        if (LittleFS.exists("/tablet.html")) {
-            File f = LittleFS.open("/tablet.html", "r");
-            if (f) {
-                sz = f.size();
-                f.close();
+    return webui::kWebUiBundleHash;
+}
+
+class EmbeddedAssetResponse final : public AsyncWebServerResponse {
+public:
+    // 1 TCP MSS (CONFIG_LWIP_TCP_MSS = 1436) stack copy buffer, with a 2 MSS (2872 B)
+    // per-connection in-flight cap so receivers ACK immediately instead of hitting
+    // TCP Delayed ACK while still halving lwIP send-buffer RAM vs. stock AsyncProgmemResponse.
+    static constexpr size_t kChunkBytes = 1436u;
+    static constexpr size_t kMaxInFlightBytes = 2u * kChunkBytes; // 2872 B
+
+    explicit EmbeddedAssetResponse(const webui::EmbeddedAsset& asset)
+        : content_(asset.data) {
+        _code = 200;
+        _contentType = asset.contentType;
+        _contentLength = asset.len;
+        addHeader("Content-Encoding", "gzip");
+        addHeader("ETag", asset.etag);
+        addHeader("Cache-Control", asset.cacheControl);
+        addHeader("Vary", "Accept-Encoding");
+        addHeader("Connection", "close");
+    }
+
+    bool _sourceValid() const override { return content_ != nullptr; }
+
+    void _respond(AsyncWebServerRequest* request) override {
+        _assembleHead(head_, request->version());
+        headOffset_ = 0;
+        _state = RESPONSE_HEADERS;
+        _ack(request, 0, 0);
+    }
+
+    size_t _ack(AsyncWebServerRequest* request, size_t len, uint32_t time) override {
+        (void)time;
+        if (!_sourceValid()) {
+            _state = RESPONSE_FAILED;
+            request->client()->close();
+            return 0;
+        }
+
+        _ackedLength += len;
+        if (inFlight_ > len) {
+            inFlight_ -= len;
+        } else {
+            inFlight_ = 0;
+        }
+
+        if (_state == RESPONSE_WAIT_ACK) {
+            if (_ackedLength >= _writtenLength) {
+                _state = RESPONSE_END;
+            }
+            return 0;
+        }
+
+        size_t totalWritten = 0;
+        uint8_t buf[kChunkBytes];
+
+        while (inFlight_ < kMaxInFlightBytes &&
+               (_state == RESPONSE_HEADERS || _state == RESPONSE_CONTENT)) {
+            const size_t space = request->client()->space();
+            if (space == 0) {
+                break;
+            }
+
+            size_t budget = kMaxInFlightBytes - inFlight_;
+            if (budget > kChunkBytes) {
+                budget = kChunkBytes;
+            }
+            if (budget > space) {
+                budget = space;
+            }
+
+            if (_state == RESPONSE_HEADERS) {
+                const size_t headRem = head_.length() - headOffset_;
+                if (headRem == 0) {
+                    head_ = emptyString;
+                    headOffset_ = 0;
+                    _state = (_contentLength == 0) ? RESPONSE_WAIT_ACK : RESPONSE_CONTENT;
+                    continue;
+                } else if (budget < headRem) {
+                    const size_t written = request->client()->write(head_.c_str() + headOffset_, budget);
+                    if (written == 0) {
+                        break;
+                    }
+                    headOffset_ += written;
+                    _writtenLength += written;
+                    inFlight_ += written;
+                    totalWritten += written;
+                } else {
+                    memcpy(buf, head_.c_str() + headOffset_, headRem);
+
+                    const size_t bodyRem = _contentLength - _sentLength;
+                    size_t bodyTake = budget - headRem;
+                    if (bodyTake > bodyRem) {
+                        bodyTake = bodyRem;
+                    }
+                    if (bodyTake > 0) {
+                        memcpy_P(buf + headRem, content_ + _sentLength, bodyTake);
+                    }
+
+                    const size_t toWrite = headRem + bodyTake;
+                    const size_t written = request->client()->write(reinterpret_cast<const char*>(buf), toWrite);
+                    if (written == 0) {
+                        break;
+                    }
+                    _writtenLength += written;
+                    inFlight_ += written;
+                    totalWritten += written;
+                    if (written < headRem) {
+                        headOffset_ += written;
+                        break;
+                    }
+                    head_ = emptyString;
+                    headOffset_ = 0;
+                    _sentLength += (written - headRem);
+                    _state = (_sentLength >= _contentLength) ? RESPONSE_WAIT_ACK : RESPONSE_CONTENT;
+                }
+            } else if (_state == RESPONSE_CONTENT) {
+                const size_t bodyRem = _contentLength - _sentLength;
+                if (bodyRem == 0) {
+                    _state = RESPONSE_WAIT_ACK;
+                    if (_ackedLength >= _writtenLength) {
+                        _state = RESPONSE_END;
+                    }
+                    break;
+                }
+
+                const size_t toCopy = (bodyRem < budget) ? bodyRem : budget;
+                memcpy_P(buf, content_ + _sentLength, toCopy);
+
+                const size_t written = request->client()->write(reinterpret_cast<const char*>(buf), toCopy);
+                if (written == 0) {
+                    break;
+                }
+                _sentLength += written;
+                _writtenLength += written;
+                inFlight_ += written;
+                totalWritten += written;
+
+                if (_sentLength >= _contentLength) {
+                    _state = RESPONSE_WAIT_ACK;
+                }
             }
         }
-        snprintf(s_uiTag, sizeof(s_uiTag), "%u-%s-%s",
-                 static_cast<unsigned>(sz), __DATE__, __TIME__);
-        s_init = true;
+
+        return totalWritten;
     }
-    return s_uiTag;
+
+private:
+    const uint8_t* content_{nullptr};
+    String head_{};
+    size_t headOffset_{0};
+    size_t inFlight_{0};
+};
+
+static void serveEmbeddedAsset(AsyncWebServerRequest* request, const webui::EmbeddedAsset& asset) {
+    if (request->hasHeader("If-None-Match")) {
+        const AsyncWebHeader* inm = request->getHeader("If-None-Match");
+        if (inm != nullptr && inm->value() == asset.etag) {
+            AsyncWebServerResponse* resp = request->beginResponse(304);
+            resp->addHeader("ETag", asset.etag);
+            resp->addHeader("Cache-Control", asset.cacheControl);
+            request->send(resp);
+            return;
+        }
+    }
+    request->send(new EmbeddedAssetResponse(asset));
 }
 
 struct PsramJsonAllocator : ArduinoJson::Allocator {
@@ -732,6 +883,7 @@ void WebServerManager::registerRoutes() {
         ota["max_write_ms"] = otaInfo.maxWriteMs;
         ota["min_heap"] = otaInfo.minHeap;
         ota["fw_build"] = otaInfo.fwBuild;
+        ota["webui_hash"] = webui::kWebUiBundleHash;
 
         AsyncResponseStream* stream = request->beginResponseStream("application/json");
         stream->addHeader("Access-Control-Allow-Origin", "*");
@@ -871,36 +1023,31 @@ void WebServerManager::registerRoutes() {
         }
     );
 
-    // GET /: Serve index.html from LittleFS
-    server_.on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
-        if (LittleFS.exists("/index.html")) {
-            AsyncWebServerResponse* response = request->beginResponse(LittleFS, "/index.html", "text/html");
-            response->addHeader("Cache-Control", "no-cache");
-            request->send(response);
-        } else {
-            request->send(404, "text/plain", "StrideControl: /index.html not found on LittleFS filesystem.");
+    // Static Web-UI assets served zero-copy from gzipped PROGMEM arrays in firmware.
+    // LittleFS is strictly reserved for persistent user data (history, settings, users, backups).
+    for (size_t i = 0; i < webui::kAssetCount; ++i) {
+        const webui::EmbeddedAsset* asset = &webui::kAssets[i];
+#if !defined(STRIDECONTROL_TESTBENCH)
+        if (strcmp(asset->uri, "/simulator.html") == 0) {
+            continue;
         }
-    });
-
-    // Static font assets handler (1 year cache)
-    server_.serveStatic("/fonts", LittleFS, "/fonts").setCacheControl("public, max-age=31536000, immutable");
-
-    server_.on("/service.html", HTTP_GET, [](AsyncWebServerRequest* request) {
-        if (LittleFS.exists("/service.html")) {
-            AsyncWebServerResponse* response = request->beginResponse(LittleFS, "/service.html", "text/html");
-            response->addHeader("Cache-Control", "no-cache");
-            request->send(response);
-        } else {
-            request->send(404, "text/plain", "StrideControl: /service.html not found on LittleFS filesystem.");
+#endif
+        server_.on(asset->uri, HTTP_GET, [asset](AsyncWebServerRequest* request) {
+            serveEmbeddedAsset(request, *asset);
+        });
+        if (strcmp(asset->uri, "/index.html") == 0) {
+            server_.on("/", HTTP_GET, [asset](AsyncWebServerRequest* request) {
+                serveEmbeddedAsset(request, *asset);
+            });
         }
-    });
+    }
 
     server_.on("/commissioning.html", HTTP_GET, [](AsyncWebServerRequest* request) {
         request->redirect("/service.html");
     });
 
 #if !defined(STRIDECONTROL_TESTBENCH)
-    // Block simulator UI from static serving in production firmware
+    // Block simulator UI from serving in production firmware
     server_.on("/simulator.html", HTTP_GET, [](AsyncWebServerRequest* request) {
         request->send(404, "text/plain", "Not Found");
     });
@@ -4467,11 +4614,6 @@ void WebServerManager::registerRoutes() {
     server_.on("/api/v1/backup/rollback", HTTP_POST, backupRollbackHandler);
 
 #if defined(STRIDECONTROL_TESTBENCH)
-    // GET /simulator.html (Testbench active universe UI)
-    server_.on("/simulator.html", HTTP_GET, [](AsyncWebServerRequest* request) {
-        request->send_P(200, "text/html", kSimulatorHtml);
-    });
-
     // POST /api/v1/simulator/console
     server_.on(
         "/api/v1/simulator/console",
@@ -4743,19 +4885,6 @@ void WebServerManager::registerRoutes() {
         }
     );
 #endif // STRIDECONTROL_TESTBENCH
-
-    // Register static file handler LAST so /api/* routes never incur LittleFS lookups,
-    // and block direct static access to internal JSON/temp storage files.
-    server_.serveStatic("/", LittleFS, "/")
-        .setCacheControl("no-cache, no-store, must-revalidate")
-        .setFilter([](AsyncWebServerRequest* request) -> bool {
-            const String& url = request->url();
-            if (url.startsWith("/api/") || url == "/settings.json" || url == "/settings.tmp" ||
-                url == "/backup_export.tmp" || url.startsWith("/hist_")) {
-                return false;
-            }
-            return true;
-        });
 }
 
 void WebServerManager::captureLastKnownGoodSnapshot() {

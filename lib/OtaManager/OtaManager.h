@@ -61,7 +61,7 @@ struct OtaHealthInfo {
     char lastError[64] = {};
     uint32_t maxWriteMs = 0;
     uint32_t minHeap = 0;
-    const char* fwBuild = __DATE__ " " __TIME__;
+    const char* fwBuild = "";
 };
 
 struct OtaChunkResult {

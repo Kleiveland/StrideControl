@@ -13,6 +13,9 @@
 # Sensitive credentials
 include/secrets.h
 
+# Generated build headers
+include/generated/
+
 # Local scratch, patches, backups, and analysis files
 step and presence analysis*
 scratch/
@@ -21,6 +24,7 @@ node_modules/
 *.patch
 *.py
 !scripts/verify_ota_bin.py
+!scripts/embed_webui.py
 *.js
 backup*.json
 current_settings_after_test.json

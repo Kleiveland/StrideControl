@@ -1,4 +1,5 @@
 #include "OtaManager.h"
+#include "FwBuildInfo.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
@@ -594,6 +595,7 @@ void OtaManager::update(uint32_t nowMs, bool healthGateOk) {
 OtaHealthInfo OtaManager::getHealthInfo() const {
     OtaHealthInfo info{};
     info.targetId = kOtaTargetId;
+    info.fwBuild = getFwBuild();
     info.inProgress = isOtaInProgress();
     const char* deny = "";
     info.allowed = info.inProgress ? false : otaAllowed(&deny);
