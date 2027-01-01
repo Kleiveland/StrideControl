@@ -386,6 +386,12 @@ bool BleManager::buildAndStartAdvertising() {
     if (!serviceUuids.empty()) {
         advData.setCompleteServices16(serviceUuids);
     }
+    if (ftmsService_ != nullptr) {
+        // Bluetooth SIG FTMS Service Data (0x1826): Flags=0x01 (Available), Machine Type=0x0001 (Treadmill, LE)
+        // Required by strict FTMS scanners (e.g. RunCline, Kinomap) to classify this device as a treadmill.
+        const uint8_t ftmsServiceData[3] = {0x01, 0x01, 0x00};
+        advData.setServiceData(NimBLEUUID((uint16_t)0x1826), std::string(reinterpret_cast<const char*>(ftmsServiceData), sizeof(ftmsServiceData)));
+    }
 
     NimBLEAdvertisementData scanResponseData;
     size_t nameLen = strnlen(config_.advertisedDeviceName, sizeof(config_.advertisedDeviceName));
