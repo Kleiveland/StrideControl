@@ -127,6 +127,11 @@ struct RunnerDynamics::Impl {
     bool stepRegularityValid_ = false;
 
     // Step counters & Cadence
+    static constexpr uint8_t kCadenceWindowSize = 8;
+    static constexpr uint8_t kCadenceMaxConsecutiveRejects = 4;
+    static constexpr float   kCadenceRejectMinRatio = 0.65f;
+    static constexpr float   kCadenceRejectMaxRatio = 1.50f;
+
     uint32_t sessionStepCount_ = 0;
     uint32_t lifetimeQualifiedStepCount_ = 0;
     uint32_t detectedImpactCount_ = 0;
@@ -134,6 +139,10 @@ struct RunnerDynamics::Impl {
     float instantaneousCadenceSpm_ = 0.0f;
     float smoothedCadenceSpm_ = 0.0f;
     bool cadenceValid_ = false;
+    uint32_t cadenceWindowMs_[kCadenceWindowSize] = {0};
+    uint8_t cadenceWindowCount_ = 0;
+    uint8_t cadenceWindowHead_ = 0;
+    uint8_t cadenceConsecutiveRejects_ = 0;
     uint32_t lastStepTimestampMs_ = 0;
     bool hasValidStepApplicationTimestamp_ = false;
     uint32_t lastStepAgeMs_ = 0;
@@ -239,6 +248,74 @@ struct RunnerDynamics::Impl {
         provisionalIntervalCount_ = 0;
     }
 
+    void resetCadenceWindowInternal() {
+        cadenceWindowCount_ = 0;
+        cadenceWindowHead_ = 0;
+        cadenceConsecutiveRejects_ = 0;
+        for (uint8_t i = 0; i < kCadenceWindowSize; ++i) {
+            cadenceWindowMs_[i] = 0;
+        }
+    }
+
+    float computeCadenceMedianMs() const {
+        if (cadenceWindowCount_ == 0) {
+            return 0.0f;
+        }
+        uint32_t sorted[kCadenceWindowSize];
+        for (uint8_t i = 0; i < cadenceWindowCount_; ++i) {
+            sorted[i] = cadenceWindowMs_[i];
+        }
+        for (uint8_t i = 1; i < cadenceWindowCount_; ++i) {
+            const uint32_t key = sorted[i];
+            int j = static_cast<int>(i) - 1;
+            while (j >= 0 && sorted[j] > key) {
+                sorted[j + 1] = sorted[j];
+                --j;
+            }
+            sorted[j + 1] = key;
+        }
+        if ((cadenceWindowCount_ & 1U) != 0U) {
+            return static_cast<float>(sorted[cadenceWindowCount_ / 2U]);
+        }
+        return 0.5f * static_cast<float>(
+            sorted[(cadenceWindowCount_ / 2U) - 1U] + sorted[cadenceWindowCount_ / 2U]
+        );
+    }
+
+    void updateCadenceFromInterval(uint32_t intervalMs) {
+        if (intervalMs == 0) {
+            return;
+        }
+        instantaneousCadenceSpm_ = 60000.0f / static_cast<float>(intervalMs);
+
+        if (cadenceWindowCount_ > 0) {
+            const float medianMs = computeCadenceMedianMs();
+            const float iv = static_cast<float>(intervalMs);
+            if (medianMs > 0.0f &&
+                (iv < medianMs * kCadenceRejectMinRatio || iv > medianMs * kCadenceRejectMaxRatio)) {
+                cadenceConsecutiveRejects_++;
+                if (cadenceConsecutiveRejects_ < kCadenceMaxConsecutiveRejects) {
+                    return;
+                }
+                // 4 consecutive rejected intervals: reset window so a real pace change never locks
+                resetCadenceWindowInternal();
+            }
+        }
+
+        cadenceWindowMs_[cadenceWindowHead_] = intervalMs;
+        cadenceWindowHead_ = static_cast<uint8_t>((cadenceWindowHead_ + 1U) % kCadenceWindowSize);
+        if (cadenceWindowCount_ < kCadenceWindowSize) {
+            cadenceWindowCount_++;
+        }
+        cadenceConsecutiveRejects_ = 0;
+
+        const float newMedianMs = computeCadenceMedianMs();
+        if (newMedianMs > 0.0f) {
+            smoothedCadenceSpm_ = 60000.0f / newMedianMs;
+            cadenceValid_ = true;
+        }
+    }
+
     void resetCandidateTrackingInternal() {
         qualifiedActiveSteps_ = 0;
         candidateStartTimeValid_ = false;
@@ -247,6 +324,7 @@ struct RunnerDynamics::Impl {
         validIntervalCount_ = 0;
         stepRegularityValid_ = false;
         cadenceValid_ = false;
+        resetCadenceWindowInternal();
     }
 
     void resetPauseDiagnosticsInternal() {
@@ -538,6 +616,7 @@ struct RunnerDynamics::Impl {
         cadenceValid_ = false;
         instantaneousCadenceSpm_ = 0.0f;
         smoothedCadenceSpm_ = 0.0f;
+        resetCadenceWindowInternal();
 
         validIntervalCount_ = 0;
         intervalIndex_ = 0;
@@ -697,6 +776,7 @@ struct RunnerDynamics::Impl {
         instantaneousCadenceSpm_ = 0.0f;
         smoothedCadenceSpm_ = 0.0f;
         cadenceValid_ = false;
+        resetCadenceWindowInternal();
         lastStepIntervalMs_ = 0;
         meanStepIntervalMs_ = 0;
         stepIntervalVariationPct_ = 0.0f;
@@ -989,10 +1069,10 @@ struct RunnerDynamics::Impl {
                         }
 
                         if (qualifiedActiveSteps_ >= config_.minQualifiedStepsForCadence) {
-                            float instCadence = 60000.0f / resumeIntervalMs;
-                            instantaneousCadenceSpm_ = instCadence;
-                            smoothedCadenceSpm_ = instCadence;
-                            cadenceValid_ = true;
+                            resetCadenceWindowInternal();
+                            for (uint8_t i = 0; i < provisionalIntervalCount_; ++i) {
+                                updateCadenceFromInterval(provisionalIntervals_[i]);
+                            }
                         }
 
                         lastStepTimestampMs_ = appTimestampMs;
@@ -1082,10 +1162,7 @@ struct RunnerDynamics::Impl {
             }
 
             if (qualifiedActiveSteps_ >= config_.minQualifiedStepsForCadence) {
-                float instCadence = 60000.0f / intervalMs;
-                instantaneousCadenceSpm_ = instCadence;
-                smoothedCadenceSpm_ = instCadence;
-                cadenceValid_ = true;
+                updateCadenceFromInterval(intervalMs);
             }
 
             bool beltMoving = (speedInputValid_ && beltSpeedKmh >= config_.beltMovingThresholdKmh);
@@ -1125,14 +1202,10 @@ struct RunnerDynamics::Impl {
                 lastStepAgeMs_ = 0;
             }
 
-            float instCadence = 60000.0f / intervalMs;
-            instantaneousCadenceSpm_ = instCadence;
-            if (cadenceValid_) {
-                smoothedCadenceSpm_ = (smoothedCadenceSpm_ * (1.0f - config_.cadenceSmoothingAlpha)) +
-                                      (instCadence * config_.cadenceSmoothingAlpha);
-            } else if (qualifiedActiveSteps_ >= config_.minQualifiedStepsForCadence) {
-                smoothedCadenceSpm_ = instCadence;
-                cadenceValid_ = true;
+            if (cadenceValid_ || qualifiedActiveSteps_ >= config_.minQualifiedStepsForCadence) {
+                updateCadenceFromInterval(intervalMs);
+            } else {
+                instantaneousCadenceSpm_ = 60000.0f / static_cast<float>(intervalMs);
             }
 
             RunnerActivity cand = evaluateCurrentCandidate(beltSpeedKmh);
@@ -1193,6 +1266,7 @@ struct RunnerDynamics::Impl {
                 previousEndpointValid_ = false;
             } else if (hasValidStepApplicationTimestamp_ && lastStepAgeMs_ > config_.sideRailCreditGraceMs && beltMoving) {
                 setPresence(RunnerPresence::SideRailsCandidate);
+                resetCadenceWindowInternal();
                 runnerSpeedKmh_ = 0.0f;
                 runnerSpeedValid_ = false;
                 speedCreditEnabled_ = false;
@@ -1227,6 +1301,8 @@ struct RunnerDynamics::Impl {
             } else if (hasValidStepApplicationTimestamp_ && lastStepAgeMs_ >= config_.sideRailTimeoutMs && beltMoving) {
                 setPresence(RunnerPresence::SideRails);
                 setActivity(RunnerActivity::SideRails, nowMs);
+                resetCadenceWindowInternal();
+                cadenceValid_ = false;
                 distancePauseReason = RunnerDistancePauseReason::SideRails;
             } else if (!beltMoving) {
                 setPresence(RunnerPresence::Inactive);
@@ -1256,6 +1332,7 @@ struct RunnerDynamics::Impl {
 
         if (hasValidStepApplicationTimestamp_ && lastStepAgeMs_ > config_.cadenceInvalidTimeoutMs) {
             cadenceValid_ = false;
+            resetCadenceWindowInternal();
         }
 
         evaluateActivityHold(nowMs);

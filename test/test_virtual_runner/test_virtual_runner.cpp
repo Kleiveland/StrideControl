@@ -575,6 +575,105 @@ void test_provisional_resume_sliding_window_and_diagnostics() {
     TEST_ASSERT_EQUAL(RunnerPresence::Active, entries[count - 1].newPresence);
 }
 
+void test_cadence_median_outlier_rejection_and_pace_change() {
+    RunnerDynamics dyn;
+    TEST_ASSERT_TRUE(dyn.begin());
+
+    SpeedSensorState spd{};
+    spd.initialized = true;
+    spd.measurementValid = true;
+    spd.status = SpeedSensorStatus::Measuring;
+    spd.speedKmh = 12.0f;
+    spd.lastPulseAgeMs = 10;
+
+    CsafeState csafe{};
+    csafe.initialized = true;
+    csafe.online = true;
+    csafe.machineStateFresh = true;
+    csafe.reportedState = CsafeMachineState::InUse;
+
+    uint32_t seq = 1;
+    uint32_t nowMs = 0;
+
+    // 100 Hz sample stream helper: advances smoothly up to targetMs with quiet baseline (1.0g),
+    // or injects a sharp 40ms impact pulse at targetMs.
+    auto advanceQuietTo = [&](uint32_t targetMs) {
+        while (nowMs < targetMs) {
+            ImuSample batch[20]{};
+            int n = 0;
+            while (n < 20 && nowMs < targetMs) {
+                nowMs += 10;
+                batch[n].timestampUs = nowMs * 1000U;
+                batch[n].sequence = seq++;
+                batch[n].accelValid = true;
+                batch[n].accelVerticalG = 1.0f;
+                n++;
+            }
+            dyn.update(batch, static_cast<size_t>(n), spd, csafe, nowMs);
+        }
+    };
+    auto emitStepAt = [&](uint32_t peakMs) {
+        advanceQuietTo(peakMs > 20 ? peakMs - 20 : nowMs);
+        ImuSample pulse[6]{};
+        const float profile[6] = {1.0f, 1.35f, 1.75f, 1.35f, 1.0f, 1.0f};
+        for (int i = 0; i < 6; ++i) {
+            nowMs += 10;
+            pulse[i].timestampUs = nowMs * 1000U;
+            pulse[i].sequence = seq++;
+            pulse[i].accelValid = true;
+            pulse[i].accelVerticalG = profile[i];
+        }
+        dyn.update(pulse, 6, spd, csafe, nowMs);
+    };
+
+    // Baseline settling (1.2 s)
+    advanceQuietTo(1200);
+
+    // 1. Establish steady 180 spm (~333 ms per step; 10 steps)
+    uint32_t nextPeakMs = 1500;
+    for (int i = 0; i < 10; ++i) {
+        emitStepAt(nextPeakMs);
+        nextPeakMs += (i % 3 == 0) ? 334U : 333U;
+    }
+    RunnerDynamicsState st = dyn.getState();
+    TEST_ASSERT_EQUAL(RunnerPresence::Active, st.presence);
+    TEST_ASSERT_TRUE(st.cadenceValid);
+    TEST_ASSERT_FLOAT_WITHIN(3.0f, 180.0f, st.smoothedCadenceSpm);
+
+    // 2. Inject ONE missed step (667 ms gap -> ratio 2.0 > 1.5, rejected)
+    nextPeakMs += 333U; // skip one step
+    emitStepAt(nextPeakMs);
+    st = dyn.getState();
+    TEST_ASSERT_FLOAT_WITHIN(3.0f, 180.0f, st.smoothedCadenceSpm);
+
+    // Resume 2 normal steps at 180 spm
+    nextPeakMs += 333U;
+    emitStepAt(nextPeakMs);
+    nextPeakMs += 333U;
+    emitStepAt(nextPeakMs);
+    st = dyn.getState();
+    TEST_ASSERT_FLOAT_WITHIN(3.0f, 180.0f, st.smoothedCadenceSpm);
+
+    // 3. Inject ONE double step (170 ms + 163 ms -> ratio ~0.5 < 0.65, rejected)
+    nextPeakMs += 170U;
+    emitStepAt(nextPeakMs);
+    st = dyn.getState();
+    TEST_ASSERT_FLOAT_WITHIN(3.0f, 180.0f, st.smoothedCadenceSpm);
+    nextPeakMs += 163U;
+    emitStepAt(nextPeakMs);
+    st = dyn.getState();
+    TEST_ASSERT_FLOAT_WITHIN(3.0f, 180.0f, st.smoothedCadenceSpm);
+
+    // 4. Switch pace from 180 spm (333 ms) to 150 spm (400 ms): must settle within 10 steps
+    for (int i = 0; i < 10; ++i) {
+        nextPeakMs += 400U;
+        emitStepAt(nextPeakMs);
+    }
+    st = dyn.getState();
+    TEST_ASSERT_TRUE(st.cadenceValid);
+    TEST_ASSERT_FLOAT_WITHIN(3.0f, 150.0f, st.smoothedCadenceSpm);
+}
+
 void run_all_tests() {
     UNITY_BEGIN();
     RUN_TEST(test_standstill_not_present);
@@ -588,6 +687,7 @@ void run_all_tests() {
     RUN_TEST(test_orchestrator_snapshot_integration);
     RUN_TEST(test_workout_interval_workflow);
     RUN_TEST(test_provisional_resume_sliding_window_and_diagnostics);
+    RUN_TEST(test_cadence_median_outlier_rejection_and_pace_change);
     UNITY_END();
 }
 
