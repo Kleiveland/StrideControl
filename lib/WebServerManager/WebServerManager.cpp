@@ -16,6 +16,7 @@
 #include "SpeedSensor.h"
 #include "SpeedCalibration.h"
 #include "../OtaManager/OtaManager.h"
+#include "../SessionSeriesRecorder/SessionSeriesRecorder.h"
 #include "generated/webui_assets.h"
 
 #if defined(STRIDECONTROL_TESTBENCH)
@@ -502,6 +503,10 @@ void WebServerManager::attachHeartRateClient(HeartRateClient* hrClient) {
 
 void WebServerManager::attachSpeedSensor(SpeedSensor* speedSensor) {
     speedSensor_ = speedSensor;
+}
+
+void WebServerManager::attachSeriesRecorder(SessionSeriesRecorder* seriesRecorder) {
+    seriesRecorder_ = seriesRecorder;
 }
 
 #if defined(STRIDECONTROL_TESTBENCH)
@@ -2055,6 +2060,20 @@ void WebServerManager::registerRoutes() {
             LittleFS.remove(bakPath);
         }
 
+        // Best-effort 1 Hz binary series persistence (never fails the history POST)
+        if (seriesRecorder_ != nullptr) {
+            const uint32_t entryDurationSec = incomingEntry["summary"]["s"] | 0U;
+            seriesRecorder_->saveIfMatching(LittleFS, userId, entryId, entryDurationSec);
+        }
+
+        // Prune series files for entries that fell out of the 5 most recent
+        for (size_t i = 5; i < entries.size(); ++i) {
+            if (!entries[i].isIncoming) {
+                const char* droppedId = existingArr[entries[i].existingIndex]["id"] | "";
+                SessionSeriesRecorder::removeSeriesFile(LittleFS, userId, droppedId);
+            }
+        }
+
         JsonDocument respDoc;
         respDoc["status"] = "saved";
         respDoc["count"] = outArr.size();
@@ -2144,6 +2163,30 @@ void WebServerManager::registerRoutes() {
         request->send(resp);
     };
 
+    auto historySeriesGetHandler = [](AsyncWebServerRequest* request) {
+        if (!request->hasParam("userId") || !request->hasParam("id")) {
+            request->send(400, "application/json", "{\"error\":\"Missing userId or id\"}");
+            return;
+        }
+        const uint8_t userId = static_cast<uint8_t>(request->getParam("userId")->value().toInt());
+        const String idStr = request->getParam("id")->value();
+        char path[80];
+        if (!SessionSeriesRecorder::buildSeriesPath(userId, idStr.c_str(), path, sizeof(path))) {
+            request->send(400, "application/json", "{\"error\":\"Invalid id\"}");
+            return;
+        }
+        if (!LittleFS.exists(path)) {
+            request->send(404, "application/json", "{\"error\":\"Series not found\"}");
+            return;
+        }
+        recordBreadcrumbHttp("GET /history/series");
+        AsyncWebServerResponse* resp = request->beginResponse(LittleFS, path, "application/octet-stream");
+        resp->addHeader("Access-Control-Allow-Origin", "*");
+        resp->addHeader("Cache-Control", "no-cache");
+        request->send(resp);
+    };
+
+    server_.on("/api/v1/history/series", HTTP_GET, historySeriesGetHandler);
     server_.on("/api/v1/history", HTTP_POST, historyPostHandler, nullptr, historyBodyBuffer);
     server_.on("/api/v1/history", HTTP_GET, historyGetHandler);
 

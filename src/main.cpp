@@ -5,6 +5,7 @@
 #include "NetworkManager.h"
 #include "WebServerManager.h"
 #include "OtaManager.h"
+#include "SessionSeriesRecorder.h"
 
 #if defined(STRIDECONTROL_TESTBENCH)
 #include "TestbenchControlRuntime.h"
@@ -33,6 +34,7 @@
 
 static stridecontrol::NetworkManager s_networkManager;
 static stridecontrol::WebServerManager s_webServerManager;
+static stridecontrol::SessionSeriesRecorder s_sessionSeriesRecorder;
 
 #if defined(STRIDECONTROL_TESTBENCH)
 static stridecontrol::TestbenchControlRuntime s_testbenchRuntime;
@@ -402,7 +404,9 @@ void setup() {
     stridecontrol::DiagnosticsLog::instance().addEntryf("[BLE] HeartRateClient begin: %s", hrOk ? "SUCCESS" : "FAILED");
 #endif
 
-    // 3. Initialize Network & Web Subsystems
+    // 3. Initialize Network, Series Recorder & Web Subsystems
+    s_sessionSeriesRecorder.begin();
+    s_webServerManager.attachSeriesRecorder(&s_sessionSeriesRecorder);
     s_networkManager.begin();
     s_webServerManager.begin(&s_telemetryProvider);
 
@@ -653,6 +657,16 @@ void loop() {
         );
     }
 #endif
+
+    static uint32_t s_lastSeriesPollMs = 0;
+    const uint32_t seriesNowMs = millis();
+    if (seriesNowMs - s_lastSeriesPollMs >= 200) {
+        s_lastSeriesPollMs = seriesNowMs;
+        stridecontrol::TelemetryReport seriesRep{};
+        if (s_telemetryProvider.getTelemetry(seriesRep)) {
+            s_sessionSeriesRecorder.sample(seriesRep);
+        }
+    }
 
     const bool otaHealthGateOk =
         (s_networkManager.isConnected() || s_networkManager.isAP()) &&

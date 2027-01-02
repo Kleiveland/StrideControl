@@ -24,6 +24,7 @@ class TestbenchControlRuntime;
 class SystemManager;
 class HeartRateClient;
 class SpeedSensor;
+class SessionSeriesRecorder;
 
 class WebServerManager {
 public:
@@ -51,6 +52,7 @@ public:
     void attachSystemManager(SystemManager* systemManager);
     void attachHeartRateClient(HeartRateClient* hrClient);
     void attachSpeedSensor(SpeedSensor* speedSensor);
+    void attachSeriesRecorder(SessionSeriesRecorder* seriesRecorder);
 #if defined(STRIDECONTROL_TESTBENCH)
     void attachSimulatorRuntime(TestbenchControlRuntime* simRuntime);
 #endif
@@ -70,6 +72,7 @@ private:
     SystemManager* systemManager_{nullptr};
     HeartRateClient* hrClient_{nullptr};
     SpeedSensor* speedSensor_{nullptr};
+    SessionSeriesRecorder* seriesRecorder_{nullptr};
 #if defined(STRIDECONTROL_TESTBENCH)
     TestbenchControlRuntime* simRuntime_{nullptr};
 #endif
