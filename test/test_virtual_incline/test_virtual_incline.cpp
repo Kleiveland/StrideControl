@@ -512,8 +512,9 @@ void test_stop_committed_resets_direction_state() {
     InclineState nextMove = sensor.getState();
     TEST_ASSERT_TRUE(nextMove.moving);
     TEST_ASSERT_EQUAL(InclineDirection::Unknown, nextMove.expectedDirection);
-    // Position remains at 1.10% until direction is resolved
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.10f, nextMove.estimatedInclinePct);
+    // Audit Finding 8: Unknown-direction pulses use conservative average factor (+0.10% -> 1.20%)
+    // until direction is explicitly resolved.
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.20f, nextMove.estimatedInclinePct);
 
     // Resolving direction to Down must incorporate those 300 pulses as Down (-0.10% -> 1.00%)
     TEST_ASSERT_TRUE(sensor.setExpectedDirection(InclineDirection::Down));

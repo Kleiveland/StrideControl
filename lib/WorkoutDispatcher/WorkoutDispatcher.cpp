@@ -50,12 +50,14 @@ void WorkoutDispatcher::clearWorkoutTargets() {
 void WorkoutDispatcher::clearForNewSession() {
     if (staged_.speedOrigin == TargetOrigin::WorkoutGenerated ||
         staged_.speedOrigin == TargetOrigin::SessionManualAdjustment ||
-        staged_.speedOrigin == TargetOrigin::StandaloneManual) {
+        staged_.speedOrigin == TargetOrigin::StandaloneManual ||
+        staged_.speedOrigin == TargetOrigin::Commissioning) {
         clearSpeedTarget();
     }
     if (staged_.inclineOrigin == TargetOrigin::WorkoutGenerated ||
         staged_.inclineOrigin == TargetOrigin::SessionManualAdjustment ||
-        staged_.inclineOrigin == TargetOrigin::StandaloneManual) {
+        staged_.inclineOrigin == TargetOrigin::StandaloneManual ||
+        staged_.inclineOrigin == TargetOrigin::Commissioning) {
         clearInclineTarget();
     }
 }
@@ -187,6 +189,10 @@ void WorkoutDispatcher::validateRetainedTargets(const WorkoutSession& session, u
             if (sessionActive && session.getSnapshot().workoutId != WorkoutSession::kFreeRunWorkoutId) {
                 valid = false;
             }
+        } else if (staged_.speedOrigin == TargetOrigin::Commissioning) {
+            if (sessionActive) {
+                valid = false;
+            }
         }
 
         if (!valid) {
@@ -219,6 +225,10 @@ void WorkoutDispatcher::validateRetainedTargets(const WorkoutSession& session, u
             }
         } else if (staged_.inclineOrigin == TargetOrigin::StandaloneManual) {
             if (sessionActive && session.getSnapshot().workoutId != WorkoutSession::kFreeRunWorkoutId) {
+                valid = false;
+            }
+        } else if (staged_.inclineOrigin == TargetOrigin::Commissioning) {
+            if (sessionActive) {
                 valid = false;
             }
         }

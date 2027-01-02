@@ -611,7 +611,14 @@ void test_session_manual_adjustment_invalidated_on_abort_and_finalize() {
     session.begin();
     ExpandedWorkout ew = createTestWorkout();
     session.armWorkout(&ew, 1000);
+    {
+        ApplicationSnapshot prime = makeAppSnapshot(0.0f, 0.0);
+        prime.csafe.qualifiedState = CsafeMachineState::InUse;
+        prime.csafe.reportedState = CsafeMachineState::InUse;
+        session.update(prime, 990);
+    }
     session.update(makeAppSnapshot(1.0f, 0.0), 1000); // Running
+    session.clearPendingCommandIntent();
     TEST_ASSERT_TRUE(session.isActive());
 
     MockTargetSink mock;
@@ -711,7 +718,14 @@ void test_prefire_target_validation_no_underflow_at_step_zero() {
     session.begin();
     ExpandedWorkout ew = createTestWorkout();
     session.armWorkout(&ew, 1000);
+    {
+        ApplicationSnapshot prime = makeAppSnapshot(0.0f, 0.0);
+        prime.csafe.qualifiedState = CsafeMachineState::InUse;
+        prime.csafe.reportedState = CsafeMachineState::InUse;
+        session.update(prime, 990);
+    }
     session.update(makeAppSnapshot(1.0f, 0.0), 1000); // Running, currentStepIndex = 0
+    session.clearPendingCommandIntent();
 
     MockTargetSink mock;
     mock.busy = true;
@@ -742,7 +756,14 @@ void test_prefire_target_rejected_if_prefire_cancels_or_changes() {
     session.begin();
     ExpandedWorkout ew = createTestWorkout();
     session.armWorkout(&ew, 1000);
+    {
+        ApplicationSnapshot prime = makeAppSnapshot(0.0f, 0.0);
+        prime.csafe.qualifiedState = CsafeMachineState::InUse;
+        prime.csafe.reportedState = CsafeMachineState::InUse;
+        session.update(prime, 990);
+    }
     session.update(makeAppSnapshot(1.0f, 0.0), 1000); // Running, step 0
+    session.clearPendingCommandIntent();
 
     MockTargetSink mock;
     mock.busy = true;
@@ -848,7 +869,14 @@ void test_commissioning_target_invalidated_when_session_active() {
     session.begin();
     ExpandedWorkout ew = createTestWorkout();
     session.armWorkout(&ew, 1000);
+    {
+        ApplicationSnapshot prime = makeAppSnapshot(0.0f, 0.0);
+        prime.csafe.qualifiedState = CsafeMachineState::InUse;
+        prime.csafe.reportedState = CsafeMachineState::InUse;
+        session.update(prime, 990);
+    }
     session.update(makeAppSnapshot(1.0f, 0.0), 1000); // Running
+    session.clearPendingCommandIntent();
     TEST_ASSERT_TRUE(session.isActive());
 
     MockTargetSink mock;
@@ -912,7 +940,14 @@ void test_retained_incline_target_invalidated_on_step_mismatch() {
 
     ExpandedWorkout ew = createTestWorkout();
     session.armWorkout(&ew, 1000);
+    {
+        ApplicationSnapshot prime = makeAppSnapshot(0.0f, 0.0);
+        prime.csafe.qualifiedState = CsafeMachineState::InUse;
+        prime.csafe.reportedState = CsafeMachineState::InUse;
+        session.update(prime, 990);
+    }
     session.update(makeAppSnapshot(1.0f, 0.0), 1000); // Running in Step 0
+    session.clearPendingCommandIntent();
     TEST_ASSERT_TRUE(session.isActive());
     TEST_ASSERT_EQUAL_UINT8(0, session.getCurrentStepIndex());
 
@@ -1019,6 +1054,10 @@ void run_all_workout_dispatcher_tests() {
 }
 
 #if defined(ARDUINO)
+static void dispatcherTestTask(void* /*arg*/) {
+    run_all_workout_dispatcher_tests();
+    vTaskDelete(nullptr);
+}
 void setup() {
     Serial.begin(115200);
     uint32_t startMs = millis();
@@ -1026,9 +1065,9 @@ void setup() {
         delay(50);
     }
     delay(1000);
-    run_all_workout_dispatcher_tests();
+    xTaskCreatePinnedToCore(dispatcherTestTask, "dispTest", 24576, nullptr, 1, nullptr, 1);
 }
-void loop() {}
+void loop() { delay(100); }
 #else
 int main(int argc, char** argv) {
     run_all_workout_dispatcher_tests();

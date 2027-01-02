@@ -132,19 +132,19 @@ void test_t610_delta_stepping_speed() {
     sm1.requestId = 8; console.submit(sm1, 0);
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.8f, treadmill.getTargetSpeedKmh());
 
-    // Jump to 21.9 km/h and test ceiling clamping at 22.0 km/h
+    // Jump to 24.9 km/h and test ceiling clamping at 25.0 km/h
     TreadmillCommand setSpeed{};
     setSpeed.requestId = 9;
     setSpeed.type = CommandType::SetSpeed;
-    setSpeed.value = 21.9f;
+    setSpeed.value = 24.9f;
     console.submit(setSpeed, 0);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 21.9f, treadmill.getTargetSpeedKmh());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 24.9f, treadmill.getTargetSpeedKmh());
 
-    sp1.requestId = 10; console.submit(sp1, 0); // 22.0
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 22.0f, treadmill.getTargetSpeedKmh());
+    sp1.requestId = 10; console.submit(sp1, 0); // 25.0
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 25.0f, treadmill.getTargetSpeedKmh());
 
-    sp1.requestId = 11; console.submit(sp1, 0); // clamped at 22.0
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 22.0f, treadmill.getTargetSpeedKmh());
+    sp1.requestId = 11; console.submit(sp1, 0); // clamped at 25.0
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 25.0f, treadmill.getTargetSpeedKmh());
 
     console.end();
 }
@@ -232,11 +232,11 @@ void test_t610_direct_keypad_targets() {
     TEST_ASSERT_TRUE(console.submit(cmdInc, 0));
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 6.0f, treadmill.getTargetInclinePct());
 
-    // Direct SetSpeed out-of-range high clamped to 22.0
+    // Direct SetSpeed out-of-range high clamped to 25.0
     cmdSpeed.requestId = 32;
     cmdSpeed.value = 30.0f;
     TEST_ASSERT_TRUE(console.submit(cmdSpeed, 0));
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 22.0f, treadmill.getTargetSpeedKmh());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 25.0f, treadmill.getTargetSpeedKmh());
 
     // Direct SetIncline out-of-range high clamped to 15.0
     cmdInc.requestId = 33;
@@ -288,7 +288,9 @@ void test_emergency_stop_contract() {
     ConsoleInterface console;
     console.begin(ConsoleExecutionMode::SoftwareSink);
 
-    VirtualTreadmill treadmill;
+    VirtualTreadmillConfig vtCfg{};
+    vtCfg.startingCountdownMs = 0;
+    VirtualTreadmill treadmill(vtCfg);
     VirtualConsoleAdapter adapter(treadmill);
     console.registerCommandSink(&adapter);
 
