@@ -145,8 +145,8 @@ struct VirtualTreadmillConfig {
     float inclineTransitPctPerSec = 0.35f;      // Provisional default: 0.35 %/s
 
     // Pulse calibrations (Provisional defaults)
-    double tachoPulsesPerKm = 3600.0 / 1.1148;  // T610 default calibration: ~3229.28 pulses/km (1.1148 km/h/Hz)
-    double inclinePulsesPerPct = 3086.0;        // T610 default calibration: 3086 pulses/%
+    double tachoPulsesPerKm = 3600.0 / (1.1148 * 1.02475); // Matches SpeedSensorConfig kmhPerHz * calibrationFactor
+    double inclinePulsesPerPct = 649.2;         // Matches InclineSensorTypes.h default pulsesPerPercentUp (649.2 pulses/%)
 
     // CSAFE audible countdown duration (Physical T610 3-2-1 countdown)
     uint32_t startingCountdownMs = 3000;

@@ -129,6 +129,7 @@ public:
     bool didInclineCommissioningTimeOut() const override { return inclineTracker_.timedOut(); }
     void onSpeedConfigUpdated(const SpeedConfig& config) override {
         speedCalibration_.setConfiguration(config);
+        ftmsService_.setMaxSupportedSpeedKmh(config.maxAchievableSpeedKmh);
         portENTER_CRITICAL(&speedLearningMux_);
         speedLearningTracker_.setActiveSpeedConfig(config);
         portEXIT_CRITICAL(&speedLearningMux_);

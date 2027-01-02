@@ -62,7 +62,7 @@ struct CompositeTestRig {
         orchestrator.begin(deps, OrchestratorExecutionMode::ExternalStep);
 
         VirtualTreadmillConfig vtCfg;
-        vtCfg.accelerationKmhPerSec = 4.0f; // brisk acceleration for fast test convergence
+        vtCfg.accelerationKmhPerSec = 1.5f; // realistic acceleration (avoids SpeedSensor half-period lockout)
         vtCfg.normalDecelerationKmhPerSec = 4.0f; // brisk deceleration for fast test convergence
         vtCfg.startingCountdownMs = 0; // fast start for existing convergence tests
         composite = std::unique_ptr<TreadmillSimulatorComposite>(
@@ -125,9 +125,9 @@ void test_closed_loop_quickstart_and_speed_ramp() {
     // 1. Stage QuickStart
     TEST_ASSERT_TRUE(rig.composite->stageQuickStart(100));
 
-    // Run for 150 ticks (3.0 seconds)
+    // Run for 250 ticks (5.0 seconds) so SpeedSensor completes 3-interval qualification at 1.0 km/h (~3.34 s/3 pulses)
     ApplicationSnapshot snap{};
-    for (uint64_t i = 1; i <= 150; ++i) {
+    for (uint64_t i = 1; i <= 250; ++i) {
         snap = rig.step(i, 20);
     }
 
@@ -136,10 +136,10 @@ void test_closed_loop_quickstart_and_speed_ramp() {
     TEST_ASSERT_TRUE(snap.speed.measurementValid);
 
     // 2. Stage Speed to 10.0 km/h
-    TEST_ASSERT_TRUE(rig.composite->stageSpeedTarget(10.0f, 3100));
+    TEST_ASSERT_TRUE(rig.composite->stageSpeedTarget(10.0f, 5100));
 
-    // Run for another 150 ticks (3.0 seconds, accel = 4.0 km/h/s reaches 10 km/h in 2.25s)
-    for (uint64_t i = 151; i <= 300; ++i) {
+    // Run for another 350 ticks (7.0 seconds at realistic 1.5 km/h/s accel reaches 10 km/h in 6.0s)
+    for (uint64_t i = 251; i <= 600; ++i) {
         snap = rig.step(i, 20);
     }
 
@@ -197,8 +197,8 @@ void test_side_rails_freeze_and_resume() {
 
     float distAtRailsCandidate = static_cast<float>(snap.runner.validatedDistanceKm);
 
-    // Step another 90 ticks (1800ms > 2500ms timeout) to enter SideRails
-    for (uint64_t i = 191; i <= 280; ++i) {
+    // Step another 150 ticks (3000ms; total 3800ms > 3500ms sideRailTimeoutMs) to enter SideRails
+    for (uint64_t i = 191; i <= 340; ++i) {
         snap = rig.step(i, 20);
     }
     TEST_ASSERT_EQUAL(RunnerPresence::SideRails, snap.runner.presence);
@@ -209,7 +209,7 @@ void test_side_rails_freeze_and_resume() {
     rig.composite->stageRunner(VirtualRunnerMode::RunningOnBelt, 180);
 
     // Run for 80 ticks (1.6s, covers 3 qualified resume steps)
-    for (uint64_t i = 281; i <= 360; ++i) {
+    for (uint64_t i = 341; i <= 420; ++i) {
         snap = rig.step(i, 20);
     }
     TEST_ASSERT_EQUAL(RunnerPresence::Active, snap.runner.presence);
@@ -254,7 +254,7 @@ void test_workout_session_coordination_and_stop() {
     rig.composite->stageQuickStart(1020);
 
     ApplicationSnapshot snap{};
-    for (uint64_t i = 1; i <= 150; ++i) {
+    for (uint64_t i = 1; i <= 250; ++i) {
         snap = rig.step(i, 20);
         coordinator.tick(session, dispatcher, *rig.composite, snap, 1000 + static_cast<uint32_t>(i * 20));
     }
@@ -264,9 +264,9 @@ void test_workout_session_coordination_and_stop() {
     TEST_ASSERT_TRUE(sessSnap.activeRunningTimeMs > 0);
 
     // Stage physical Stop
-    rig.composite->stageStop(4020);
+    rig.composite->stageStop(6020);
 
-    for (uint64_t i = 151; i <= 350; ++i) {
+    for (uint64_t i = 251; i <= 450; ++i) {
         snap = rig.step(i, 20);
         coordinator.tick(session, dispatcher, *rig.composite, snap, 1000 + static_cast<uint32_t>(i * 20));
     }
@@ -311,7 +311,7 @@ void test_t610_csafe_physically_verified_state_sequence() {
     orchestrator.begin(deps, OrchestratorExecutionMode::ExternalStep);
 
     VirtualTreadmillConfig vtCfg;
-    vtCfg.accelerationKmhPerSec = 4.0f;
+    vtCfg.accelerationKmhPerSec = 1.5f;
     vtCfg.normalDecelerationKmhPerSec = 4.0f;
     vtCfg.startingCountdownMs = 3000; // Physical T610 3-2-1 audible countdown
     auto composite = std::unique_ptr<TreadmillSimulatorComposite>(
@@ -352,82 +352,82 @@ void test_t610_csafe_physically_verified_state_sequence() {
     TEST_ASSERT_EQUAL(CsafeMachineState::Starting, snap.csafe.qualifiedState);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, snap.speed.speedKmh);
 
-    // After 3000ms countdown expires (tick 160 = 3.2s from start): belt transitions to InUse and starts moving
-    for (uint64_t i = 101; i <= 165; ++i) {
+    // After 3000ms countdown expires (tick 151): allow ~6.0s (to tick 450) for 3-interval SpeedSensor qual at 1.0 km/h
+    for (uint64_t i = 101; i <= 450; ++i) {
         snap = stepRig(i, 20);
     }
     TEST_ASSERT_EQUAL(CsafeMachineState::InUse, snap.csafe.qualifiedState);
     TEST_ASSERT_EQUAL_UINT8(0x85, snap.csafe.rawStateByte);
     TEST_ASSERT_TRUE(snap.speed.speedKmh > 0.5f);
 
-    // Stage speed to 10.0 km/h and wait until reached
-    composite->stageSpeedTarget(10.0f, 3300);
-    for (uint64_t i = 166; i <= 300; ++i) {
+    // Stage speed to 10.0 km/h and wait until reached (1.5 km/h/s needs ~6.0 s)
+    composite->stageSpeedTarget(10.0f, 9000);
+    for (uint64_t i = 451; i <= 800; ++i) {
         snap = stepRig(i, 20);
     }
     TEST_ASSERT_EQUAL(CsafeMachineState::InUse, snap.csafe.qualifiedState);
     TEST_ASSERT_FLOAT_WITHIN(0.2f, 10.0f, snap.speed.speedKmh);
 
     // 3. First Stop press while running: InUse -> Paused (0x04)
-    composite->stageStop(6000);
-    snap = stepRig(301, 20);
+    composite->stageStop(16000);
+    snap = stepRig(801, 20);
     TEST_ASSERT_EQUAL(CsafeMachineState::Paused, snap.csafe.qualifiedState);
     TEST_ASSERT_EQUAL_UINT8(0x04, snap.csafe.rawStateByte);
 
-    // Belt decelerates to 0.0 km/h, state stays Paused
-    for (uint64_t i = 302; i <= 450; ++i) {
+    // Belt decelerates to 0.0 km/h and SpeedSensor times out (> 2.0 s pulseTimeoutMs), state stays Paused
+    for (uint64_t i = 802; i <= 1050; ++i) {
         snap = stepRig(i, 20);
     }
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, snap.speed.speedKmh);
     TEST_ASSERT_EQUAL(CsafeMachineState::Paused, snap.csafe.qualifiedState);
 
     // 4. Resume from Paused (QuickStart): Paused -> Starting -> InUse
-    composite->stageQuickStart(9000);
-    snap = stepRig(451, 20);
+    composite->stageQuickStart(21000);
+    snap = stepRig(1051, 20);
     TEST_ASSERT_EQUAL(CsafeMachineState::Starting, snap.csafe.qualifiedState);
     TEST_ASSERT_EQUAL_UINT8(0x08, snap.csafe.rawStateByte);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, snap.speed.speedKmh);
 
-    // Countdown expires after 3.0s, accelerates back to 10.0 km/h
-    for (uint64_t i = 452; i <= 610; ++i) {
+    // Countdown expires after 3.0s, accelerates back to 10.0 km/h (1.5 km/h/s needs ~6.7 s)
+    for (uint64_t i = 1052; i <= 1210; ++i) {
         snap = stepRig(i, 20);
     }
     TEST_ASSERT_EQUAL(CsafeMachineState::InUse, snap.csafe.qualifiedState);
     TEST_ASSERT_EQUAL_UINT8(0x85, snap.csafe.rawStateByte);
-    for (uint64_t i = 611; i <= 750; ++i) {
+    for (uint64_t i = 1211; i <= 1560; ++i) {
         snap = stepRig(i, 20);
     }
     TEST_ASSERT_FLOAT_WITHIN(0.2f, 10.0f, snap.speed.speedKmh);
 
     // 5. 1st Stop press: enters Paused (0x04)
-    composite->stageStop(15000);
-    snap = stepRig(751, 20);
+    composite->stageStop(31200);
+    snap = stepRig(1561, 20);
     TEST_ASSERT_EQUAL(CsafeMachineState::Paused, snap.csafe.qualifiedState);
     TEST_ASSERT_EQUAL_UINT8(0x04, snap.csafe.rawStateByte);
 
     // 6. 2nd Stop press while Paused: Paused -> Ready (0x01), targets reset
-    composite->stageStop(15020);
-    snap = stepRig(752, 20);
+    composite->stageStop(31220);
+    snap = stepRig(1562, 20);
     TEST_ASSERT_EQUAL(CsafeMachineState::Ready, snap.csafe.qualifiedState);
     TEST_ASSERT_EQUAL_UINT8(0x01, snap.csafe.rawStateByte);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, composite->getVirtualTreadmill().getTargetSpeedKmh());
 
     // 7. 3rd Stop press while Ready: Ready -> Ready (no state change)
-    composite->stageStop(15040);
-    snap = stepRig(753, 20);
+    composite->stageStop(31240);
+    snap = stepRig(1563, 20);
     TEST_ASSERT_EQUAL(CsafeMachineState::Ready, snap.csafe.qualifiedState);
     TEST_ASSERT_EQUAL_UINT8(0x01, snap.csafe.rawStateByte);
 
     // 8. Emergency Stop: UART timeout
-    composite->stageEmergencyStop(15060);
-    snap = stepRig(754, 20);
+    composite->stageEmergencyStop(true, 31260);
+    snap = stepRig(1564, 20);
     TEST_ASSERT_EQUAL(CsafeLinkStatus::TimedOut, snap.csafe.linkStatus);
     TEST_ASSERT_FALSE(snap.csafe.online);
     TEST_ASSERT_FALSE(snap.csafe.machineStateFresh);
 
     // Clear E-stop via QuickStart
-    composite->stageQuickStart(16000);
-    snap = stepRig(755, 20);
+    composite->stageQuickStart(32000);
+    snap = stepRig(1565, 20);
     TEST_ASSERT_TRUE(snap.csafe.online);
     TEST_ASSERT_TRUE(snap.csafe.machineStateFresh);
     TEST_ASSERT_EQUAL(CsafeLinkStatus::Online, snap.csafe.linkStatus);

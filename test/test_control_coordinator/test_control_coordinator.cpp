@@ -4,6 +4,7 @@
 #endif
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include "WorkoutSession.h"
 #include "WorkoutExpander.h"
 #include "WorkoutDispatcher.h"
@@ -94,9 +95,18 @@ static ExpandedWorkout createCoordinatorTestWorkout() {
 
 static ApplicationSnapshot makeAppSnapshot(float speedKmh, double distanceKm) {
     ApplicationSnapshot snap{};
+    snap.speed.initialized = true;
     snap.speed.speedKmh = speedKmh;
+    snap.speed.measurementValid = true;
+    snap.speed.signalPresent = (speedKmh > 0.01f);
+    snap.speed.status = (speedKmh > 0.01f) ? SpeedSensorStatus::Measuring : SpeedSensorStatus::Ready;
     snap.runner.validatedDistanceKm = distanceKm;
     snap.runner.speedCreditEnabled = true;
+    snap.csafe.initialized = true;
+    snap.csafe.online = true;
+    snap.csafe.machineStateFresh = true;
+    snap.csafe.reportedState = CsafeMachineState::InUse;
+    snap.csafe.qualifiedState = CsafeMachineState::InUse;
     return snap;
 }
 
@@ -128,10 +138,10 @@ void test_adapter_forwarding() {
 
 // 2. Full Loop Coordination: Snapshot -> Session -> Coordinator -> Dispatcher -> Sink
 void test_full_loop_coordination() {
-    WorkoutSession session;
-    session.begin();
-    ExpandedWorkout ew = createCoordinatorTestWorkout();
-    session.armWorkout(&ew, 1000);
+    std::unique_ptr<WorkoutSession> session(new WorkoutSession());
+    session->begin();
+    std::unique_ptr<ExpandedWorkout> ew(new ExpandedWorkout(createCoordinatorTestWorkout()));
+    session->armWorkout(ew.get(), 1000);
 
     TreadmillSimulator sim;
     sim.begin(1000);
@@ -141,12 +151,15 @@ void test_full_loop_coordination() {
 
     ControlCoordinator coordinator;
 
+    // Prime CSAFE InUse with stationary belt so T610 coasting countdown guard does not latch
+    session->update(makeAppSnapshot(0.0f, 0.0), 980);
+
     // Tick 1: Belt moving snapshot triggers transition to Running and step 0 emission
     ApplicationSnapshot snap = makeAppSnapshot(1.0f, 0.0);
-    coordinator.tick(session, dispatcher, sim, snap, 1000);
+    coordinator.tick(*session, dispatcher, sim, snap, 1000);
 
     // Session is Running
-    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
+    TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session->getSnapshot().state);
 
     // Incline delivered first to simulator
     TEST_ASSERT_EQUAL_FLOAT(2.0f, sim.getTargetInclinePct());
@@ -160,7 +173,7 @@ void test_full_loop_coordination() {
     // Intermediate ticks while simulator is busy
     for (uint32_t t = 1100; t <= 1400; t += 100) {
         sim.update(t);
-        coordinator.tick(session, dispatcher, sim, sim.getSnapshot(), t);
+        coordinator.tick(*session, dispatcher, sim, sim.getSnapshot(), t);
         TEST_ASSERT_TRUE(dispatcher.getStagedTargets().pendingSpeed);
         TEST_ASSERT_EQUAL_FLOAT(0.0f, sim.getTargetSpeedKmh());
     }
@@ -170,7 +183,7 @@ void test_full_loop_coordination() {
     TEST_ASSERT_FALSE(sim.isBusy());
 
     // Coordinator tick at 1500 ms delivers speed target
-    coordinator.tick(session, dispatcher, sim, sim.getSnapshot(), 1500);
+    coordinator.tick(*session, dispatcher, sim, sim.getSnapshot(), 1500);
     TEST_ASSERT_FALSE(dispatcher.getStagedTargets().pendingSpeed);
     TEST_ASSERT_FALSE(dispatcher.hasPendingTargets());
     TEST_ASSERT_EQUAL_FLOAT(10.0f, sim.getTargetSpeedKmh());
@@ -179,10 +192,10 @@ void test_full_loop_coordination() {
 
 // 3. Preemption through Coordinator: Field-wise overwrite without losing unasserted fields
 void test_preemption_through_coordinator() {
-    WorkoutSession session;
-    session.begin();
-    ExpandedWorkout ew = createCoordinatorTestWorkout();
-    session.armWorkout(&ew, 1000);
+    std::unique_ptr<WorkoutSession> session(new WorkoutSession());
+    session->begin();
+    std::unique_ptr<ExpandedWorkout> ew(new ExpandedWorkout(createCoordinatorTestWorkout()));
+    session->armWorkout(ew.get(), 1000);
 
     MockTargetSink mock;
     mock.busy = true; // Block deliveries
@@ -192,18 +205,21 @@ void test_preemption_through_coordinator() {
 
     ControlCoordinator coordinator;
 
+    // Prime CSAFE InUse with stationary belt so coasting guard does not latch
+    session->update(makeAppSnapshot(0.0f, 0.0), 980);
+
     // Stage initial targets from Step 0 (speed 10.0, incline 2)
-    coordinator.tick(session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1000);
+    coordinator.tick(*session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1000);
     TEST_ASSERT_EQUAL_FLOAT(10.0f, dispatcher.getStagedTargets().speedKmh);
     TEST_ASSERT_EQUAL_FLOAT(2.0f, dispatcher.getStagedTargets().inclinePct);
     TEST_ASSERT_TRUE(dispatcher.getStagedTargets().pendingSpeed);
     TEST_ASSERT_TRUE(dispatcher.getStagedTargets().pendingIncline);
 
     // Advance to Step 1 (speed 14.0, incline 4)
-    session.advanceToNextStep(1100);
+    session->advanceToNextStep(1100);
 
     // Coordinator tick with mock still busy
-    coordinator.tick(session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1100);
+    coordinator.tick(*session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1100);
 
     // Both fields overwritten with newest intent
     TEST_ASSERT_EQUAL_FLOAT(14.0f, dispatcher.getStagedTargets().speedKmh);
@@ -212,8 +228,8 @@ void test_preemption_through_coordinator() {
     TEST_ASSERT_TRUE(dispatcher.getStagedTargets().pendingIncline);
 
     // Partial preemption: unasserted fields are preserved
-    session.reportWorkSpeedAdjustment(16.0f);
-    session.acceptSpeedAdjustmentShift();
+    session->reportWorkSpeedAdjustment(16.0f);
+    session->acceptSpeedAdjustmentShift();
 
     // Verify un-overwritten incline remains intact
     TEST_ASSERT_EQUAL_FLOAT(4.0f, dispatcher.getStagedTargets().inclinePct);
@@ -222,10 +238,10 @@ void test_preemption_through_coordinator() {
 
 // 4. Error / Reject Retention: Targets retained upon sink rejection
 void test_error_reject_retention() {
-    WorkoutSession session;
-    session.begin();
-    ExpandedWorkout ew = createCoordinatorTestWorkout();
-    session.armWorkout(&ew, 1000);
+    std::unique_ptr<WorkoutSession> session(new WorkoutSession());
+    session->begin();
+    std::unique_ptr<ExpandedWorkout> ew(new ExpandedWorkout(createCoordinatorTestWorkout()));
+    session->armWorkout(ew.get(), 1000);
 
     MockTargetSink mock;
     mock.failIncline = true; // Incline rejected
@@ -235,8 +251,11 @@ void test_error_reject_retention() {
 
     ControlCoordinator coordinator;
 
+    // Prime CSAFE InUse with stationary belt so coasting guard does not latch
+    session->update(makeAppSnapshot(0.0f, 0.0), 980);
+
     // Tick: incline fails
-    coordinator.tick(session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1000);
+    coordinator.tick(*session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1000);
     TEST_ASSERT_TRUE(dispatcher.getStagedTargets().pendingIncline);
     TEST_ASSERT_TRUE(dispatcher.getStagedTargets().pendingSpeed);
     TEST_ASSERT_EQUAL_UINT32(0, mock.inclineSubmitCount);
@@ -244,7 +263,7 @@ void test_error_reject_retention() {
 
     // Repeated ticks retain both targets
     for (uint32_t t = 1020; t <= 1060; t += 20) {
-        coordinator.tick(session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), t);
+        coordinator.tick(*session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), t);
     }
     TEST_ASSERT_TRUE(dispatcher.getStagedTargets().pendingIncline);
     TEST_ASSERT_TRUE(dispatcher.getStagedTargets().pendingSpeed);
@@ -254,19 +273,19 @@ void test_error_reject_retention() {
     mock.failSpeed = true;
 
     // Tick 1: Incline delivered
-    coordinator.tick(session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1080);
+    coordinator.tick(*session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1080);
     TEST_ASSERT_EQUAL_UINT32(1, mock.inclineSubmitCount);
     TEST_ASSERT_FALSE(dispatcher.getStagedTargets().pendingIncline);
     TEST_ASSERT_TRUE(dispatcher.getStagedTargets().pendingSpeed);
 
     // Tick 2: Speed rejected, retained
-    coordinator.tick(session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1100);
+    coordinator.tick(*session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1100);
     TEST_ASSERT_EQUAL_UINT32(0, mock.speedSubmitCount);
     TEST_ASSERT_TRUE(dispatcher.getStagedTargets().pendingSpeed);
 
     // Speed failure resolved
     mock.failSpeed = false;
-    coordinator.tick(session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1120);
+    coordinator.tick(*session, dispatcher, mock, makeAppSnapshot(1.0f, 0.0), 1120);
     TEST_ASSERT_EQUAL_UINT32(1, mock.speedSubmitCount);
     TEST_ASSERT_FALSE(dispatcher.hasPendingTargets());
 }

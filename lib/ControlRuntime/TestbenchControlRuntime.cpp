@@ -409,6 +409,7 @@ bool TestbenchControlRuntime::begin(const WorkoutSessionConfig& sessionConfig, c
             strncpy(localBleCfg.advertisedDeviceName, "KICKR RUN", sizeof(localBleCfg.advertisedDeviceName) - 1);
             localBleCfg.advertisedDeviceName[sizeof(localBleCfg.advertisedDeviceName) - 1] = '\0';
         }
+        ftmsService_.setMaxSupportedSpeedKmh(spdCfg.maxAchievableSpeedKmh);
         bleManager_.attachServices(&rscService_, &ftmsService_, &heartRateService_);
         bleOk = bleManager_.begin(localBleCfg);
         hrOk = heartRateClient_.begin(localBleCfg, &bleManager_);
@@ -984,7 +985,18 @@ void TestbenchControlRuntime::runTaskLoop() {
 
             // 5. Tick domain session & target dispatcher (blocked while OTA is active)
             if (!OtaManager::instance().isOtaInProgress()) {
-                coordinator_.tick(session_, dispatcher_, targetSink_, snapshot, nowMs);
+                const float simTargetSpd = composite_.getVirtualTreadmill().getTargetSpeedKmh();
+                const bool knownSpeedTrusted = (simTargetSpd >= 0.5f) &&
+                                               snapshot.csafe.qualifiedState == CsafeMachineState::InUse;
+                coordinator_.tick(
+                    session_,
+                    dispatcher_,
+                    targetSink_,
+                    snapshot,
+                    nowMs,
+                    knownSpeedTrusted,
+                    simTargetSpd
+                );
             }
         } else {
             lostAuthorityCount_++;
@@ -1271,8 +1283,13 @@ void TestbenchControlRuntime::processQueuedCommands(uint32_t nowMs) {
                 break;
             case ControlCommandType::StartRampCalibrationTest:
                 if (session_.isActive()) {
-                    Serial.println("[TestbenchControlRuntime] Cannot start ramp test: session already active");
-                    break;
+                    const WorkoutSessionSnapshot sSnap = session_.getSnapshot();
+                    if (!sSnap.hasActiveUser && sSnap.workoutId == WorkoutSession::kFreeRunWorkoutId) {
+                        session_.abortSession(cmdNowMs);
+                    } else {
+                        Serial.println("[TestbenchControlRuntime] Cannot start ramp test: session already active");
+                        break;
+                    }
                 }
                 if (rampTestTracker_.active()) {
                     Serial.println("[TestbenchControlRuntime] Cannot start ramp test: ramp test already active");

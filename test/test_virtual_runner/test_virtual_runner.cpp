@@ -83,6 +83,7 @@ struct RunnerTestRig {
         imu->begin(ImuObservationMode::SoftwareObservation);
         dynamics->begin();
         adapter = std::unique_ptr<VirtualRunnerAdapter>(new VirtualRunnerAdapter(*imu));
+        adapter->setImpactMagnitudeG(0.35f);
 
         speedState.initialized = true;
         speedState.measurementValid = true;
@@ -94,6 +95,7 @@ struct RunnerTestRig {
         csafeState.online = true;
         csafeState.machineStateFresh = true;
         csafeState.reportedState = CsafeMachineState::InUse;
+        csafeState.qualifiedState = CsafeMachineState::InUse;
     }
 
     void setSpeed(float kmh) {
@@ -184,8 +186,8 @@ void test_transition_to_side_rails() {
     TEST_ASSERT_FALSE(state.distanceAccumulationEnabled);
     float distAtRailsCandidate = static_cast<float>(state.validatedDistanceKm);
 
-    // Run for another 90 ticks (1800 ms; total step age > 2500 ms)
-    for (uint64_t i = 1; i <= 90; ++i) {
+    // Run for another 150 ticks (3000 ms; total step age > 3500 ms sideRailTimeoutMs)
+    for (uint64_t i = 1; i <= 150; ++i) {
         tick++;
         state = rig.step(tick, tick * 20000ULL, 20000);
     }
@@ -209,9 +211,9 @@ void test_side_rails_to_belt_resume() {
         state = rig.step(tick, tick * 20000ULL, 20000);
     }
 
-    // Move to side rails for 3.0 seconds
+    // Move to side rails for 4.0 seconds (> 3500 ms sideRailTimeoutMs)
     rig.adapter->setMode(VirtualRunnerMode::OnSideRails);
-    for (uint64_t i = 1; i <= 150; ++i) {
+    for (uint64_t i = 1; i <= 200; ++i) {
         tick++;
         state = rig.step(tick, tick * 20000ULL, 20000);
     }
@@ -362,6 +364,7 @@ void test_orchestrator_snapshot_integration() {
     VirtualRunnerAdapter runnerAdapter(imu);
     runnerAdapter.setMode(VirtualRunnerMode::RunningOnBelt);
     runnerAdapter.setCadenceSpm(180);
+    runnerAdapter.setImpactMagnitudeG(0.35f);
 
     for (uint64_t i = 1; i <= 150; ++i) {
         SimulationTick tick(i, i * 20000ULL, 20000);
@@ -404,6 +407,7 @@ void test_workout_interval_workflow() {
         ApplicationSnapshot snap{};
         snap.speed = rig.speedState;
         snap.runner = rState;
+        snap.csafe = rig.csafeState;
         session.update(snap, static_cast<uint32_t>(1000 + tick * 20));
     }
 
@@ -424,6 +428,7 @@ void test_workout_interval_workflow() {
         ApplicationSnapshot snap{};
         snap.speed = rig.speedState;
         snap.runner = rState;
+        snap.csafe = rig.csafeState;
         session.update(snap, static_cast<uint32_t>(1000 + tick * 20));
     }
 
@@ -439,6 +444,7 @@ void test_workout_interval_workflow() {
         ApplicationSnapshot snap{};
         snap.speed = rig.speedState;
         snap.runner = rState;
+        snap.csafe = rig.csafeState;
         session.update(snap, static_cast<uint32_t>(1000 + tick * 20));
     }
 

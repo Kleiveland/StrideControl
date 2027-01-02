@@ -23,6 +23,14 @@ def verify_ota_binary(source, target, env):
     if pio_env not in ENV_TARGETS:
         return
 
+    # Skip OTA descriptor check for PlatformIO unit test binaries (pio test), which do not link OtaManager.
+    cppdefs = env.get("CPPDEFINES", [])
+    if env.get("PIOTEST_RUNNING_NAME") or os.environ.get("PIOTEST_RUNNING_NAME") or any(
+        (d == "UNIT_TEST" or (isinstance(d, (list, tuple)) and len(d) > 0 and d[0] == "UNIT_TEST"))
+        for d in cppdefs
+    ):
+        return
+
     expected_target, max_part_size = ENV_TARGETS[pio_env]
     bin_path = str(target[0])
     if not os.path.isfile(bin_path):
