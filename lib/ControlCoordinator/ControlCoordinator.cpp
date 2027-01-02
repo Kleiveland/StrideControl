@@ -8,7 +8,9 @@ void ControlCoordinator::tick(
     WorkoutDispatcher& dispatcher,
     IWorkoutTargetSink& sink,
     const ApplicationSnapshot& snapshot,
-    uint32_t nowMs
+    uint32_t nowMs,
+    bool knownSpeedTrusted,
+    float knownSpeedKmh
 ) {
     // Track whether the physical treadmill was left in PAUSED (0x06) before starting IN_USE.
     // On T610, starting from READY emits STARTING (0x08) and natively starts at 1.0 km/h, 0.0%.
@@ -75,7 +77,15 @@ void ControlCoordinator::tick(
     }
 
     // 3. Ingest domain command intent and dispatch/reconcile with target sink
-    dispatcher.update(session, sink, nowMs);
+    dispatcher.update(
+        session,
+        sink,
+        nowMs,
+        knownSpeedTrusted,
+        knownSpeedKmh,
+        snapshot.speed.measurementValid,
+        snapshot.speed.speedKmh
+    );
 }
 
 const char* ControlCoordinator::version() {

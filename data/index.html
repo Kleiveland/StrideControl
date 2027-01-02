@@ -3001,7 +3001,6 @@ function histExportFit() {
     while (srcIdx + 1 < srcPts.length && srcPts[srcIdx + 1].t <= t) srcIdx++;
     let v = curLap.v,
       hr = 0,
-      d = lastDist,
       inc = curLap.inc,
       cad = 0;
     if (srcPts.length) {
@@ -3010,51 +3009,87 @@ function histExportFit() {
       if (b && b.t > a.t && t >= a.t && t <= b.t) {
         const f = (t - a.t) / (b.t - a.t);
         const sameLap = b.t < curLap.t1 || curLap === laps[laps.length - 1];
-        v = sameLap ? a.v + (b.v - a.v) * f : a.v;
+        if (!sameLap) {
+          v = a.v;
+        } else if (a.v < 0.5 || b.v < 0.5) {
+          // Step function across standstill/pause boundaries (no artificial 18s ramp)
+          v = f < 0.5 ? a.v : b.v;
+        } else {
+          v = a.v + (b.v - a.v) * f;
+        }
         hr = a.hr > 0 && b.hr > 0 ? Math.round(a.hr + (b.hr - a.hr) * f) : (a.hr || b.hr);
-        d = a.d + (b.d - a.d) * f;
         inc = sameLap
           ? (a.inc != null && b.inc != null ? a.inc + (b.inc - a.inc) * f : curLap.inc)
           : (a.inc != null ? a.inc : curLap.inc);
         cad = sameLap
-          ? (a.cad > 0 && b.cad > 0 ? Math.round(a.cad + (b.cad - a.cad) * f) : (a.cad || b.cad))
+          ? (a.cad > 0 && b.cad > 0 ? Math.round(a.cad + (b.cad - a.cad) * f) : (f < 0.5 ? a.cad : b.cad))
           : a.cad;
       } else if (t < a.t) {
-        v = a.v || curLap.v;
+        // Startup before first sample: never accumulate cadence or distance while stationary
+        v = a.v >= 0.5 ? a.v : 0;
         hr = a.hr;
-        d = a.t > 0 ? (a.d * t) / a.t : a.d;
         inc = a.inc != null ? a.inc : curLap.inc;
-        cad = a.cad;
+        cad = v >= 0.5 ? a.cad : 0;
       } else {
         // Past last stored sample (e.g. final seconds of cooldown): continue smoothly at lap/last speed
-        const dtExtra = t - a.t;
         v = curLap.v > 0 ? curLap.v : a.v;
         hr = a.hr;
-        d = a.d + (v / 3.6) * dtExtra;
         inc = a.inc != null ? a.inc : curLap.inc;
-        cad = a.cad;
+        cad = v >= 0.5 ? a.cad : 0;
       }
-    } else if (t > 0) {
-      d = lastDist + v / 3.6;
     }
-    if (d < lastDist) d = lastDist;
+    // Enforce strict standstill/pause invariant: no speed, cadence, step length, or phantom distance when off belt
+    if (v < 0.5) {
+      v = 0;
+      cad = 0;
+    }
+    const d = t === 0 ? 0 : lastDist + v / 3.6;
     lastDist = d;
-    const mps = v / 3.6;
-    const spm = cad > 0 ? cad * 2 : 0;
-    const stepLenMm10 = mps > 0.1 && spm > 0 ? Math.min(65534, Math.round(((mps * 60) / spm) * 10000)) : 0xFFFF;
-    const grade100 = Number.isFinite(inc) ? Math.max(-32768, Math.min(32766, Math.round(inc * 100))) : 0x7FFF;
-    records.push({ t, v, hr, d, inc, cad, alt: 0, stepLenMm10, grade100 });
+    records.push({ t, v, hr, d, inc, cad, alt: 0, stepLenMm10: 0xFFFF, grade100: 0x7FFF });
   }
 
-  // Scale final distance gently to summary.km if summary.km is valid & close, otherwise keep record distance
+  // Clean standing rest laps (e.g., < 15 m or recorded rest lap with runner off belt):
+  // zero out phantom speed/cadence/distance inside standing pauses and keep distance frozen.
+  for (let li = 0; li < laps.length; li++) {
+    const l = laps[li];
+    if (l.k !== 'r') continue;
+    const isStandingRest = (l.distM != null && l.distM < 15) || l.v < 0.5;
+    if (!isStandingRest) continue;
+    for (let i = 0; i < records.length; i++) {
+      const r = records[i];
+      if (r.t >= l.t0 && r.t < l.t1) {
+        r.v = 0;
+        r.cad = 0;
+      }
+    }
+  }
+  // Re-integrate distance strictly from v so Δdistance === enhanced_speed * Δt everywhere
+  let cumD = 0;
+  for (let i = 0; i < records.length; i++) {
+    if (i > 0) cumD += records[i].v / 3.6;
+    records[i].d = cumD;
+  }
+
+  // Scale final distance (and active speed proportionally) gently to summary.km if valid & within 15%
   const recMaxD = records.length ? records[records.length - 1].d : 0;
   if (s.km > 0 && recMaxD > 0) {
     const targetD = Number(s.km) * 1000;
     if (Math.abs(targetD - recMaxD) / Math.max(1, targetD) <= 0.15) {
       const ds = targetD / recMaxD;
-      records.forEach((r) => { r.d *= ds; });
+      records.forEach((r) => {
+        r.d *= ds;
+        if (r.v > 0) r.v *= ds;
+      });
     }
   }
+
+  // Compute step length & grade after final speed normalization
+  records.forEach((r) => {
+    const mps = r.v / 3.6;
+    const spm = r.cad > 0 ? r.cad * 2 : 0;
+    r.stepLenMm10 = mps > 0.1 && spm > 0 ? Math.min(65534, Math.round(((mps * 60) / spm) * 10000)) : 0xFFFF;
+    r.grade100 = Number.isFinite(r.inc) ? Math.max(-32768, Math.min(32766, Math.round(r.inc * 100))) : 0x7FFF;
+  });
 
   // Cumulative altitude normalized to summary.climbM
   let rawElev = 0;
@@ -3168,15 +3203,16 @@ function histExportFit() {
   };
 
   // Field definitions (official Garmin FIT SDK message & field numbers)
-  const F_FILE_ID = [[0, 1, T_ENUM], [1, 2, T_U16], [2, 2, T_U16], [4, 4, T_U32], [8, 20, T_STR]];
-  const F_DEV_INFO = [[253, 4, T_U32], [0, 1, T_U8], [2, 2, T_U16], [4, 2, T_U16], [27, 20, T_STR]];
+  const F_FILE_ID = [[0, 1, T_ENUM], [1, 2, T_U16], [2, 2, T_U16], [3, 4, T_U32], [4, 4, T_U32], [8, 20, T_STR]];
+  const F_DEV_INFO = [[253, 4, T_U32], [0, 1, T_U8], [1, 1, T_U8], [2, 2, T_U16], [4, 2, T_U16], [27, 20, T_STR]];
   const F_WORKOUT = [[8, 32, T_STR]];
   const F_EVENT = [[253, 4, T_U32], [0, 1, T_ENUM], [1, 1, T_ENUM], [4, 1, T_U8]];
-  const F_RECORD = [[253, 4, T_U32], [5, 4, T_U32], [73, 4, T_U32], [78, 4, T_U32], [9, 2, T_S16], [85, 2, T_U16], [3, 1, T_U8], [4, 1, T_U8]];
+  const F_RECORD = [[253, 4, T_U32], [5, 4, T_U32], [6, 2, T_U16], [73, 4, T_U32], [78, 4, T_U32], [9, 2, T_S16], [85, 2, T_U16], [3, 1, T_U8], [4, 1, T_U8]];
   const F_LAP = [
     [254, 2, T_U16], // message_index
     [253, 4, T_U32], [2, 4, T_U32], [7, 4, T_U32], [8, 4, T_U32], [9, 4, T_U32],
     [21, 2, T_U16],  // total_ascent
+    [13, 2, T_U16], [14, 2, T_U16], // legacy avg_speed, max_speed
     [110, 4, T_U32], [111, 4, T_U32], [120, 2, T_U16],
     [45, 2, T_S16], [48, 2, T_S16], // avg_grade, max_pos_grade
     [15, 1, T_U8], [16, 1, T_U8], [17, 1, T_U8], [18, 1, T_U8], // avg/max HR, avg/max cadence
@@ -3185,24 +3221,27 @@ function histExportFit() {
   const F_SESSION = [
     [253, 4, T_U32], [2, 4, T_U32], [5, 1, T_ENUM], [6, 1, T_ENUM],
     [7, 4, T_U32], [8, 4, T_U32], [9, 4, T_U32], [22, 2, T_U16],
+    [14, 2, T_U16], [15, 2, T_U16], // legacy avg_speed, max_speed
     [124, 4, T_U32], [125, 4, T_U32], [134, 2, T_U16],
     [52, 2, T_S16], [55, 2, T_S16], // avg_grade, max_pos_grade
     [16, 1, T_U8], [17, 1, T_U8], [64, 1, T_U8], // avg/max/min HR
     [18, 1, T_U8], [19, 1, T_U8], // avg/max cadence
     [25, 2, T_U16], [26, 2, T_U16], [0, 1, T_ENUM], [1, 1, T_ENUM], [28, 1, T_ENUM],
   ];
-  const F_ACTIVITY = [[253, 4, T_U32], [0, 4, T_U32], [1, 2, T_U16], [2, 1, T_ENUM], [3, 1, T_ENUM], [4, 1, T_ENUM]];
+  const F_ACTIVITY = [[253, 4, T_U32], [0, 4, T_U32], [1, 2, T_U16], [2, 1, T_ENUM], [3, 1, T_ENUM], [4, 1, T_ENUM], [5, 4, T_U32]];
 
-  // 1. file_id (msg 0)
+  const clampU16Speed = (mms) => Math.max(0, Math.min(65534, Math.round(mms)));
+
+  // 1. file_id (msg 0) — fixed non-zero serial_number 0x54363130 ("T610") for dedup/device identity
   writeDef(0, 0, F_FILE_ID);
-  writeData(0, F_FILE_ID, [4, 255, 0, fitStartTs, 'Sportsmaster T610']);
+  writeData(0, F_FILE_ID, [4, 255, 0, 0x54363130, fitStartTs, 'Sportsmaster T610']);
 
-  // 2. device_info (msg 23) — primary device + optional HR strap if name is stored in entry
+  // 2. device_info (msg 23) — primary device + optional HR strap (device_type=120)
   writeDef(1, 23, F_DEV_INFO);
-  writeData(1, F_DEV_INFO, [fitStartTs, 0, 255, 0, 'Sportsmaster T610']);
+  writeData(1, F_DEV_INFO, [fitStartTs, 0, 0, 255, 0, 'Sportsmaster T610']);
   const hrDevName = e.hrName || e.hrDeviceName || '';
   if (hrDevName) {
-    writeData(1, F_DEV_INFO, [fitStartTs, 1, 255, 0, String(hrDevName)]);
+    writeData(1, F_DEV_INFO, [fitStartTs, 1, 120, 255, 0, String(hrDevName)]);
   }
 
   // 3. workout (msg 26) — workout name
@@ -3218,10 +3257,12 @@ function histExportFit() {
   // 5. record (msg 20) — 1 Hz from 0 .. totalSec
   writeDef(3, 20, F_RECORD);
   records.forEach((r) => {
+    const spdMmS = Math.round((r.v / 3.6) * 1000);
     writeData(3, F_RECORD, [
       fitStartTs + r.t,
       Math.round(r.d * 100),
-      Math.round((r.v / 3.6) * 1000),
+      clampU16Speed(spdMmS),
+      spdMmS,
       Math.round((r.alt + 500) * 5),
       r.grade100,
       r.stepLenMm10,
@@ -3253,6 +3294,8 @@ function histExportFit() {
     const ms = Math.round(l.sec * 1000);
     // FIT lap_trigger enum: 1 = time, 2 = distance, 7 = session_end
     const trigger = isLast ? 7 : isDistanceDrag(l) ? 2 : 1;
+    const avgSpdMmS = Math.round(st.avgSpdMs * 1000);
+    const maxSpdMmS = Math.round(st.maxSpdMs * 1000);
     writeData(4, F_LAP, [
       li, // message_index
       fitStartTs + l.t1,
@@ -3261,8 +3304,10 @@ function histExportFit() {
       ms,
       Math.round(st.distM * 100),
       st.ascentM,
-      Math.round(st.avgSpdMs * 1000),
-      Math.round(st.maxSpdMs * 1000),
+      clampU16Speed(avgSpdMmS),
+      clampU16Speed(maxSpdMmS),
+      avgSpdMmS,
+      maxSpdMmS,
       st.avgStepLen,
       st.avgGrade,
       st.maxPosGrade,
@@ -3285,6 +3330,8 @@ function histExportFit() {
   const totalAscent = Math.max(0, Math.min(65534, Math.round(records.length ? records[records.length - 1].alt : 0)));
   const sessStats = sliceStats(records, null, totalSec, totalAscent);
   const totalMs = Math.round(totalSec * 1000);
+  const sessAvgSpdMmS = Math.round(sessStats.avgSpdMs * 1000);
+  const sessMaxSpdMmS = Math.round(sessStats.maxSpdMs * 1000);
   writeDef(5, 18, F_SESSION);
   writeData(5, F_SESSION, [
     fitEndTs,
@@ -3295,8 +3342,10 @@ function histExportFit() {
     totalMs,
     Math.round(sessStats.distM * 100),
     sessStats.ascentM,
-    Math.round(sessStats.avgSpdMs * 1000),
-    Math.round(sessStats.maxSpdMs * 1000),
+    clampU16Speed(sessAvgSpdMmS),
+    clampU16Speed(sessMaxSpdMmS),
+    sessAvgSpdMmS,
+    sessMaxSpdMmS,
     sessStats.avgStepLen,
     sessStats.avgGrade,
     sessStats.maxPosGrade,
@@ -3312,9 +3361,11 @@ function histExportFit() {
     0, // activity_end
   ]);
 
-  // 8. activity (msg 34)
+  // 9. activity (msg 34) — includes local_timestamp (field 5) for correct timezone in Strava / Intervals.icu
+  const tzOffsetSec = -new Date((startUnixSec + totalSec) * 1000).getTimezoneOffset() * 60;
+  const fitLocalEndTs = Math.max(0, fitEndTs + tzOffsetSec);
   writeDef(6, 34, F_ACTIVITY);
-  writeData(6, F_ACTIVITY, [fitEndTs, totalMs, 1, 0, 26, 1]);
+  writeData(6, F_ACTIVITY, [fitEndTs, totalMs, 1, 0, 26, 1, fitLocalEndTs]);
 
   // Assemble full FIT buffer: 14B header + data + 2B CRC-16
   const out = new Uint8Array(14 + dataLen + 2);

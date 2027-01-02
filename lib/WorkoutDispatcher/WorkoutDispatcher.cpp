@@ -1,5 +1,6 @@
 #include "WorkoutDispatcher.h"
 #include <cmath>
+#include "../DiagnosticsLog/DiagnosticsLog.h"
 
 namespace stridecontrol {
 
@@ -231,7 +232,11 @@ void WorkoutDispatcher::validateRetainedTargets(const WorkoutSession& session, u
 void WorkoutDispatcher::update(
     WorkoutSession& session,
     IWorkoutTargetSink& treadmill,
-    uint32_t nowMs
+    uint32_t nowMs,
+    bool knownSpeedTrusted,
+    float knownSpeedKmh,
+    bool measuredSpeedValid,
+    float measuredSpeedKmh
 ) {
     // 1. INGEST NEWEST DOMAIN INTENT FIRST
     const WorkoutCommandIntent intent = session.getPendingCommandIntent();
@@ -300,6 +305,21 @@ void WorkoutDispatcher::update(
 
     // 8. SPEED DELIVERY (Only when pendingIncline is false)
     if (staged_.pendingSpeed) {
+        // Skip redundant WorkoutGenerated speed re-send if belt is already confirmed at this exact
+        // speed and the user has not manually altered it via Speed +/-.
+        if (staged_.speedOrigin == TargetOrigin::WorkoutGenerated &&
+            knownSpeedTrusted &&
+            measuredSpeedValid &&
+            std::isfinite(knownSpeedKmh) &&
+            std::isfinite(measuredSpeedKmh) &&
+            std::fabs(staged_.speedKmh - knownSpeedKmh) < 0.05f &&
+            std::fabs(measuredSpeedKmh - staged_.speedKmh) <= 0.6f) {
+            DiagnosticsLog::instance().addEntryf(
+                "[Dispatcher] Skipping redundant WorkoutGenerated speed=%.1f (accepted=%.1f, meas=%.1f)",
+                staged_.speedKmh, knownSpeedKmh, measuredSpeedKmh);
+            clearSpeedTarget();
+            return;
+        }
         const bool delivered = treadmill.submitSpeedTarget(staged_.speedKmh, nowMs);
         if (delivered) {
             clearSpeedTarget();

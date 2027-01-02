@@ -28,7 +28,9 @@ public:
         WorkoutDispatcher& dispatcher,
         IWorkoutTargetSink& sink,
         const ApplicationSnapshot& snapshot,
-        uint32_t nowMs
+        uint32_t nowMs,
+        bool knownSpeedTrusted = false,
+        float knownSpeedKmh = 0.0f
     );
 
     bool lastFreshStartWasFromPaused() const { return lastFreshStartWasFromPaused_; }

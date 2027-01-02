@@ -230,11 +230,32 @@ struct PanicBreadcrumb {
     uint8_t csafeState;
     uint8_t sessionState;
     char tag[24];
+    char lastHttp[24];
 };
-static constexpr uint32_t kPanicBreadcrumbMagic = 0x54363130UL; // "T610"
+static constexpr uint32_t kPanicBreadcrumbMagic = 0x54363131UL; // "T611" (v2 with lastHttp)
 static RTC_NOINIT_ATTR PanicBreadcrumb s_rtcBreadcrumb;
 static PanicBreadcrumb s_prevBootBreadcrumb{};
 static bool s_prevBootBreadcrumbValid = false;
+static uint32_t s_lastLoggedLowHeap = 15000u;
+
+static void recordBreadcrumbHttp(const char* label) {
+    if (label == nullptr) return;
+    strncpy(s_rtcBreadcrumb.lastHttp, label, sizeof(s_rtcBreadcrumb.lastHttp) - 1);
+    s_rtcBreadcrumb.lastHttp[sizeof(s_rtcBreadcrumb.lastHttp) - 1] = '\0';
+}
+
+static void checkLowHeapWatermark(const char* context) {
+    const uint32_t curMin = ESP.getMinFreeHeap();
+    if (curMin < s_lastLoggedLowHeap) {
+        s_lastLoggedLowHeap = curMin;
+        DiagnosticsLog::instance().addEntryf(
+            "[HeapLow] new min_free=%u free=%u max_alloc=%u ctx=%s",
+            static_cast<unsigned>(curMin),
+            static_cast<unsigned>(ESP.getFreeHeap()),
+            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+            context ? context : "?");
+    }
+}
 
 static esp_reset_reason_t s_bootResetReason = ESP_RST_UNKNOWN;
 static int s_bootResetCode = 0;
@@ -248,6 +269,7 @@ static void captureBootResetReason() {
     if (s_rtcBreadcrumb.magic == kPanicBreadcrumbMagic) {
         s_prevBootBreadcrumb = s_rtcBreadcrumb;
         s_prevBootBreadcrumb.tag[sizeof(s_prevBootBreadcrumb.tag) - 1] = '\0';
+        s_prevBootBreadcrumb.lastHttp[sizeof(s_prevBootBreadcrumb.lastHttp) - 1] = '\0';
         s_prevBootBreadcrumbValid = true;
     }
 
@@ -336,6 +358,7 @@ void updatePanicBreadcrumb(uint32_t uptimeSec, uint32_t freeHeap, uint32_t maxAl
     } else {
         s_rtcBreadcrumb.tag[0] = '\0';
     }
+    checkLowHeapWatermark(tag ? tag : "loop");
 }
 
 namespace {
@@ -861,6 +884,7 @@ void WebServerManager::registerRoutes() {
             prev["csafe_state"] = s_prevBootBreadcrumb.csafeState;
             prev["session_state"] = s_prevBootBreadcrumb.sessionState;
             prev["tag"] = s_prevBootBreadcrumb.tag;
+            prev["last_http"] = s_prevBootBreadcrumb.lastHttp;
         }
 
         TaskHandle_t ctrlTask = xTaskGetHandle("TbControlTask");
@@ -1924,7 +1948,8 @@ void WebServerManager::registerRoutes() {
         }
 #endif
 
-        JsonDocument incomingDoc;
+        recordBreadcrumbHttp("POST /history");
+        JsonDocument incomingDoc(&s_psramJsonAllocator);
         DeserializationError err = deserializeJson(incomingDoc, buffer->data(), buffer->received);
         free(buffer);
         request->_tempObject = nullptr;
@@ -1947,7 +1972,7 @@ void WebServerManager::registerRoutes() {
         char tmpPath[32];
         snprintf(tmpPath, sizeof(tmpPath), "/hist_%u.json.tmp", userId);
 
-        JsonDocument existingDoc;
+        JsonDocument existingDoc(&s_psramJsonAllocator);
         if (LittleFS.exists(path)) {
             File f = LittleFS.open(path, "r");
             if (f) {
@@ -1984,7 +2009,7 @@ void WebServerManager::registerRoutes() {
             return a.startedAt > b.startedAt;
         });
 
-        JsonDocument outDoc;
+        JsonDocument outDoc(&s_psramJsonAllocator);
         JsonArray outArr = outDoc.to<JsonArray>();
         JsonArrayConst existingArr = existingDoc.as<JsonArrayConst>();
 
@@ -2067,7 +2092,8 @@ void WebServerManager::registerRoutes() {
             return;
         }
 
-        JsonDocument doc;
+        recordBreadcrumbHttp("GET /history");
+        JsonDocument doc(&s_psramJsonAllocator);
         DeserializationError err = deserializeJson(doc, f);
         f.close();
 
@@ -2099,7 +2125,7 @@ void WebServerManager::registerRoutes() {
             return;
         }
 
-        JsonDocument summaryDoc;
+        JsonDocument summaryDoc(&s_psramJsonAllocator);
         JsonArray list = summaryDoc.to<JsonArray>();
         for (JsonObjectConst entry : arr) {
             JsonObject item = list.add<JsonObject>();
@@ -2235,6 +2261,30 @@ void WebServerManager::registerRoutes() {
         cmd.timestampMs = millis();
         cmd.type = ControlCommandType::SelectUser;
         cmd.data.selectUser.userId = userId;
+
+        // Auto-apply selected user's saved preferredHrMac so Polar HR connects automatically
+        // without requiring manual sensor search in Setup after a reboot.
+        if (hrClient_ != nullptr) {
+            const SystemSettings* activeSettings = SettingsService::instance().getActiveSettings();
+            if (activeSettings != nullptr) {
+                for (size_t i = 0; i < MAX_USERS; ++i) {
+                    if (activeSettings->users[i].id == userId) {
+                        const char* savedMac = activeSettings->users[i].preferredHrMac;
+                        if (savedMac[0] != '\0') {
+                            BleConfig bleCfg = hrClient_->getConfig();
+                            if (strcasecmp(bleCfg.preferredHrMac, savedMac) != 0 || !bleCfg.autoConnectHr) {
+                                strncpy(bleCfg.preferredHrMac, savedMac, sizeof(bleCfg.preferredHrMac) - 1);
+                                bleCfg.preferredHrMac[sizeof(bleCfg.preferredHrMac) - 1] = '\0';
+                                bleCfg.autoConnectHr = true;
+                                hrClient_->updateConfig(bleCfg);
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        recordBreadcrumbHttp("POST /selectuser");
 
         if (commandStager_->stageCommand(cmd)) {
             request->send(200, "application/json", "{\"status\":\"queued\"}");

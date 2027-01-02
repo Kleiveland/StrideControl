@@ -59,7 +59,11 @@ public:
     void update(
         WorkoutSession& session,
         IWorkoutTargetSink& treadmill,
-        uint32_t nowMs
+        uint32_t nowMs,
+        bool knownSpeedTrusted = false,
+        float knownSpeedKmh = 0.0f,
+        bool measuredSpeedValid = false,
+        float measuredSpeedKmh = 0.0f
     );
 
     bool hasPendingTargets() const;

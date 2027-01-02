@@ -694,7 +694,19 @@ void ControlRuntime::update(const ApplicationSnapshot& snapshot, uint32_t nowMs)
             }
 
             // 2. Execute sequenced coordinator tick (session.update followed by dispatcher.update)
-            coordinator_.tick(session_, dispatcher_, adapter_, snapshot, nowMs);
+            const auto preCtrlSnap = controller_.getSnapshot();
+            const bool knownSpeedTrusted = preCtrlSnap.physicalSpeedTargetValid &&
+                                           preCtrlSnap.speedCommandTrustedForLearning &&
+                                           !isSpeedManualAdjusting();
+            coordinator_.tick(
+                session_,
+                dispatcher_,
+                adapter_,
+                snapshot,
+                nowMs,
+                knownSpeedTrusted,
+                preCtrlSnap.acceptedPhysicalSpeedTargetKmh
+            );
         }
 
         // 2b. Closed-loop speed command verification (2.5 s check):

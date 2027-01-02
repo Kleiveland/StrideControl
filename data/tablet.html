@@ -1927,7 +1927,8 @@ function playGarminCue(kind) {
   };
   if (kind === 'tick') playTone(1050, 0.13, 0.85, true);
   else if (kind === 'go') playTone(1320, 0.28, 0.80, true);
-  else if (kind === 'rest') playTone(880, 0.20, 0.70, false);
+  else if (kind === 'rest_tick') playTone(880, 0.10, 0.45, false);
+  else if (kind === 'rest') playTone(880, 0.20, 0.55, false);
 }
 function syncDragSoon(remMs) {
   const el = byId('s-run');
@@ -1936,23 +1937,32 @@ function syncDragSoon(remMs) {
   el.classList.toggle('drag-soon', on);
   const cnt = byId('r-cnt');
   if (cnt) cnt.style.color = on ? '' : (state.runCntColor || '');
-  if (state.dragSoonEligible && isFiniteNumber(remMs) && remMs <= 3150) {
-    const sess = state.T && state.T.session;
-    const stepIdx = sess ? sess.stepIndex : 0;
+  const sess = state.T && state.T.session;
+  const stepIdx = sess ? sess.stepIndex : 0;
+  if (state.dragSoonEligible && isFiniteNumber(remMs) && remMs <= 5150) {
     if (remMs <= 120) {
-      const goKey = stepIdx + ':0';
+      const goKey = stepIdx + ':go';
       if (state.lastCueKey !== goKey) {
         state.lastCueKey = goKey;
         playGarminCue('go');
       }
     } else {
       const sec = Math.ceil(remMs / 1000);
-      if (sec >= 1 && sec <= 3) {
-        const key = stepIdx + ':' + sec;
+      if (sec >= 1 && sec <= 5) {
+        const key = stepIdx + ':d:' + sec;
         if (state.lastCueKey !== key) {
           state.lastCueKey = key;
           playGarminCue('tick');
         }
+      }
+    }
+  } else if (state.restSoonEligible && isFiniteNumber(remMs) && remMs > 120 && remMs <= 3150) {
+    const sec = Math.ceil(remMs / 1000);
+    if (sec >= 1 && sec <= 3) {
+      const key = stepIdx + ':r:' + sec;
+      if (state.lastCueKey !== key) {
+        state.lastCueKey = key;
+        playGarminCue('rest_tick');
       }
     }
   }
@@ -2375,7 +2385,7 @@ function record(d) {
     d: s.totalValidatedDistanceKm || 0,
     r: rSpd,
     inc: d.incline && isFiniteNumber(d.incline.pct) ? d.incline.pct : 0,
-    cad: d.runner && d.runner.cadenceValid && isFiniteNumber(d.runner.cadenceSpm) ? Math.round(d.runner.cadenceSpm / 2) : 0,
+    cad: (rSpd == null || rSpd >= 0.5) && d.runner && d.runner.cadenceValid && isFiniteNumber(d.runner.cadenceSpm) ? Math.round(d.runner.cadenceSpm / 2) : 0,
     step: s.stepIndex || 0,
     se: s.stepElapsedMs || 0,
   });
@@ -3123,6 +3133,7 @@ function updRun(force) {
   if (cont) {
     state.runCntColor = '';
     state.dragSoonEligible = false;
+    state.restSoonEligible = false;
     syncDragSoon(null);
     anchor('cont', sess.continuationWindowRemainingMs || 0, 'down', 'c');
     setText('r-cnt', formatMinutesSeconds(Math.ceil((clockMs('cont') || 0) / 1000) * 1000));
@@ -3137,6 +3148,8 @@ function updRun(force) {
     setText('r-cs', aborted ? 'Økta kan ikke fortsettes' : waitingSpd ? 'Venter på målfart' : waitingArrival ? 'Justerer fart …' : '');
     state.dragSoonEligible =
       live && !paused && !cont && !aborted && !waitingSpd && (role === 'REST' || role === 'WARMUP') && !!(next && next.k === 'd');
+    state.restSoonEligible =
+      live && !paused && !cont && !aborted && !waitingSpd && role === 'WORK' && !!(next && (next.k === 'r' || next.k === 'c'));
     syncDragSoon(m0);
   }
   const hint = live && st === 'Suspended' && !cont && !resuming;
