@@ -2924,7 +2924,44 @@ function renderHistDetail() {
   );
 }
 
-function histExportFit() {
+function parseSeriesBinary(buf, expectedSec) {
+  if (!buf || buf.byteLength < 10) return null;
+  const u8 = new Uint8Array(buf);
+  if (u8[0] !== 0x53 || u8[1] !== 0x43 || u8[2] !== 0x53 || u8[3] !== 0x31) return null; // "SCS1"
+  const dv = new DataView(buf);
+  const version = dv.getUint8(4);
+  const recSize = dv.getUint8(5);
+  const count = dv.getUint32(6, true);
+  if (version !== 1 || recSize !== 12 || count === 0) return null;
+  if (buf.byteLength !== 10 + count * 12) return null;
+  if (expectedSec > 0 && Math.abs(count - expectedSec) > 5) return null;
+
+  const out = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const off = 10 + i * 12;
+    const rawSpd = dv.getUint16(off, true) / 100;
+    const distM = dv.getUint32(off + 2, true) / 10;
+    const hr = dv.getUint8(off + 6);
+    const rawCad = dv.getUint8(off + 7);
+    const inc = dv.getInt16(off + 8, true) / 10;
+    const flags = dv.getUint8(off + 11);
+    const isPause = (flags & 1) !== 0;
+    out[i] = {
+      t: i,
+      v: isPause ? 0 : rawSpd,
+      hr: hr > 0 && hr < 255 ? hr : 0,
+      d: distM,
+      inc,
+      cad: isPause ? 0 : (rawCad > 0 && rawCad < 255 ? rawCad : 0),
+      alt: 0,
+      stepLenMm10: 0xFFFF,
+      grade100: 0x7FFF,
+    };
+  }
+  return out;
+}
+
+async function histExportFit() {
   const e = W.he;
   if (!e) return;
   const s = e.summary || {},
@@ -2933,6 +2970,20 @@ function histExportFit() {
   const FIT_EPOCH = 631065600;
   const startUnixSec = Math.round((Number(e.startedAt) || Date.now()) / 1000);
   const fitStartTs = Math.max(0, startUnixSec - FIT_EPOCH);
+
+  // Try fetching 1 Hz binary series from firmware first; fall back to legacy samples on 404/invalid
+  let seriesRecords = null;
+  if (W.uid != null && e.id) {
+    try {
+      const resp = await fetch('/api/v1/history/series?userId=' + encodeURIComponent(W.uid) + '&id=' + encodeURIComponent(e.id));
+      if (resp && resp.ok) {
+        const buf = await resp.arrayBuffer();
+        seriesRecords = parseSeriesBinary(buf, Math.round(Number(s.s) || 0));
+      }
+    } catch (_err) {
+      seriesRecords = null;
+    }
+  }
 
   // Normalize laps so timestamps are strictly contiguous
   let tc = 0;
@@ -2969,117 +3020,124 @@ function histExportFit() {
   }
   const totalSec = Math.max(1, tc);
 
-  // Prepare sorted source samples
-  const lapAt = (t) => {
-    for (let i = 0; i < laps.length; i++) {
-      if (t >= laps[i].t0 && (i === laps.length - 1 ? t <= laps[i].t1 : t < laps[i].t1)) return laps[i];
-    }
-    return laps[laps.length - 1];
-  };
-  const srcPts = smp
-    .filter((q) => Array.isArray(q) && Number.isFinite(q[0]))
-    .map((q) => {
-      const hasRunnerSpd = q.length >= 5 && q[4] != null && Number.isFinite(Number(q[4]));
-      const spdVal = hasRunnerSpd ? Number(q[4]) : Number(q[1]) || 0;
-      return {
-        t: Math.max(0, Number(q[0])),
-        v: Math.max(0, spdVal / 10),
-        hr: Number(q[2]) > 0 ? Math.min(254, Math.round(Number(q[2]))) : 0,
-        d: Math.max(0, Number(q[3]) || 0),
-        inc: q.length >= 6 && Number.isFinite(q[5]) ? Math.max(0, Number(q[5]) / 10) : null,
-        cad: q.length >= 7 && Number.isFinite(q[6]) && Number(q[6]) > 0 ? Math.min(254, Math.round(Number(q[6]))) : 0,
-      };
-    })
-    .sort((a, b) => a.t - b.t);
+  let records;
+  if (seriesRecords) {
+    // Direct 1 Hz records from firmware SCS1 series: no interpolation, re-integration,
+    // standing-rest zeroing, or distance scaling against summary.km.
+    records = seriesRecords;
+  } else {
+    // Legacy fallback: prepare sorted source samples and interpolate to 1 Hz
+    const lapAt = (t) => {
+      for (let i = 0; i < laps.length; i++) {
+        if (t >= laps[i].t0 && (i === laps.length - 1 ? t <= laps[i].t1 : t < laps[i].t1)) return laps[i];
+      }
+      return laps[laps.length - 1];
+    };
+    const srcPts = smp
+      .filter((q) => Array.isArray(q) && Number.isFinite(q[0]))
+      .map((q) => {
+        const hasRunnerSpd = q.length >= 5 && q[4] != null && Number.isFinite(Number(q[4]));
+        const spdVal = hasRunnerSpd ? Number(q[4]) : Number(q[1]) || 0;
+        return {
+          t: Math.max(0, Number(q[0])),
+          v: Math.max(0, spdVal / 10),
+          hr: Number(q[2]) > 0 ? Math.min(254, Math.round(Number(q[2]))) : 0,
+          d: Math.max(0, Number(q[3]) || 0),
+          inc: q.length >= 6 && Number.isFinite(q[5]) ? Math.max(0, Number(q[5]) / 10) : null,
+          cad: q.length >= 7 && Number.isFinite(q[6]) && Number(q[6]) > 0 ? Math.min(254, Math.round(Number(q[6]))) : 0,
+        };
+      })
+      .sort((a, b) => a.t - b.t);
 
-  // Generate 1 Hz records from t = 0 .. totalSec (inclusive, never truncating final cooldown lap)
-  const records = [];
-  let srcIdx = 0;
-  let lastDist = 0;
-  for (let t = 0; t <= totalSec; t++) {
-    const curLap = lapAt(t);
-    while (srcIdx + 1 < srcPts.length && srcPts[srcIdx + 1].t <= t) srcIdx++;
-    let v = curLap.v,
-      hr = 0,
-      inc = curLap.inc,
-      cad = 0;
-    if (srcPts.length) {
-      const a = srcPts[srcIdx];
-      const b = srcIdx + 1 < srcPts.length ? srcPts[srcIdx + 1] : null;
-      if (b && b.t > a.t && t >= a.t && t <= b.t) {
-        const f = (t - a.t) / (b.t - a.t);
-        const sameLap = b.t < curLap.t1 || curLap === laps[laps.length - 1];
-        if (!sameLap) {
-          v = a.v;
-        } else if (a.v < 0.5 || b.v < 0.5) {
-          // Step function across standstill/pause boundaries (no artificial 18s ramp)
-          v = f < 0.5 ? a.v : b.v;
+    // Generate 1 Hz records from t = 0 .. totalSec (inclusive, never truncating final cooldown lap)
+    records = [];
+    let srcIdx = 0;
+    let lastDist = 0;
+    for (let t = 0; t <= totalSec; t++) {
+      const curLap = lapAt(t);
+      while (srcIdx + 1 < srcPts.length && srcPts[srcIdx + 1].t <= t) srcIdx++;
+      let v = curLap.v,
+        hr = 0,
+        inc = curLap.inc,
+        cad = 0;
+      if (srcPts.length) {
+        const a = srcPts[srcIdx];
+        const b = srcIdx + 1 < srcPts.length ? srcPts[srcIdx + 1] : null;
+        if (b && b.t > a.t && t >= a.t && t <= b.t) {
+          const f = (t - a.t) / (b.t - a.t);
+          const sameLap = b.t < curLap.t1 || curLap === laps[laps.length - 1];
+          if (!sameLap) {
+            v = a.v;
+          } else if (a.v < 0.5 || b.v < 0.5) {
+            // Step function across standstill/pause boundaries (no artificial 18s ramp)
+            v = f < 0.5 ? a.v : b.v;
+          } else {
+            v = a.v + (b.v - a.v) * f;
+          }
+          hr = a.hr > 0 && b.hr > 0 ? Math.round(a.hr + (b.hr - a.hr) * f) : (a.hr || b.hr);
+          inc = sameLap
+            ? (a.inc != null && b.inc != null ? a.inc + (b.inc - a.inc) * f : curLap.inc)
+            : (a.inc != null ? a.inc : curLap.inc);
+          cad = sameLap
+            ? (a.cad > 0 && b.cad > 0 ? Math.round(a.cad + (b.cad - a.cad) * f) : (f < 0.5 ? a.cad : b.cad))
+            : a.cad;
+        } else if (t < a.t) {
+          // Startup before first sample: never accumulate cadence or distance while stationary
+          v = a.v >= 0.5 ? a.v : 0;
+          hr = a.hr;
+          inc = a.inc != null ? a.inc : curLap.inc;
+          cad = v >= 0.5 ? a.cad : 0;
         } else {
-          v = a.v + (b.v - a.v) * f;
+          // Past last stored sample (e.g. final seconds of cooldown): continue smoothly at lap/last speed
+          v = curLap.v > 0 ? curLap.v : a.v;
+          hr = a.hr;
+          inc = a.inc != null ? a.inc : curLap.inc;
+          cad = v >= 0.5 ? a.cad : 0;
         }
-        hr = a.hr > 0 && b.hr > 0 ? Math.round(a.hr + (b.hr - a.hr) * f) : (a.hr || b.hr);
-        inc = sameLap
-          ? (a.inc != null && b.inc != null ? a.inc + (b.inc - a.inc) * f : curLap.inc)
-          : (a.inc != null ? a.inc : curLap.inc);
-        cad = sameLap
-          ? (a.cad > 0 && b.cad > 0 ? Math.round(a.cad + (b.cad - a.cad) * f) : (f < 0.5 ? a.cad : b.cad))
-          : a.cad;
-      } else if (t < a.t) {
-        // Startup before first sample: never accumulate cadence or distance while stationary
-        v = a.v >= 0.5 ? a.v : 0;
-        hr = a.hr;
-        inc = a.inc != null ? a.inc : curLap.inc;
-        cad = v >= 0.5 ? a.cad : 0;
-      } else {
-        // Past last stored sample (e.g. final seconds of cooldown): continue smoothly at lap/last speed
-        v = curLap.v > 0 ? curLap.v : a.v;
-        hr = a.hr;
-        inc = a.inc != null ? a.inc : curLap.inc;
-        cad = v >= 0.5 ? a.cad : 0;
+      }
+      // Enforce strict standstill/pause invariant: no speed, cadence, step length, or phantom distance when off belt
+      if (v < 0.5) {
+        v = 0;
+        cad = 0;
+      }
+      const d = t === 0 ? 0 : lastDist + v / 3.6;
+      lastDist = d;
+      records.push({ t, v, hr, d, inc, cad, alt: 0, stepLenMm10: 0xFFFF, grade100: 0x7FFF });
+    }
+
+    // Clean standing rest laps (e.g., < 15 m or recorded rest lap with runner off belt):
+    // zero out phantom speed/cadence/distance inside standing pauses and keep distance frozen.
+    for (let li = 0; li < laps.length; li++) {
+      const l = laps[li];
+      if (l.k !== 'r') continue;
+      const isStandingRest = (l.distM != null && l.distM < 15) || l.v < 0.5;
+      if (!isStandingRest) continue;
+      for (let i = 0; i < records.length; i++) {
+        const r = records[i];
+        if (r.t >= l.t0 && r.t < l.t1) {
+          r.v = 0;
+          r.cad = 0;
+        }
       }
     }
-    // Enforce strict standstill/pause invariant: no speed, cadence, step length, or phantom distance when off belt
-    if (v < 0.5) {
-      v = 0;
-      cad = 0;
-    }
-    const d = t === 0 ? 0 : lastDist + v / 3.6;
-    lastDist = d;
-    records.push({ t, v, hr, d, inc, cad, alt: 0, stepLenMm10: 0xFFFF, grade100: 0x7FFF });
-  }
-
-  // Clean standing rest laps (e.g., < 15 m or recorded rest lap with runner off belt):
-  // zero out phantom speed/cadence/distance inside standing pauses and keep distance frozen.
-  for (let li = 0; li < laps.length; li++) {
-    const l = laps[li];
-    if (l.k !== 'r') continue;
-    const isStandingRest = (l.distM != null && l.distM < 15) || l.v < 0.5;
-    if (!isStandingRest) continue;
+    // Re-integrate distance strictly from v so Δdistance === enhanced_speed * Δt everywhere
+    let cumD = 0;
     for (let i = 0; i < records.length; i++) {
-      const r = records[i];
-      if (r.t >= l.t0 && r.t < l.t1) {
-        r.v = 0;
-        r.cad = 0;
-      }
+      if (i > 0) cumD += records[i].v / 3.6;
+      records[i].d = cumD;
     }
-  }
-  // Re-integrate distance strictly from v so Δdistance === enhanced_speed * Δt everywhere
-  let cumD = 0;
-  for (let i = 0; i < records.length; i++) {
-    if (i > 0) cumD += records[i].v / 3.6;
-    records[i].d = cumD;
-  }
 
-  // Scale final distance (and active speed proportionally) gently to summary.km if valid & within 15%
-  const recMaxD = records.length ? records[records.length - 1].d : 0;
-  if (s.km > 0 && recMaxD > 0) {
-    const targetD = Number(s.km) * 1000;
-    if (Math.abs(targetD - recMaxD) / Math.max(1, targetD) <= 0.15) {
-      const ds = targetD / recMaxD;
-      records.forEach((r) => {
-        r.d *= ds;
-        if (r.v > 0) r.v *= ds;
-      });
+    // Scale final distance (and active speed proportionally) gently to summary.km if valid & within 15%
+    const recMaxD = records.length ? records[records.length - 1].d : 0;
+    if (s.km > 0 && recMaxD > 0) {
+      const targetD = Number(s.km) * 1000;
+      if (Math.abs(targetD - recMaxD) / Math.max(1, targetD) <= 0.15) {
+        const ds = targetD / recMaxD;
+        records.forEach((r) => {
+          r.d *= ds;
+          if (r.v > 0) r.v *= ds;
+        });
+      }
     }
   }
 
@@ -3091,21 +3149,23 @@ function histExportFit() {
     r.grade100 = Number.isFinite(r.inc) ? Math.max(-32768, Math.min(32766, Math.round(r.inc * 100))) : 0x7FFF;
   });
 
-  // Cumulative altitude normalized to summary.climbM
+  // Cumulative altitude (normalized to summary.climbM only for legacy path)
   let rawElev = 0;
   for (let i = 1; i < records.length; i++) {
     const dd = records[i].d - records[i - 1].d;
     if (dd > 0 && records[i].inc > 0) rawElev += dd * (records[i].inc / 100);
     records[i].alt = rawElev;
   }
-  const targetAscent = s.climbM > 0 ? Number(s.climbM) : rawElev;
-  if (targetAscent > 0) {
-    if (rawElev > 0.5) {
-      const sc = targetAscent / rawElev;
-      records.forEach((r) => { r.alt *= sc; });
-    } else if (records.length > 1) {
-      const md = Math.max(1, records[records.length - 1].d);
-      records.forEach((r) => { r.alt = (r.d / md) * targetAscent; });
+  if (!seriesRecords) {
+    const targetAscent = s.climbM > 0 ? Number(s.climbM) : rawElev;
+    if (targetAscent > 0) {
+      if (rawElev > 0.5) {
+        const sc = targetAscent / rawElev;
+        records.forEach((r) => { r.alt *= sc; });
+      } else if (records.length > 1) {
+        const md = Math.max(1, records[records.length - 1].d);
+        records.forEach((r) => { r.alt = (r.d / md) * targetAscent; });
+      }
     }
   }
 
