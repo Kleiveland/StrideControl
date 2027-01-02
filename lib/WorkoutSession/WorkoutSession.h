@@ -156,6 +156,8 @@ private:
     bool preFireSent_ = false;
     uint32_t preFireLeadMs_ = 0; // Calculated per-transition, not fixed
     uint32_t preFireReissueNotBeforeMs_ = 0;
+    uint8_t preFireReissueCount_ = 0;
+    bool preFireUserAdjustedDown_ = false;
     uint8_t arrivalGateReissueCount_ = 0;
     uint32_t lastArrivalGateReissueMs_ = 0;
     bool userSkipActive_ = false;

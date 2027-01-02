@@ -1622,7 +1622,7 @@ void test_coasting_quickstart_waits_for_countdown_guard() {
     session.update(makeAppSnapshot(1.0f, 0.0, true, CsafeMachineState::InUse), 7500);
     TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
     TEST_ASSERT_TRUE(session.getPendingCommandIntent().hasSpeedTarget);
-    TEST_ASSERT_TRUE(session.getPendingCommandIntent().forceReissue);
+    TEST_ASSERT_TRUE(session.getPendingCommandIntent().intentSequence > 0);
 }
 
 void test_auto_suspend_low_speed_resumes_without_leaving_inuse() {
@@ -1644,6 +1644,103 @@ void test_auto_suspend_low_speed_resumes_without_leaving_inuse() {
     // Belt resumes moving >= 0.5 km/h without ever leaving IN_USE -> must resume cleanly
     session.update(makeAppSnapshot(1.2f, 0.0, true, CsafeMachineState::InUse), 4000);
     TEST_ASSERT_EQUAL(WorkoutSessionState::Running, session.getSnapshot().state);
+}
+
+void test_prefire_reissue_limit_and_down_adjustment_blocks_reissue() {
+    auto makeRestToWorkWorkout = []() {
+        ExpandedWorkout ew{};
+        ew.workoutId = 42;
+        ew.totalSteps = 2;
+        ew.steps[0].stepIndex = 0;
+        ew.steps[0].role = StepRole::REST;
+        ew.steps[0].durationType = DurationType::TIME_SECONDS;
+        ew.steps[0].durationValue = 20;
+        ew.steps[0].speedMode = SpeedMode::FIXED;
+        ew.steps[0].targetSpeedKmh = 6.0f;
+        ew.steps[0].setIncline = false;
+
+        ew.steps[1].stepIndex = 1;
+        ew.steps[1].role = StepRole::WORK;
+        ew.steps[1].durationType = DurationType::TIME_SECONDS;
+        ew.steps[1].durationValue = 60;
+        ew.steps[1].speedMode = SpeedMode::FIXED;
+        ew.steps[1].targetSpeedKmh = 15.0f;
+        ew.steps[1].setIncline = false;
+        return ew;
+    };
+
+    // Part A: Up adjustment allows at most ONE re-pre-fire per step
+    {
+        WorkoutSession session;
+        session.begin();
+        ExpandedWorkout ew = makeRestToWorkWorkout();
+        session.armWorkout(&ew, 1000);
+        // Prime stationary InUse to bypass quick-start countdown guard
+        ApplicationSnapshot prime = makeAppSnapshot(0.0f, 0.0, true, CsafeMachineState::InUse);
+        session.update(prime, 990);
+        session.update(makeAppSnapshot(6.0f, 0.0, true, CsafeMachineState::InUse), 1000);
+        session.clearPendingCommandIntent();
+
+        // Advance into pre-fire window (remaining <= estimated ramp lead)
+        session.update(makeAppSnapshot(6.0f, 0.0, true, CsafeMachineState::InUse), 15000);
+        TEST_ASSERT_TRUE(session.isPreFireActive());
+        TEST_ASSERT_TRUE(session.getPendingCommandIntent().hasSpeedTarget);
+        TEST_ASSERT_EQUAL_FLOAT(15.0f, session.getPendingCommandIntent().targetSpeedKmh);
+        session.clearPendingCommandIntent();
+
+        // 1st adjustment UP -> schedules single re-pre-fire after 1.5 s debounce
+        session.reportWorkSpeedAdjustment(15.5f);
+        session.update(makeAppSnapshot(10.0f, 0.0, true, CsafeMachineState::InUse), 16000);
+        TEST_ASSERT_FALSE(session.getPendingCommandIntent().hasSpeedTarget);
+        session.update(makeAppSnapshot(10.0f, 0.0, true, CsafeMachineState::InUse), 16600);
+        TEST_ASSERT_TRUE(session.getPendingCommandIntent().hasSpeedTarget);
+        TEST_ASSERT_EQUAL_FLOAT(15.0f, session.getPendingCommandIntent().targetSpeedKmh);
+        session.clearPendingCommandIntent();
+
+        // 2nd adjustment UP -> must NOT trigger a second re-pre-fire
+        session.reportWorkSpeedAdjustment(15.5f);
+        session.update(makeAppSnapshot(10.0f, 0.0, true, CsafeMachineState::InUse), 18500);
+        TEST_ASSERT_FALSE(session.getPendingCommandIntent().hasSpeedTarget);
+    }
+
+    // Part B: Down adjustment blocks both re-pre-fire and ArrivalGate re-issue
+    {
+        WorkoutSession session;
+        session.begin();
+        ExpandedWorkout ew = makeRestToWorkWorkout();
+        session.armWorkout(&ew, 1000);
+        ApplicationSnapshot prime = makeAppSnapshot(0.0f, 0.0, true, CsafeMachineState::InUse);
+        session.update(prime, 990);
+        session.update(makeAppSnapshot(6.0f, 0.0, true, CsafeMachineState::InUse), 1000);
+        session.clearPendingCommandIntent();
+
+        // First pre-fire fires at 15.0 km/h
+        session.update(makeAppSnapshot(6.0f, 0.0, true, CsafeMachineState::InUse), 15000);
+        TEST_ASSERT_TRUE(session.isPreFireActive());
+        TEST_ASSERT_TRUE(session.getPendingCommandIntent().hasSpeedTarget);
+        TEST_ASSERT_EQUAL_FLOAT(15.0f, session.getPendingCommandIntent().targetSpeedKmh);
+        session.clearPendingCommandIntent();
+
+        // User adjusts speed DOWN (15.0 -> 14.0 km/h)
+        session.reportWorkSpeedAdjustment(14.0f);
+
+        // No re-pre-fire after debounce expires
+        session.update(makeAppSnapshot(14.0f, 0.0, true, CsafeMachineState::InUse), 17000);
+        TEST_ASSERT_FALSE(session.getPendingCommandIntent().hasSpeedTarget);
+
+        // Even after a later UP adjustment (14.0 -> 14.5), latched down-flag still blocks re-pre-fire
+        session.reportWorkSpeedAdjustment(14.5f);
+        session.update(makeAppSnapshot(14.5f, 0.0, true, CsafeMachineState::InUse), 19000);
+        TEST_ASSERT_FALSE(session.getPendingCommandIntent().hasSpeedTarget);
+
+        // Past step target duration (20s -> 21000ms) + 8s ArrivalGate wait -> must NOT re-issue
+        session.update(makeAppSnapshot(14.0f, 0.0, true, CsafeMachineState::InUse), 21000);
+        TEST_ASSERT_FALSE(session.getPendingCommandIntent().hasSpeedTarget);
+        session.update(makeAppSnapshot(14.0f, 0.0, true, CsafeMachineState::InUse), 30000);
+        TEST_ASSERT_FALSE(session.getPendingCommandIntent().hasSpeedTarget);
+        session.update(makeAppSnapshot(14.0f, 0.0, true, CsafeMachineState::InUse), 41000);
+        TEST_ASSERT_FALSE(session.getPendingCommandIntent().hasSpeedTarget);
+    }
 }
 
 void run_all_workout_session_tests() {
@@ -1700,16 +1797,23 @@ void run_all_workout_session_tests() {
     RUN_TEST(test_task3_shift_prompt_clears_when_returned_to_planned);
     RUN_TEST(test_coasting_quickstart_waits_for_countdown_guard);
     RUN_TEST(test_auto_suspend_low_speed_resumes_without_leaving_inuse);
+    RUN_TEST(test_prefire_reissue_limit_and_down_adjustment_blocks_reissue);
     UNITY_END();
 }
 
 #if defined(ARDUINO)
+static void test_task(void*) {
+    run_all_workout_session_tests();
+    vTaskDelete(nullptr);
+}
 void setup() {
     Serial.begin(115200);
     delay(2000);
-    run_all_workout_session_tests();
+    xTaskCreatePinnedToCore(test_task, "test_ws", 24576, nullptr, 1, nullptr, 1);
 }
-void loop() {}
+void loop() {
+    delay(1000);
+}
 #else
 int main(int argc, char** argv) {
     run_all_workout_session_tests();

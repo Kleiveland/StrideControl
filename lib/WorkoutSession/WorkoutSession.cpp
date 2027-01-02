@@ -492,6 +492,8 @@ void WorkoutSession::startStep(uint8_t stepIndex, uint32_t nowMs, double current
     }
     preFireSent_ = false;
     preFireReissueNotBeforeMs_ = 0;
+    preFireReissueCount_ = 0;
+    preFireUserAdjustedDown_ = false;
     arrivalGateReissueCount_ = 0;
     lastArrivalGateReissueMs_ = 0;
     awaitingRestartSpeed_ = false;
@@ -770,6 +772,7 @@ void WorkoutSession::reportWorkSpeedAdjustment(float actualSpeedKmh) {
         return;
     }
     if (actualSpeedKmh > 0.0f) {
+        const float prevSpeedKmh = snapshot_.targetSpeedKmh;
         float clamped = actualSpeedKmh;
         if (clamped < 0.8f) clamped = 0.8f;
         if (clamped > 25.0f) clamped = 25.0f;
@@ -780,15 +783,21 @@ void WorkoutSession::reportWorkSpeedAdjustment(float actualSpeedKmh) {
         snapshot_.hasSpeedTarget = true;
         snapshot_.targetSpeedKmh = clamped;
         // If user manually adjusted speed on the console after pre-fire already fired for an
-        // upcoming WORK step, re-arm pre-fire (with a short 1.5 s debounce for rapid taps) so
-        // the drag target speed is re-issued once instead of stalling in ArrivalGate for 45 s.
-        if (preFireSent_ &&
+        // upcoming WORK step, allow at most one re-pre-fire (with a 1.5 s debounce). Never
+        // re-fire or re-issue via ArrivalGate if the user adjusted speed down after pre-fire.
+        if ((preFireSent_ || preFireReissueNotBeforeMs_ != 0) &&
             snapshot_.currentStep.role != StepRole::WORK &&
             preFireTargetStepIndex_ != UINT8_MAX &&
             workout_ != nullptr &&
             preFireTargetStepIndex_ < workout_->totalSteps) {
-            preFireSent_ = false;
-            preFireReissueNotBeforeMs_ = lastUpdateTimestampMs_ + 1500U;
+            if (clamped < prevSpeedKmh - 0.05f) {
+                preFireUserAdjustedDown_ = true;
+                preFireReissueNotBeforeMs_ = 0;
+            } else if (!preFireUserAdjustedDown_ && preFireReissueCount_ < 1 && preFireSent_) {
+                preFireSent_ = false;
+                preFireReissueNotBeforeMs_ = lastUpdateTimestampMs_ + 1500U;
+                preFireReissueCount_++;
+            }
         }
     }
     if (snapshot_.currentStep.role == StepRole::WORK) {
@@ -1195,7 +1204,7 @@ void WorkoutSession::update(
                 if (snapshot_.stepProgressFraction > 1.0f) snapshot_.stepProgressFraction = 1.0f;
                 snapshot_.stepRemainingFraction = 1.0f - snapshot_.stepProgressFraction;
 
-                if (preFireTargetStepIndex_ != UINT8_MAX && !preFireSent_ &&
+                if (preFireTargetStepIndex_ != UINT8_MAX && !preFireSent_ && !preFireUserAdjustedDown_ &&
                     (preFireReissueNotBeforeMs_ == 0 ||
                      static_cast<int32_t>(nowMs - preFireReissueNotBeforeMs_) >= 0)) {
                     const ExpandedStep& nextStep = workout_->steps[preFireTargetStepIndex_];
@@ -1255,6 +1264,7 @@ void WorkoutSession::update(
                                     static_cast<unsigned long>(waitMs));
                                 canAdvance = true;
                             } else if (preFireSent_ &&
+                                       !preFireUserAdjustedDown_ &&
                                        arrivalGateReissueCount_ < 2 &&
                                        waitMs >= 8000U &&
                                        (lastArrivalGateReissueMs_ == 0 || (nowMs - lastArrivalGateReissueMs_) >= 10000U)) {
@@ -1342,6 +1352,9 @@ bool WorkoutSession::suspend(uint32_t nowMs) {
         savedTargetDurationMs_ = 0;
     }
     preFireSent_ = false;
+    preFireReissueNotBeforeMs_ = 0;
+    preFireReissueCount_ = 0;
+    preFireUserAdjustedDown_ = false;
     preFireLeadMs_ = 0;
     snapshot_.rampPreFireActive = false;
     snapshot_.rampCancelable = false;
@@ -1550,6 +1563,9 @@ bool WorkoutSession::extendRest(uint32_t extensionSeconds) {
         cancelRamp();
     } else if (preFireSent_) {
         preFireSent_ = false;
+        preFireReissueNotBeforeMs_ = 0;
+        preFireReissueCount_ = 0;
+        preFireUserAdjustedDown_ = false;
         preFireLeadMs_ = 0;
         snapshot_.rampPreFireActive = false;
         clearPendingCommandIntent();
