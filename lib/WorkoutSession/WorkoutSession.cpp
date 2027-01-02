@@ -491,6 +491,9 @@ void WorkoutSession::startStep(uint8_t stepIndex, uint32_t nowMs, double current
         snapshot_.appliedWorkSpeedShiftKmh = 0.0f;
     }
     preFireSent_ = false;
+    preFireReissueNotBeforeMs_ = 0;
+    arrivalGateReissueCount_ = 0;
+    lastArrivalGateReissueMs_ = 0;
     awaitingRestartSpeed_ = false;
     snapshot_.awaitingRestartSpeed = false;
     restartSpeedWaitStartMs_ = 0;
@@ -776,6 +779,17 @@ void WorkoutSession::reportWorkSpeedAdjustment(float actualSpeedKmh) {
         acknowledgedSpeedTargetKmh_ = clamped;
         snapshot_.hasSpeedTarget = true;
         snapshot_.targetSpeedKmh = clamped;
+        // If user manually adjusted speed on the console after pre-fire already fired for an
+        // upcoming WORK step, re-arm pre-fire (with a short 1.5 s debounce for rapid taps) so
+        // the drag target speed is re-issued once instead of stalling in ArrivalGate for 45 s.
+        if (preFireSent_ &&
+            snapshot_.currentStep.role != StepRole::WORK &&
+            preFireTargetStepIndex_ != UINT8_MAX &&
+            workout_ != nullptr &&
+            preFireTargetStepIndex_ < workout_->totalSteps) {
+            preFireSent_ = false;
+            preFireReissueNotBeforeMs_ = lastUpdateTimestampMs_ + 1500U;
+        }
     }
     if (snapshot_.currentStep.role == StepRole::WORK) {
         float plannedSpeed = snapshot_.currentStep.targetSpeedKmh + speedAdjustmentShiftAppliedKmh_;
@@ -1181,7 +1195,9 @@ void WorkoutSession::update(
                 if (snapshot_.stepProgressFraction > 1.0f) snapshot_.stepProgressFraction = 1.0f;
                 snapshot_.stepRemainingFraction = 1.0f - snapshot_.stepProgressFraction;
 
-                if (preFireTargetStepIndex_ != UINT8_MAX && !preFireSent_) {
+                if (preFireTargetStepIndex_ != UINT8_MAX && !preFireSent_ &&
+                    (preFireReissueNotBeforeMs_ == 0 ||
+                     static_cast<int32_t>(nowMs - preFireReissueNotBeforeMs_) >= 0)) {
                     const ExpandedStep& nextStep = workout_->steps[preFireTargetStepIndex_];
                     uint32_t speedRampMs = 0;
                     if (nextStep.speedMode == SpeedMode::FIXED) {
@@ -1204,6 +1220,7 @@ void WorkoutSession::update(
                         snapshot_.rampPreFireActive = true;
                         snapshot_.rampPreFireTargetStepIndex = preFireTargetStepIndex_;
                         preFireSent_ = true;
+                        preFireReissueNotBeforeMs_ = 0;
                     }
                 }
 
@@ -1229,12 +1246,27 @@ void WorkoutSession::update(
                                 canAdvance = false;
                             }
                         }
-                        if (!canAdvance && (stepElapsedMs_ - targetMs) >= kArrivalTimeoutMs) {
-                            DiagnosticsLog::instance().addEntryf(
-                                "ArrivalGate timeout: step %u never confirmed speed/incline arrival after %lums, proceeding anyway",
-                                static_cast<unsigned>(preFireTargetStepIndex_),
-                                static_cast<unsigned long>(stepElapsedMs_ - targetMs));
-                            canAdvance = true;
+                        if (!canAdvance) {
+                            const uint32_t waitMs = stepElapsedMs_ - targetMs;
+                            if (waitMs >= kArrivalTimeoutMs) {
+                                DiagnosticsLog::instance().addEntryf(
+                                    "ArrivalGate timeout: step %u never confirmed speed/incline arrival after %lums, proceeding anyway",
+                                    static_cast<unsigned>(preFireTargetStepIndex_),
+                                    static_cast<unsigned long>(waitMs));
+                                canAdvance = true;
+                            } else if (preFireSent_ &&
+                                       arrivalGateReissueCount_ < 2 &&
+                                       waitMs >= 8000U &&
+                                       (lastArrivalGateReissueMs_ == 0 || (nowMs - lastArrivalGateReissueMs_) >= 10000U)) {
+                                emitStepCommandIntent(nextStep, true);
+                                arrivalGateReissueCount_++;
+                                lastArrivalGateReissueMs_ = nowMs;
+                                DiagnosticsLog::instance().addEntryf(
+                                    "[ArrivalGate] Re-issuing target for step %u (attempt %u, meas=%.1f)",
+                                    static_cast<unsigned>(preFireTargetStepIndex_),
+                                    static_cast<unsigned>(arrivalGateReissueCount_),
+                                    applicationSnapshot.speed.speedKmh);
+                            }
                         }
                     }
                     if (canAdvance) {

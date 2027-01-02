@@ -155,6 +155,9 @@ private:
     uint8_t preFireTargetStepIndex_ = UINT8_MAX; // Sentinel: no pre-fire pending
     bool preFireSent_ = false;
     uint32_t preFireLeadMs_ = 0; // Calculated per-transition, not fixed
+    uint32_t preFireReissueNotBeforeMs_ = 0;
+    uint8_t arrivalGateReissueCount_ = 0;
+    uint32_t lastArrivalGateReissueMs_ = 0;
     bool userSkipActive_ = false;
     uint32_t savedTargetDurationMs_ = 0;
     static constexpr float kArrivalSpeedToleranceKmh = 0.5f;
