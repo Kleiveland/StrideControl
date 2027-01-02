@@ -425,9 +425,14 @@ void test_t610_csafe_physically_verified_state_sequence() {
     TEST_ASSERT_FALSE(snap.csafe.online);
     TEST_ASSERT_FALSE(snap.csafe.machineStateFresh);
 
+    // Let belt come to a complete stop under E-Stop deceleration before QuickStart (real T610 contract)
+    for (uint64_t i = 1565; i <= 1720; ++i) {
+        snap = stepRig(i, 20);
+    }
+
     // Clear E-stop via QuickStart
-    composite->stageQuickStart(32000);
-    snap = stepRig(1565, 20);
+    composite->stageQuickStart(35000);
+    snap = stepRig(1721, 20);
     TEST_ASSERT_TRUE(snap.csafe.online);
     TEST_ASSERT_TRUE(snap.csafe.machineStateFresh);
     TEST_ASSERT_EQUAL(CsafeLinkStatus::Online, snap.csafe.linkStatus);

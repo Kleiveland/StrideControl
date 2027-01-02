@@ -18,6 +18,7 @@ void test_speed_sensor_initialization_modes() {
     cfg.pulseLockoutUs = 2000;
     cfg.pulseTimeoutMs = 2000;
     cfg.kmhPerHz = 1.1148f;
+    cfg.calibrationFactor = 1.0f;
 
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
     TEST_ASSERT_TRUE(sensor.isReady());
@@ -66,6 +67,7 @@ void test_glitch_rejection() {
     cfg.pulseLockoutUs = 2000;
     cfg.pulseTimeoutMs = 2000;
     cfg.kmhPerHz = 1.0f;
+    cfg.calibrationFactor = 1.0f;
 
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
 
@@ -96,6 +98,7 @@ void test_pulse_lockout_rejection() {
     cfg.pulseLockoutUs = 2000;
     cfg.pulseTimeoutMs = 2000;
     cfg.kmhPerHz = 1.0f;
+    cfg.calibrationFactor = 1.0f;
 
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
 
@@ -119,6 +122,7 @@ void test_valid_interval_and_speed() {
     cfg.pulseLockoutUs = 2000;
     cfg.pulseTimeoutMs = 2000;
     cfg.kmhPerHz = 1.25f;
+    cfg.calibrationFactor = 1.0f;
 
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
 
@@ -163,6 +167,7 @@ void test_timeout_and_rearm_cycle() {
     cfg.pulseLockoutUs = 2000;
     cfg.pulseTimeoutMs = 2000; // 2.0s
     cfg.kmhPerHz = 1.0f;
+    cfg.calibrationFactor = 1.0f;
 
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
 
@@ -230,6 +235,7 @@ void test_startup_spike_suppressed_until_three_intervals() {
     cfg.pulseLockoutUs = 2000;
     cfg.pulseTimeoutMs = 2000;
     cfg.kmhPerHz = 1.1148f;
+    cfg.calibrationFactor = 1.0f;
 
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
 
@@ -261,6 +267,7 @@ void test_bounce_filter_uses_filtered_interval() {
     cfg.pulseLockoutUs = 2000;
     cfg.pulseTimeoutMs = 2000;
     cfg.kmhPerHz = 1.0f;
+    cfg.calibrationFactor = 1.0f;
 
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
 
@@ -289,6 +296,7 @@ void test_mode_isolation_and_teardown() {
     cfg.pulseLockoutUs = 2000;
     cfg.pulseTimeoutMs = 2000;
     cfg.kmhPerHz = 1.0f;
+    cfg.calibrationFactor = 1.0f;
 
     // Hardware mode cannot observeEdge or evaluate
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::HardwareInterrupt));

@@ -511,7 +511,7 @@ void test_stop_committed_resets_direction_state() {
     TEST_ASSERT_TRUE(sensor.evaluate(300));
     InclineState nextMove = sensor.getState();
     TEST_ASSERT_TRUE(nextMove.moving);
-    TEST_ASSERT_EQUAL(InclineDirection::Unknown, nextMove.lastKnownDirection);
+    TEST_ASSERT_EQUAL(InclineDirection::Unknown, nextMove.expectedDirection);
     // Position remains at 1.10% until direction is resolved
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.10f, nextMove.estimatedInclinePct);
 

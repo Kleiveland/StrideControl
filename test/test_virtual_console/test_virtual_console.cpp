@@ -19,6 +19,7 @@
 #include "DiagnosticsService.h"
 #include "VirtualTreadmill.h"
 #include "VirtualConsoleAdapter.h"
+#include "VirtualInclineAdapter.h"
 
 using namespace stridecontrol;
 

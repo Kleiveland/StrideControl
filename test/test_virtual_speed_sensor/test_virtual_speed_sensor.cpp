@@ -30,6 +30,7 @@ void test_adapter_edge_forwarding() {
     cfg.pulseLockoutUs = 2000;
     cfg.pulseTimeoutMs = 2000;
     cfg.kmhPerHz = 1.0f;
+    cfg.calibrationFactor = 1.0f;
 
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
     VirtualSpeedSensorAdapter adapter(sensor);
@@ -66,6 +67,7 @@ void test_adapter_glitch_and_lockout_helpers() {
     cfg.pulseLockoutUs = 2000;
     cfg.pulseTimeoutMs = 2000;
     cfg.kmhPerHz = 1.0f;
+    cfg.calibrationFactor = 1.0f;
 
     TEST_ASSERT_TRUE(sensor.begin(cfg, SpeedObservationMode::SoftwareObservation));
     VirtualSpeedSensorAdapter adapter(sensor);
@@ -97,6 +99,7 @@ void test_virtual_treadmill_to_speed_sensor_pipeline() {
     SpeedSensor sensor;
     SpeedSensorConfig sCfg{};
     sCfg.kmhPerHz = kmhFactor;
+    sCfg.calibrationFactor = 1.0f;
     sCfg.glitchRejectUs = 300;
     sCfg.pulseLockoutUs = 2000;
     sCfg.pulseTimeoutMs = 2000;
@@ -188,6 +191,7 @@ void test_end_to_end_virtual_treadmill_orchestrator_step() {
     auto sensor = std::unique_ptr<SpeedSensor>(new SpeedSensor());
     SpeedSensorConfig sCfg{};
     sCfg.kmhPerHz = kmhFactor;
+    sCfg.calibrationFactor = 1.0f;
     sCfg.glitchRejectUs = 300;
     sCfg.pulseLockoutUs = 2000;
     sCfg.pulseTimeoutMs = 2000;
