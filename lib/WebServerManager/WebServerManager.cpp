@@ -1980,9 +1980,15 @@ void WebServerManager::registerRoutes() {
         JsonDocument existingDoc(&s_psramJsonAllocator);
         if (LittleFS.exists(path)) {
             File f = LittleFS.open(path, "r");
-            if (f) {
-                deserializeJson(existingDoc, f);
-                f.close();
+            if (!f) {
+                request->send(500, "application/json", "{\"error\":\"Failed to open existing history\"}");
+                return;
+            }
+            DeserializationError existErr = deserializeJson(existingDoc, f);
+            f.close();
+            if (existErr || !existingDoc.is<JsonArray>() || existingDoc.overflowed()) {
+                request->send(500, "application/json", "{\"error\":\"Existing history corrupted or overflowed\"}");
+                return;
             }
         }
 
@@ -2026,6 +2032,11 @@ void WebServerManager::registerRoutes() {
             }
         }
 
+        if (outDoc.overflowed()) {
+            request->send(500, "application/json", "{\"error\":\"Output history overflowed\"}");
+            return;
+        }
+
         File tmpFile = LittleFS.open(tmpPath, "w");
         if (!tmpFile) {
             request->send(500, "application/json", "{\"error\":\"Failed to open tmp file\"}");
@@ -2061,9 +2072,10 @@ void WebServerManager::registerRoutes() {
         }
 
         // Best-effort 1 Hz binary series persistence (never fails the history POST)
+        bool seriesSaved = false;
         if (seriesRecorder_ != nullptr) {
             const uint32_t entryDurationSec = incomingEntry["summary"]["s"] | 0U;
-            seriesRecorder_->saveIfMatching(LittleFS, userId, entryId, entryDurationSec);
+            seriesSaved = seriesRecorder_->saveIfMatching(LittleFS, userId, entryId, entryDurationSec);
         }
 
         // Prune series files for entries that fell out of the 5 most recent
@@ -2077,6 +2089,7 @@ void WebServerManager::registerRoutes() {
         JsonDocument respDoc;
         respDoc["status"] = "saved";
         respDoc["count"] = outArr.size();
+        respDoc["series"] = seriesSaved;
         String resp;
         serializeJson(respDoc, resp);
         request->send(200, "application/json", resp);
