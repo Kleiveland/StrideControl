@@ -3288,8 +3288,10 @@ function histExportFit() {
     const iStart = Math.max(0, Math.min(records.length - 1, Math.round(l.t0)));
     const iEndBoundary = Math.max(iStart, Math.min(records.length - 1, Math.round(l.t1)));
     const slice = records.filter((r) => (isLast ? (r.t >= l.t0 && r.t <= l.t1) : (r.t >= l.t0 && r.t < l.t1)));
-    const lapDistM = records.length ? Math.max(0, records[iEndBoundary].d - records[iStart].d) : 0;
-    const lapAscentM = records.length ? Math.max(0, records[iEndBoundary].alt - records[iStart].alt) : 0;
+    const iFrom = Math.max(0, iStart - 1);
+    const iTo = isLast ? records.length - 1 : Math.max(iFrom, iEndBoundary - 1);
+    const lapDistM = records.length ? Math.max(0, records[iTo].d - records[iFrom].d) : 0;
+    const lapAscentM = records.length ? Math.max(0, records[iTo].alt - records[iFrom].alt) : 0;
     const st = sliceStats(slice.length ? slice : records.slice(iStart, iStart + 1), lapDistM, l.sec, lapAscentM);
     const ms = Math.round(l.sec * 1000);
     // FIT lap_trigger enum: 1 = time, 2 = distance, 7 = session_end
